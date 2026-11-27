@@ -863,7 +863,7 @@ class Zone:
 
         return load_objs
         
-    def to_idf_object(self) -> list[IdfObject]:
+    def to_idf_object(self, include_hvac:bool=True) -> list[IdfObject]:
         
         # zone
         zone_obj = [
@@ -882,7 +882,10 @@ class Zone:
         load_objs = self.to_idf_load_object()
         
         # hvac (연결 가능하게 setting만)
-        hvac_default_objs = self.to_idf_hvac_default_object()
+        if include_hvac:
+            hvac_default_objs = self.to_idf_hvac_default_object()
+        else:
+            hvac_default_objs = []
         
         return zone_obj + surf_objs + hvac_default_objs + load_objs
         

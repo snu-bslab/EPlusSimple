@@ -10,6 +10,7 @@ import re
 import json
 import math
 from types    import SimpleNamespace
+from typing   import Literal
 from datetime import datetime
 from copy     import (
     copy    ,
@@ -276,6 +277,14 @@ class GreenRetrofitModel:
             in sum([wall.fenestrations for wall in self.exteriorwalls], start=[])
             if isinstance(fene, Window)
         ]
+    
+    @property
+    def conditioned_zones(self) -> list[Zone]:
+        return [zone for zone in self.zone if zone.is_conditioned]
+    
+    @property
+    def unconditioned_zones(self) -> list[Zone]:
+        return [zone for zone in self.zone if not zone.is_conditioned]
     
     @property
     def averaged_exteriorwall_Uvalue(self) -> float:
@@ -866,22 +875,35 @@ class GreenRetrofitModel:
         
         return em
     
-    def to_idf(self):
+    def to_idf(self, mode: Literal["use","demand"]="use") -> idragon.IDF:
+        
         em  = self.to_dragon()
-        idf = em.to_idf()
+        idf = em.to_idf(mode=mode)
+        
         return idf
         
     """ run
     """
     
-    def run(self) -> idragon.EnergyPlusResult:
+    def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
         
-        idf  = self.to_idf()
-        result = idf.run(str(self.weather_filepath))
+        em = self.to_dragon()
+        
+        # calculate demand        
+        if calculate_demand:
+            idf_demand  = em.to_idf(mode="demand")
+            result_demand = idf_demand.run(str(self.weather_filepath))
+        else:
+            result_demand = None
+        
+        # calculate use
+        idf_use  = em.to_idf(mode="use")
+        result_use = idf_use.run(str(self.weather_filepath))
         
         return GreenRetrofitResult(
             self  ,
-            result,
+            result_demand,
+            result_use   ,
         )
         
     """ representation
@@ -900,14 +922,20 @@ class GreenRetrofitResult:
     
     def __init__(self,
         model :GreenRetrofitModel,
-        result:idragon.EnergyPlusResult
+        result_demand:idragon.EnergyPlusResult|None,
+        result_use   :idragon.EnergyPlusResult     ,
         ) -> None:
         
         self.model  = model
-        self.result = result
+        self.result_demand = result_demand
+        self.result_use    = result_use
         
-        if result.tbl is None:
-            raise EnergyPlusError(self.result.err)
+        if result_demand is not None and result_demand.tbl is None:
+            raise EnergyPlusError(self.result_demand.err)
+        
+        if result_use.tbl is None:
+            raise EnergyPlusError(self.result_use.err)
+        
     
     @property
     def area(self) -> float:
@@ -964,6 +992,91 @@ class GreenRetrofitResult:
 
         return hotwater_energy
     
+    def to_demands(self) -> pd.DataFrame | None:
+        """Return monthly demand in kWh/m2.
+
+        Return None when demand was not calculated.
+        Keep full precision until serialization or summary.
+        """
+        if self.result_demand is None:
+            return None
+        
+        model_area = self.area
+
+        # 건물 전체 월별 냉난방 요구량 [kWh].
+        demand = self.result_demand.get_demand_monthly(
+            expected_system_count=len(self.model.conditioned_zones),
+        )
+
+        # 효율을 적용하기 전의 건물 전체 급탕 부하 [kWh].
+        demand["hotwater"] = self.get_domestic_hotwater_energy()
+
+        # 건물 전체 조명 에너지 [kWh].
+        demand["lighting"] = 0.0
+
+        table = self.result_use.tbl.get(
+            "EndUseEnergyConsumptionElectricityMonthly"
+        )
+
+        if table is not None:
+            lighting_columns = [
+                column
+                for column in table.columns
+                if column.startswith(
+                    ("INTERIORLIGHTS", "EXTERIORLIGHTS")
+                )
+            ]
+
+            demand["lighting"] = (
+                table[lighting_columns]
+                .iloc[:12]
+                .apply(pd.to_numeric, errors="raise")
+                .sum(axis=1)
+                .to_numpy(dtype=float)
+            )
+
+        # 모든 용도를 한 번만 면적당 값으로 환산.
+        demand = demand / model_area
+
+        return demand
+    
+    def summarize_demands(
+            self,
+            demand: pd.DataFrame | None,
+            *,
+            gross: bool,
+        ) -> dict | None:
+        
+        """Summarize demand in kWh/m2 or building-total kWh."""
+        if demand is None:
+            return None
+
+        values = demand * self.area if gross else demand
+        monthly = values.sum(axis=1)
+
+        # 용도별 연간 합계.
+        summary = {
+            column: round(
+                float(values[column].sum()),
+                self.VALID_DIGITS,
+            )
+            for column in values.columns
+        }
+
+        # 전체 월별 합계.
+        summary["total_monthly"] = [
+            round(float(value), self.VALID_DIGITS)
+            for value in monthly
+        ]
+
+        # 전체 연간 합계.
+        summary["total_annual"] = round(
+            float(monthly.sum()),
+            self.VALID_DIGITS,
+        )
+
+        return summary
+    
     def to_site_uses(self) -> pd.DataFrame:
         
         usecol_map = {
@@ -989,11 +1102,11 @@ class GreenRetrofitResult:
             
             # check if the fuel is used
             table_name = f"EndUseEnergyConsumption{fuel_name_in_energyplus[fuel_type]}Monthly"
-            if table_name not in self.result.tbl:
+            if table_name not in self.result_use.tbl:
                 continue
             
             # extract end-use data
-            df   = self.result.tbl[table_name]
+            df   = self.result_use.tbl[table_name]
             fuel = fuel_type.name
             for use in df_site.columns:
                 target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
@@ -1006,15 +1119,15 @@ class GreenRetrofitResult:
             
         # district heating and cooling
         if len([sys for sys in self.model.source_system if isinstance(sys, DistrictHeating)]) > 0:
-            df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+            df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
         if len([sys for sys in self.model.source_system if isinstance(sys, DistrictCooling)]) > 0:
-            df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+            df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
 
         # On-site PV generation used within the facility
         table_name = "ELECTRICITYBALANCEMONTHLY"
 
-        if table_name in self.result.tbl:
-            df_electricity_balance = self.result.tbl[table_name]
+        if table_name in self.result_use.tbl:
+            df_electricity_balance = self.result_use.tbl[table_name]
             df_electricity_balance.columns = [re.sub(r" \[\w*\]","",col) for col in df_electricity_balance.columns]
 
             electricity_produced = (df_electricity_balance["ELECTRICITYPRODUCED:FACILITY"   ].iloc[:12].astype(float))
@@ -1117,6 +1230,12 @@ class GreenRetrofitResult:
                 )
             }
         }
+        
+        # demand
+        df_demands = self.to_demands()
+        result_dict["demands"] = df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None
+        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
+        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
 
         # site uses
         df_site = self.to_site_uses()
@@ -1142,7 +1261,7 @@ class GreenRetrofitResult:
         result_dict["summary_gross"] = {
             name: self.summarize(df, gross=True)
             for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }        
+        }      
         
         return result_dict
     

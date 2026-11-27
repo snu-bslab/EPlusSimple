@@ -42,10 +42,11 @@ from .debug import (
 
 
 def run_grjson(
-    input_filepath :str      ="in.grm",
-    output_filepath:str|None =None    ,
+    input_filepath :str       ="in.grm",
+    output_filepath:str|None  =None    ,
     *,
-    save           :bool     =True    ,
+    calculate_demand:bool     =True    ,
+    save            :bool     =True    ,
     ) -> str|dict:
     
     """ run grjson input file and write result
@@ -75,7 +76,7 @@ def run_grjson(
     grm = GreenRetrofitModel.from_grjson(input_filepath)
     
     # run model
-    grr = grm.run()
+    grr = grm.run(calculate_demand=calculate_demand)
     
     # write the result if required
     if save:
@@ -90,7 +91,8 @@ def run_grexcel(
     input_filepath :str|None=None,
     output_filepath:str|None=None,
     *,
-    save           :bool    =True,
+    calculate_demand:bool     =True,
+    save            :bool     =True,
     ) -> str|dict:
     
     """ run grexcel input file and write result
@@ -118,7 +120,7 @@ def run_grexcel(
     
     # try to run grjson
     try:
-        output_filepath = run_grjson(grjson_filepath, output_filepath, save=save)
+        output_filepath = run_grjson(grjson_filepath, output_filepath, calculate_demand=calculate_demand, save=save)
         return output_filepath
     
     # and remove the temporary 'GRM' file

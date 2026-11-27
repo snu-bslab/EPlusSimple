@@ -725,6 +725,10 @@ class Zone:
             if system.coolable
         ]
     
+    @property
+    def is_conditioned(self):
+        return len(self.heating_supply_systems) > 0 or len(self.cooling_supply_systems) > 0
+    
     """ useful methods
     """
     
