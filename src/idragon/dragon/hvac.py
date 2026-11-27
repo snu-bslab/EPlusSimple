@@ -3122,8 +3122,6 @@ class DXIndoorUnit(SupplySystem):
                 "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
                 "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
                 "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
-                "Zone Terminal Unit On Parasitic Electric Energy Use" : 30,
-                "Zone Terminal Unit Off Parasitic Electric Energy Use": 20,
             })
         ]
 
