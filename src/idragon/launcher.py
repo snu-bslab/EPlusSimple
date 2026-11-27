@@ -187,8 +187,8 @@ class EnergyPlusResult:
         }
 
         batch_count = (
-            expected_system_count + self.DEMAND_BATCH_SIZE - 1
-        ) // self.DEMAND_BATCH_SIZE
+            expected_system_count + DEMAND_BATCH_SIZE - 1
+        ) // DEMAND_BATCH_SIZE
 
         suffixes = [
             f"{number:03d}"

@@ -279,6 +279,14 @@ class GreenRetrofitModel:
         ]
     
     @property
+    def conditioned_zones(self) -> list[Zone]:
+        return [zone for zone in self.zone if zone.is_conditioned]
+    
+    @property
+    def unconditioned_zones(self) -> list[Zone]:
+        return [zone for zone in self.zone if not zone.is_conditioned]
+    
+    @property
     def averaged_exteriorwall_Uvalue(self) -> float:
         
         areasum = 0
@@ -879,15 +887,17 @@ class GreenRetrofitModel:
     
     def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
         
-        # calculate demand
+        em = self.to_dragon()
+        
+        # calculate demand        
         if calculate_demand:
-            idf_demand  = self.to_idf(mode="demand")
+            idf_demand  = em.to_idf(mode="demand")
             result_demand = idf_demand.run(str(self.weather_filepath))
         else:
             result_demand = None
         
         # calculate use
-        idf_use  = self.to_idf(mode="use")
+        idf_use  = em.to_idf(mode="use")
         result_use = idf_use.run(str(self.weather_filepath))
         
         return GreenRetrofitResult(
@@ -981,6 +991,91 @@ class GreenRetrofitResult:
                 ]
 
         return hotwater_energy
+    
+    def to_demands(self) -> pd.DataFrame | None:
+        """Return monthly demand in kWh/m2.
+
+        Return None when demand was not calculated.
+        Keep full precision until serialization or summary.
+        """
+        if self.result_demand is None:
+            return None
+        
+        model_area = self.area
+
+        # 건물 전체 월별 냉난방 요구량 [kWh].
+        demand = self.result_demand.get_demand_monthly(
+            expected_system_count=len(self.model.conditioned_zones),
+        )
+
+        # 효율을 적용하기 전의 건물 전체 급탕 부하 [kWh].
+        demand["hotwater"] = self.get_domestic_hotwater_energy()
+
+        # 건물 전체 조명 에너지 [kWh].
+        demand["lighting"] = 0.0
+
+        table = self.result_use.tbl.get(
+            "EndUseEnergyConsumptionElectricityMonthly"
+        )
+
+        if table is not None:
+            lighting_columns = [
+                column
+                for column in table.columns
+                if column.startswith(
+                    ("INTERIORLIGHTS", "EXTERIORLIGHTS")
+                )
+            ]
+
+            demand["lighting"] = (
+                table[lighting_columns]
+                .iloc[:12]
+                .apply(pd.to_numeric, errors="raise")
+                .sum(axis=1)
+                .to_numpy(dtype=float)
+            )
+
+        # 모든 용도를 한 번만 면적당 값으로 환산.
+        demand = demand / model_area
+
+        return demand
+    
+    def summarize_demands(
+            self,
+            demand: pd.DataFrame | None,
+            *,
+            gross: bool,
+        ) -> dict | None:
+        
+        """Summarize demand in kWh/m2 or building-total kWh."""
+        if demand is None:
+            return None
+
+        values = demand * self.area if gross else demand
+        monthly = values.sum(axis=1)
+
+        # 용도별 연간 합계.
+        summary = {
+            column: round(
+                float(values[column].sum()),
+                self.VALID_DIGITS,
+            )
+            for column in values.columns
+        }
+
+        # 전체 월별 합계.
+        summary["total_monthly"] = [
+            round(float(value), self.VALID_DIGITS)
+            for value in monthly
+        ]
+
+        # 전체 연간 합계.
+        summary["total_annual"] = round(
+            float(monthly.sum()),
+            self.VALID_DIGITS,
+        )
+
+        return summary
     
     def to_site_uses(self) -> pd.DataFrame:
         
@@ -1135,6 +1230,12 @@ class GreenRetrofitResult:
                 )
             }
         }
+        
+        # demand
+        df_demands = self.to_demands()
+        result_dict["demands"] = df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None
+        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
+        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
 
         # site uses
         df_site = self.to_site_uses()
@@ -1160,7 +1261,7 @@ class GreenRetrofitResult:
         result_dict["summary_gross"] = {
             name: self.summarize(df, gross=True)
             for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }        
+        }      
         
         return result_dict
     

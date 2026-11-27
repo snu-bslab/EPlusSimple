@@ -269,10 +269,10 @@ class EnergyModel:
     @staticmethod
     def add_demand_outputs(idf: IDF, names: list[str]) -> None:
         """Output sensible demand in kWh using the existing JtoKWH table setting."""
-        batch_size = EnergyPlusResult.DEMAND_BATCH_SIZE
+        DEMAND_BATCH_SIZE = 50
 
         for number, offset in enumerate(
-            range(0, len(names), batch_size),
+            range(0, len(names), DEMAND_BATCH_SIZE),
             start=1,
         ):
             suffix = f"{number:03d}"
@@ -286,7 +286,7 @@ class EnergyModel:
 
                 fields = [meter, "Generic"]
 
-                for name in names[offset:offset + batch_size]:
+                for name in names[offset:offset + DEMAND_BATCH_SIZE]:
                     fields.extend([name, variable])
 
                 idf["Meter:Custom"].append(fields)
