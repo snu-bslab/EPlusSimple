@@ -117,7 +117,7 @@ $RuntimeDir = Join-Path $RepoRoot 'runtime'
 $DownloadDir = Join-Path $RuntimeDir 'downloads'
 
 $PythonRuntimeName = 'PythonV3-12-7'
-$EnergyPlusRuntimeName = 'EnergyPlusV24-2-0'
+$EnergyPlusRuntimeName = 'EnergyPlusV26-2-0'
 $WeatherRuntimeName = 'Weather'
 
 $PythonVersionShort = '312'

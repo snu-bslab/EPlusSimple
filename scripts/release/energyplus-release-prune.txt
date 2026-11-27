@@ -1,7 +1,7 @@
 # EPlusSimple EnergyPlus release pruning specification.
 #
 # Base path:
-#   runtime\EnergyPlusV24-2-0 inside the release package.
+#   runtime\EnergyPlusV26-2-0 inside the release package.
 #
 # Syntax:
 #   require <relative-file-path>

@@ -138,22 +138,22 @@ $GetPipPath = Join-Path $DownloadDir 'get-pip.py'
 # ============================================================================
 # [2] EnergyPlus portable runtime configuration
 # ============================================================================
-# v24.2.0a is the bug-fix release for EnergyPlus 24.2.0.
+# v26.2.0a is the bug-fix release for EnergyPlus 26.2.0.
 # The official zip expands into a folder named roughly like:
-# EnergyPlus-24.2.0-94a887817b-Windows-x86_64
+# EnergyPlus-26.2.0-94a887817b-Windows-x86_64
 #
 # This script extracts it to a temporary folder, finds the real folder that
 # contains energyplus.exe, and copies that folder's CONTENTS into:
 #
-# runtime/EnergyPlusV24-2-0
+# runtime/EnergyPlusV26-2-0
 # ============================================================================
 
-$EnergyPlusVersion = '24.2.0'
+$EnergyPlusVersion = '26.2.0'
 $EnergyPlusBuild = '94a887817b'
-$EnergyPlusTag = 'v24.2.0a'
+$EnergyPlusTag = 'v26.2.0a'
 $EnergyPlusPlatform = 'Windows-x86_64'
 
-$EnergyPlusFolderName = 'EnergyPlusV24-2-0'
+$EnergyPlusFolderName = 'EnergyPlusV26-2-0'
 $EnergyPlusDir = Join-Path $RuntimeDir $EnergyPlusFolderName
 $EnergyPlusExe = Join-Path $EnergyPlusDir 'energyplus.exe'
 

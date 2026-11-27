@@ -4032,7 +4032,7 @@ class PhotoVoltaicPanel:
     
 
 class WindTurbine:
-    """Capacity-normalized wind turbine preset for EnergyPlus 24.2.0.
+    """Capacity-normalized wind turbine preset.
 
     Capacity is the net electrical output in W. The geometry and aerodynamic
     parameters are representative assumptions, not manufacturer specifications.
@@ -4172,7 +4172,6 @@ class WindTurbine:
                 )
             )
 
-            # Match EnergyPlus 24.2.0 WindTurbine.cc:
             # atan returns radians, but the source multiplies by
             # DegToRadians again before computing force coefficients.
             source_angle = math.radians(angle_of_attack)
