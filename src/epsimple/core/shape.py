@@ -7,13 +7,14 @@
 from __future__ import annotations
 import math
 import hashlib
-from copy  import deepcopy
-from types import SimpleNamespace
-from abc   import (
+from copy   import deepcopy
+from enum   import Enum
+from types  import SimpleNamespace
+from typing import TYPE_CHECKING
+from abc    import (
     ABC           ,
     abstractmethod,
 )
-from enum import Enum
 
 # third-party modules
 
@@ -49,6 +50,9 @@ from idragon.utils import (
     validate_type ,
     validate_enum ,
 )
+
+if TYPE_CHECKING:
+    from .model import GreenRetrofitModel
 
 # ---------------------------------------------------------------------------- #
 #                                   GEOMETRY                                   #
@@ -742,6 +746,27 @@ class Zone:
     @property
     def area(self) -> int|float:
         return sum(surface.area for surface in self.surface if surface.type == str(SurfaceType.FLOOR))
+    
+    def get_area(self, model:GreenRetrofitModel) -> int|float:
+        
+        self_area = sum(
+            surface.area
+            for surface in self.surface
+            if surface.type == str(SurfaceType.FLOOR)
+        )
+        
+        adjacent_area = sum(
+            surface.area
+            for zone in model.zone
+            for surface in zone.surface
+            if (
+                surface.type          == SurfaceType.CEILING           and
+                surface.boundary      == SurfaceBoundaryCondition.ZONE and
+                surface.adjacent_zone == self                
+            )
+        )
+        
+        return self_area + adjacent_area
     
     def get_unique_fenestration_constructions(self) -> dict[str, FenestrationConstruction]:
         

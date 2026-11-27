@@ -246,7 +246,7 @@ class GreenRetrofitModel:
     
     @property
     def area(self) -> float:
-        return sum(zone.area for zone in self.zone)
+        return sum(zone.get_area(self) for zone in self.zone)
     
     @property
     def exteriorwalls(self) -> list[Surface]:
@@ -404,8 +404,9 @@ class GreenRetrofitModel:
         lightdensity_areasum = 0
         
         for zone in self.zone:
-            areasum += zone.area
-            lightdensity_areasum += zone.light_density * zone.area if zone.light_density is not None else 0
+            zone_area = zone.get_area(self)
+            areasum += zone_area
+            lightdensity_areasum += zone.light_density * zone_area if zone.light_density is not None else 0
         
         if areasum > 0:
             return lightdensity_areasum / areasum
@@ -419,9 +420,9 @@ class GreenRetrofitModel:
         infiltration_volsum = 0
         
         for zone in self.zone:
-            volsum += zone.area * zone.height
-            infiltration = zone.infiltration
-            infiltration_volsum += infiltration * zone.area * zone.height
+            zone_volume = zone.get_area(self) * zone.height
+            volsum += zone_volume
+            infiltration_volsum += zone.infiltration * zone_volume
         
         if volsum > 0:
             return infiltration_volsum / volsum
@@ -916,9 +917,12 @@ class GreenRetrofitResult:
         
         energy = [0] * 12
         for zone in self.model.zone:
+            
+            zone_area = zone.get_area(self.model)
+            
             for dayschedule, date in zip(zone.profile._get_occupied_mask().dayschedules, dragon.Schedule.TIME_TUPLE):
                 if dayschedule.has_positive:
-                    energy[date.month-1] += zone.profile.domestic_hotwater * zone.area * 1E-3
+                    energy[date.month-1] += zone.profile.domestic_hotwater * zone_area * 1E-3
         
         return energy
         
