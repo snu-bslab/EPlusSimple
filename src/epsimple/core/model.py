@@ -1234,8 +1234,6 @@ class GreenRetrofitResult:
         # demand
         df_demands = self.to_demands()
         result_dict["demands"] = df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None
-        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
-        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
 
         # site uses
         df_site = self.to_site_uses()
@@ -1262,6 +1260,9 @@ class GreenRetrofitResult:
             name: self.summarize(df, gross=True)
             for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
         }      
+        
+        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
+        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
         
         return result_dict
     
