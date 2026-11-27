@@ -43,7 +43,7 @@ class ExecutableEnergyPlusNotFoundError(Exception):
 
 class EnergyPlusResult:
     
-    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", ".tbl.csv", ".tbl.html", ".tbl.xml")
+    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", "tbl.csv", "tbl.html", "tbl.xml")
     
     def __init__(self,
         *args,
@@ -363,8 +363,10 @@ def run_single(
         verbose=verbose,
     )
     
-    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in output_files if file.endswith(EnergyPlusResult.SUPPORTED_EXTENSIONS)]
-    for file, copied_file in zip(output_files, copied_output_files):
+    valid_output_files = [file for file in output_files if file.endswith(EnergyPlusResult.SUPPORTED_EXTENSIONS)]
+    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in valid_output_files]
+    
+    for file, copied_file in zip(valid_output_files, copied_output_files):
         shutil.copy(file, copied_file)
     shutil.rmtree(run_dir)
     
