@@ -18,7 +18,7 @@
 # |-- src/
 # `-- runtime/
 #     |-- PythonV3-12-7/      Embedded Python runtime
-#     |-- EnergyPlusV24-2-0/  Portable EnergyPlus 24.2 runtime
+#     |-- EnergyPlusV26-2-0/  Portable EnergyPlus 26.2 runtime
 #     |-- Weather/
 #     |   `-- TMY/            Korean TMY weather files
 #     |-- GoV1-26-3/          Portable Go SDK
@@ -33,7 +33,7 @@
 # 1. runtime/PythonV3-12-7 is NOT a normal venv.
 #    It is the official Windows embeddable Python distribution.
 #
-# 2. runtime/EnergyPlusV24-2-0 is NOT installed into Program Files.
+# 2. runtime/EnergyPlusV26-2-0 is NOT installed into Program Files.
 #    It is extracted from the official EnergyPlus portable zip file.
 #
 # 3. runtime/Weather/TMY stores Korean TMY weather files downloaded from:
@@ -138,9 +138,9 @@ $GetPipPath = Join-Path $DownloadDir 'get-pip.py'
 # ============================================================================
 # [2] EnergyPlus portable runtime configuration
 # ============================================================================
-# v26.2.0a is the bug-fix release for EnergyPlus 26.2.0.
+# v26.2.0 is the official release for EnergyPlus 26.2.0.
 # The official zip expands into a folder named roughly like:
-# EnergyPlus-26.2.0-94a887817b-Windows-x86_64
+# EnergyPlus-26.2.0-4bd7a1f26f-Windows-x86_64
 #
 # This script extracts it to a temporary folder, finds the real folder that
 # contains energyplus.exe, and copies that folder's CONTENTS into:
@@ -149,8 +149,8 @@ $GetPipPath = Join-Path $DownloadDir 'get-pip.py'
 # ============================================================================
 
 $EnergyPlusVersion = '26.2.0'
-$EnergyPlusBuild = '94a887817b'
-$EnergyPlusTag = 'v26.2.0a'
+$EnergyPlusBuild = '4bd7a1f26f'
+$EnergyPlusTag = 'v26.2.0'
 $EnergyPlusPlatform = 'Windows-x86_64'
 
 $EnergyPlusFolderName = 'EnergyPlusV26-2-0'
@@ -159,7 +159,7 @@ $EnergyPlusExe = Join-Path $EnergyPlusDir 'energyplus.exe'
 
 $EnergyPlusZipFileName = "EnergyPlus-$EnergyPlusVersion-$EnergyPlusBuild-$EnergyPlusPlatform.zip"
 $EnergyPlusZipPath = Join-Path $DownloadDir $EnergyPlusZipFileName
-$EnergyPlusDownloadUrl = "https://github.com/NREL/EnergyPlus/releases/download/$EnergyPlusTag/$EnergyPlusZipFileName"
+$EnergyPlusDownloadUrl = "https://github.com/NatLabRockies/EnergyPlus/releases/download/$EnergyPlusTag/$EnergyPlusZipFileName"
 
 $EnergyPlusExtractDir = Join-Path $RuntimeDir '_energyplus_extract'
 $EnergyPlusLegacyDir = Join-Path $RuntimeDir 'energyplus'
