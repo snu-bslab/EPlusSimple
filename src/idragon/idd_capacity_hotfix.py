@@ -8,14 +8,14 @@ import pickle
 import re
 from idragon.imugi import IDD, IddObject
 
-HOTFIX_REVISION = 'rooms1000-equipment18-preliminary-r1'
+HOTFIX_REVISION = 'rooms1000-equipment80-preliminary-r1'
 
 DEFAULT_CAPACITIES = {
     'ZoneTerminalUnitList': 1200,
     'BranchList': 1200,
     'Connector:Splitter': 1200,
     'Connector:Mixer': 1200,
-    'ZoneHVAC:EquipmentList': 18,
+    'ZoneHVAC:EquipmentList': 80,
     'ZoneHVAC:LowTemperatureRadiant:SurfaceGroup': 600,
     'NodeList': 600,
     'OutdoorAir:NodeList': 600,
