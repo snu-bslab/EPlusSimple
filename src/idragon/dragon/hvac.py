@@ -4209,7 +4209,6 @@ class WindTurbine:
             IdfObject(
                 "Generator:WindTurbine",
                 turbine_fields,
-                version=(24, 2, 0),
                 ignore_default=True,
             ),
         ]
@@ -4224,7 +4223,6 @@ class WindTurbine:
                     self.capacity,
                     "ALLON",
                 ],
-                version=(24, 2, 0),
                 ignore_default=True,
             ),
             IdfObject(
@@ -4235,7 +4233,6 @@ class WindTurbine:
                     "Generator Operation Scheme Type": "Baseload",
                     "Electrical Buss Type": "AlternatingCurrent",
                 },
-                version=(24, 2, 0),
                 ignore_default=True,
             ),
         ]

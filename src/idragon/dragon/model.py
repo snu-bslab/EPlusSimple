@@ -62,10 +62,6 @@ class Terrain(str, Enum):
     URBAN   ="Urban"
 
 class EnergyModel:
-    
-    supported_versions = [
-        Version(24,2,0)
-    ]
 
     def __init__(self,
         name      :str,
