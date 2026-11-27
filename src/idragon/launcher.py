@@ -43,6 +43,8 @@ class ExecutableEnergyPlusNotFoundError(Exception):
 
 class EnergyPlusResult:
     
+    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", ".tbl.csv", ".tbl.html", ".tbl.xml")
+    
     def __init__(self,
         *args,
         ) -> None:
@@ -52,7 +54,6 @@ class EnergyPlusResult:
         self.err   = None
         self.bnd   = None
         self.tbl   = None
-        self.eso   = None
         
         if len(args) == 0:
             pass
@@ -80,9 +81,6 @@ class EnergyPlusResult:
         
             elif match:=re.match(r".+tbl\.(?P<extension>csv|html|xml)$", file):
                 self.tbl = EnergyPlusResult.parse_table(text, match.group("extension"))
-            
-            elif file.endswith(".eso"):
-                self.eso = EnergyPlusResult.parse_eso(text)
         
         return 
     
@@ -142,10 +140,6 @@ class EnergyPlusResult:
                 pass
         
         return tbl
-    
-    @staticmethod
-    def parse_eso(text:str):        
-        return 
 
     def get_demand_monthly(
         self,
@@ -369,7 +363,7 @@ def run_single(
         verbose=verbose,
     )
     
-    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in output_files]
+    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in output_files if file.endswith(EnergyPlusResult.SUPPORTED_EXTENSIONS)]
     for file, copied_file in zip(output_files, copied_output_files):
         shutil.copy(file, copied_file)
     shutil.rmtree(run_dir)
@@ -463,8 +457,6 @@ def _launch_energyplus(
     output_signature = Path(expanded_idfpath).stem
     cmd = [
         os.path.join(ep_dir, r"EnergyPlus.exe"),
-        "-r",
-        "-x",
         "-d", run_dir         ,
         "-w", epwpath         ,
         "-p", output_signature,
