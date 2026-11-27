@@ -5,7 +5,8 @@
 
 # built-in modules
 from __future__ import annotations
-from enum import Enum
+from enum   import Enum
+from typing import Literal
 
 # third-party modules
 
@@ -14,7 +15,9 @@ from ..imugi import (
     IdfObject,
     IDF      ,
 )
-
+from ..launcher import (
+    EnergyPlusResult
+)
 from ..common import (
     Version,
     Setting,
@@ -184,7 +187,7 @@ class EnergyModel:
             
         return 
         
-    def to_idf(self) -> IDF:
+    def to_idf(self, mode: Literal["use","demand"]="use") -> IDF:
         
         from ..idd_capacity_hotfix import ensure_installed, check_idf
         ensure_installed() 
@@ -227,23 +230,30 @@ class EnergyModel:
         for zone in self.zone:
             idf.append(*zone.to_idf_object())
         
-        # HVAC: Source
-        created_sources = set()
-        for zone in self.conditioned_zones:
+        if mode == "use":
+            # HVAC: Source
+            created_sources = set()
+            for zone in self.conditioned_zones:
 
-            for source in zone.supply.sources:
+                for source in zone.supply.sources:
 
-                if source in created_sources:
-                    continue
+                    if source in created_sources:
+                        continue
 
-                idf.append(*source.to_idf_object())
-                created_sources.add(source)
-                
-        # HVAC: Supply 
-        # This must run after supply systems and zones have been added to the IDF
-        for zone in self.conditioned_zones:
-            EnergyModel.add_supply_system(idf, zone, zone.supply)      
+                    idf.append(*source.to_idf_object())
+                    created_sources.add(source)
+                    
+            # HVAC: Supply 
+            # This must run after supply systems and zones have been added to the IDF
+            for zone in self.conditioned_zones:
+                EnergyModel.add_supply_system(idf, zone, zone.supply) 
         
+        elif mode == "demand":
+            # HVAC: Demand
+            for zone in self.conditioned_zones:
+                pass
+        
+        # unconditioned zones
         if len(self.unconditioned_zones) > 0:
             
             idf.append(
@@ -276,7 +286,12 @@ class EnergyModel:
         check_idf(idf)
         return idf
     
-    
+    def run(self, mode: Literal["use","demand"]="use") -> EnergyPlusResult:
+        
+        idf = self.to_idf(mode)
+        epresult = idf.run()
+        
+        return epresult
     
     
     

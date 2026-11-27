@@ -10,6 +10,7 @@ import re
 import json
 import math
 from types    import SimpleNamespace
+from typing   import Literal
 from datetime import datetime
 from copy     import (
     copy    ,
@@ -866,22 +867,33 @@ class GreenRetrofitModel:
         
         return em
     
-    def to_idf(self):
+    def to_idf(self, mode: Literal["use","demand"]="use") -> idragon.IDF:
+        
         em  = self.to_dragon()
-        idf = em.to_idf()
+        idf = em.to_idf(mode=mode)
+        
         return idf
         
     """ run
     """
     
-    def run(self) -> idragon.EnergyPlusResult:
+    def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
         
-        idf  = self.to_idf()
-        result = idf.run(str(self.weather_filepath))
+        # calculate demand
+        if calculate_demand:
+            idf_demand  = self.to_idf(mode="demand")
+            result_demand = idf_demand.run(str(self.weather_filepath))
+        else:
+            result_demand = None
+        
+        # calculate use
+        idf_use  = self.to_idf(mode="use")
+        result_use = idf_use.run(str(self.weather_filepath))
         
         return GreenRetrofitResult(
             self  ,
-            result,
+            result_demand,
+            result_use   ,
         )
         
     """ representation
@@ -900,14 +912,20 @@ class GreenRetrofitResult:
     
     def __init__(self,
         model :GreenRetrofitModel,
-        result:idragon.EnergyPlusResult
+        result_demand:idragon.EnergyPlusResult|None,
+        result_use   :idragon.EnergyPlusResult     ,
         ) -> None:
         
         self.model  = model
-        self.result = result
+        self.result_demand = result_demand
+        self.result_use    = result_use
         
-        if result.tbl is None:
-            raise EnergyPlusError(self.result.err)
+        if result_demand is not None and result_demand.tbl is None:
+            raise EnergyPlusError(self.result_demand.err)
+        
+        if result_use.tbl is None:
+            raise EnergyPlusError(self.result_use.err)
+        
     
     @property
     def area(self) -> float:
@@ -989,11 +1007,11 @@ class GreenRetrofitResult:
             
             # check if the fuel is used
             table_name = f"EndUseEnergyConsumption{fuel_name_in_energyplus[fuel_type]}Monthly"
-            if table_name not in self.result.tbl:
+            if table_name not in self.result_use.tbl:
                 continue
             
             # extract end-use data
-            df   = self.result.tbl[table_name]
+            df   = self.result_use.tbl[table_name]
             fuel = fuel_type.name
             for use in df_site.columns:
                 target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
@@ -1006,15 +1024,15 @@ class GreenRetrofitResult:
             
         # district heating and cooling
         if len([sys for sys in self.model.source_system if isinstance(sys, DistrictHeating)]) > 0:
-            df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+            df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
         if len([sys for sys in self.model.source_system if isinstance(sys, DistrictCooling)]) > 0:
-            df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+            df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
 
         # On-site PV generation used within the facility
         table_name = "ELECTRICITYBALANCEMONTHLY"
 
-        if table_name in self.result.tbl:
-            df_electricity_balance = self.result.tbl[table_name]
+        if table_name in self.result_use.tbl:
+            df_electricity_balance = self.result_use.tbl[table_name]
             df_electricity_balance.columns = [re.sub(r" \[\w*\]","",col) for col in df_electricity_balance.columns]
 
             electricity_produced = (df_electricity_balance["ELECTRICITYPRODUCED:FACILITY"   ].iloc[:12].astype(float))
