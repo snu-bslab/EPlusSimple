@@ -374,7 +374,7 @@ class GreenRetrofitModel:
                     is_multifamily_housing=self.is_multifamlily_housing,
                 ).get_U()
                 
-            elif floor.construction is VintageConstruction():
+            elif floor.construction is CurrentConstruction():
                 UAsum += floor.area * SurfaceConstruction.get_regulated_construction(
                     datetime.now()    ,
                     floor.type    ,
