@@ -155,7 +155,7 @@ func (p PythonRunner) run(ctx context.Context, jobDir string, args ...string) ([
 
 func (p PythonRunner) environment() []string {
 	runtimeDir := filepath.Join(p.RootDir, "runtime")
-	energyPlusDir := filepath.Join(runtimeDir, "EnergyPlusV24-2-0")
+	energyPlusDir := filepath.Join(runtimeDir, "EnergyPlusV26-2-0")
 	weatherDir := filepath.Join(runtimeDir, "Weather")
 	tmyDir := filepath.Join(weatherDir, "TMY")
 

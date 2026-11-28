@@ -7,6 +7,7 @@
 from __future__ import annotations
 import os
 import re
+import math
 import shutil
 import tempfile
 import subprocess
@@ -42,6 +43,8 @@ class ExecutableEnergyPlusNotFoundError(Exception):
 
 class EnergyPlusResult:
     
+    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", "tbl.csv", "tbl.html", "tbl.xml")
+    
     def __init__(self,
         *args,
         ) -> None:
@@ -51,7 +54,6 @@ class EnergyPlusResult:
         self.err   = None
         self.bnd   = None
         self.tbl   = None
-        self.eso   = None
         
         if len(args) == 0:
             pass
@@ -79,9 +81,6 @@ class EnergyPlusResult:
         
             elif match:=re.match(r".+tbl\.(?P<extension>csv|html|xml)$", file):
                 self.tbl = EnergyPlusResult.parse_table(text, match.group("extension"))
-            
-            elif file.endswith(".eso"):
-                self.eso = EnergyPlusResult.parse_eso(text)
         
         return 
     
@@ -141,10 +140,132 @@ class EnergyPlusResult:
                 pass
         
         return tbl
-    
-    @staticmethod
-    def parse_eso(text:str):        
-        return 
+
+    def get_demand_monthly(
+        self,
+        *,
+        expected_system_count: int,
+    ) -> pd.DataFrame:
+        """Return monthly sensible heating/cooling demand as building-total kWh.
+
+        expected_system_count is len(energy_model.conditioned_zones).
+        Missing tables or invalid values raise; zero conditioned zones return
+        zeros. Annual/Min/Max rows and floor-area normalization are excluded.
+        """
+        
+        # Number of key/variable pairs supported by the bundled Meter:Custom schema.
+        DEMAND_BATCH_SIZE = 50
+            
+        if (
+            isinstance(expected_system_count, bool)
+            or not isinstance(expected_system_count, int)
+            or expected_system_count < 0
+        ):
+            raise ValueError(
+                "expected_system_count must be a nonnegative integer."
+            )
+
+        if self.tbl is None:
+            raise ValueError(
+                "Demand simulation has no parsed monthly tables."
+            )
+
+        months = (
+            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+        )
+
+        tables = {
+            str(key).strip().upper(): value
+            for key, value in self.tbl.items()
+        }
+
+        batch_count = (
+            expected_system_count + DEMAND_BATCH_SIZE - 1
+        ) // DEMAND_BATCH_SIZE
+
+        suffixes = [
+            f"{number:03d}"
+            for number in range(1, batch_count + 1)
+        ]
+
+        expected = {
+            f"EPS_DEMAND_MONTHLY_{suffix}"
+            for suffix in suffixes
+        }
+
+        actual = {
+            key
+            for key in tables
+            if key.startswith("EPS_DEMAND_MONTHLY_")
+        }
+
+        if actual != expected:
+            raise ValueError(
+                "Demand monthly reports do not match the conditioned-zone count. "
+                f"Missing: {sorted(expected - actual)}; "
+                f"unexpected: {sorted(actual - expected)}."
+            )
+
+        demand = pd.DataFrame(
+            0.0,
+            index=pd.Index(range(1, 13), name="month"),
+            columns=["heating", "cooling"],
+        )
+
+        for suffix in suffixes:
+            report_name = f"EPS_DEMAND_MONTHLY_{suffix}"
+            table = tables[report_name].copy()
+
+            table.index = table.index.map(
+                lambda value: str(value).strip().upper()
+            )
+            table.columns = table.columns.map(
+                lambda value: str(value).strip().upper()
+            )
+
+            if not table.index.is_unique or not table.columns.is_unique:
+                raise ValueError(
+                    f"Duplicate rows or columns in {report_name}."
+                )
+
+            missing_months = set(months) - set(table.index)
+
+            if missing_months:
+                raise ValueError(
+                    f"Missing months in {report_name}: "
+                    f"{sorted(missing_months)}"
+                )
+
+            for mode in ("heating", "cooling"):
+                column = f"EPS_DEMAND_{mode.upper()}_{suffix} [KWH]"
+
+                if column not in table.columns:
+                    raise ValueError(
+                        f"Missing kWh demand column: "
+                        f"{report_name}/{column}"
+                    )
+
+                values = pd.to_numeric(
+                    table.loc[list(months), column],
+                    errors="raise",
+                ).to_numpy(dtype=float)
+
+                if any(
+                    not math.isfinite(value) or value < 0
+                    for value in values
+                ):
+                    raise ValueError(
+                        f"Invalid demand values: "
+                        f"{report_name}/{column}"
+                    )
+
+                demand[mode] += values
+
+        demand.attrs["unit"] = "kWh"
+        demand.attrs["basis"] = "building_total"
+
+        return demand
 
 # ---------------------------------------------------------------------------- #
 #                                RUN ENERGYPLUS                                #
@@ -242,8 +363,10 @@ def run_single(
         verbose=verbose,
     )
     
-    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in output_files]
-    for file, copied_file in zip(output_files, copied_output_files):
+    valid_output_files = [file for file in output_files if file.endswith(EnergyPlusResult.SUPPORTED_EXTENSIONS)]
+    copied_output_files = [os.path.join(output_dir, os.path.basename(file)) for file in valid_output_files]
+    
+    for file, copied_file in zip(valid_output_files, copied_output_files):
         shutil.copy(file, copied_file)
     shutil.rmtree(run_dir)
     
@@ -336,8 +459,6 @@ def _launch_energyplus(
     output_signature = Path(expanded_idfpath).stem
     cmd = [
         os.path.join(ep_dir, r"EnergyPlus.exe"),
-        "-r",
-        "-x",
         "-d", run_dir         ,
         "-w", epwpath         ,
         "-p", output_signature,

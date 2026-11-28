@@ -8,7 +8,7 @@
 \section{시뮬레이션 설정}
 \label{section:global-model-assumptions}
 
-모든 모델에는 동일한 EnergyPlus 버전, 시간간격, 계산기간, 크기산정기간 및 대류열전달 설정을 적용한다.
+모든 모델에는 동일한 시간간격, 계산기간, 크기산정기간 및 대류열전달 설정을 적용한다.
 
 \begin{defaulttable}
   \caption{모든 모델에 공통으로 적용되는 EnergyPlus 계산 설정}
@@ -17,7 +17,6 @@
   \begin{tabularx}{\textwidth}{p{4cm}p{4.1cm}X}
     \toprule
     항목 & 적용값 & 생성 내용 \\ \midrule
-    EnergyPlus 버전 & 24.2.0 & 해당 버전의 IDD와 객체 필드를 사용 \\
     계산 시간간격 & 시간당 6회 & 10분 간격 \\
     연간 계산기간 & 1월 1일--12월 31일 & 365일 계산 \\
     달력 연도 & 2026년 & 요일 기반 스케줄의 날짜·요일 연결에 사용 \\

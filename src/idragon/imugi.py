@@ -452,9 +452,9 @@ class IddField():
                 case "ip-units"                  : pass
                 case "unitsBasedOnField"         : attr_dict["unit"] = f"BasedOn:{value}"
                 case "minimum"                   : attr_dict["minimum"] = float(value)
-                case "minimum>"                  : attr_dict["minimum"] = math.nextafter(value, math.inf)
+                case "minimum>"                  : attr_dict["minimum"] = math.nextafter(float(value), math.inf)
                 case "maximum"                   : attr_dict["maximum"] = float(value)    
-                case "maximum<"                  : attr_dict["maximum"] = math.nextafter(value, -math.inf)
+                case "maximum<"                  : attr_dict["maximum"] = math.nextafter(float(value), -math.inf)
                 case "default":      
                     value = float(value) if re.match(r"^\d*\.?\d*$",value) else value
                     attr_dict["default"] = value
@@ -1190,7 +1190,7 @@ class IdfObject(StaticIndexedDict):
             object_name (str): name of the instance
             item (list|tuple|dict|None)  : values for the object. Default to None (use default values)
                                any iterables (list, tuple) or dict (specifying the fields)
-            version (Version): version of the instance. Defaults to 24.2.0.
+            version (Version): version of the instance. Defaults to 26.2.0.
             ensure_validity (bool): check validity of the fields. It is neglected if a parent is specified. Defaults to True.
             ignore_default (bool): do not use default values. only use user-provided items
         

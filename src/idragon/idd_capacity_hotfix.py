@@ -7,6 +7,7 @@ from pathlib import Path
 import pickle
 import re
 from idragon.imugi import IDD, IddObject
+from idragon.common import Setting
 
 HOTFIX_REVISION = 'rooms1000-equipment80-preliminary-r1'
 
@@ -82,7 +83,7 @@ def _expand_object(obj, total_groups):
     return result, {'start':start, 'width':width, 'original_groups':existing, 'capacity_groups':total_groups,
                     'fields':len(fields), 'anonymous_padding_removed':len(obj.allowed_keys)-len(entries)}
 
-def install(capacities=None, version=(24,2,0), save_as=None, patch_equipment_helpers=True):
+def install(capacities=None, version=Setting.DEFAULT_EP_VERSION, save_as=None, patch_equipment_helpers=True):
     capacities = DEFAULT_CAPACITIES if capacities is None else dict(capacities)
     # Isolated copy: no in-place changes to an IDD already shared by an existing model.
     base = pickle.loads(pickle.dumps(IDD.load(version)))
@@ -165,7 +166,7 @@ def load_saved(path, patch_equipment_helpers=True):
     return schema
 
 
-def ensure_installed(capacities=None, version=(24,2,0)):
+def ensure_installed(capacities=None, version=Setting.DEFAULT_EP_VERSION):
     """Install before creation; a bare repeat keeps this revision's active caps."""
     active = IDD.loaded.get(tuple(version))
     if getattr(active, '_capacity_hotfix_revision', None) == HOTFIX_REVISION:

@@ -1,7 +1,7 @@
 # EPlusSimple EnergyPlus release pruning specification.
 #
 # Base path:
-#   runtime\EnergyPlusV24-2-0 inside the release package.
+#   runtime\EnergyPlusV26-2-0 inside the release package.
 #
 # Syntax:
 #   require <relative-file-path>
@@ -19,7 +19,6 @@ require energyplus.exe
 require energyplusapi.dll
 require Energy+.idd
 require ExpandObjects.exe
-require PostProcess/ReadVarsESO.exe
 
 # Large bundled data/docs/examples not needed by EPlusSimple runtime.
 prune DataSets/
@@ -67,6 +66,7 @@ prune Runep.pif
 prune RunEPlus.bat
 prune RunEPlusParallel.bat
 prune RunReadESO.bat
+prune PostProcess/ReadVarsESO.exe
 
 # Root reference/schema/helper files not used by the release runtime.
 prune Bugreprt.txt
