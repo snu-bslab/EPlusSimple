@@ -1,6 +1,27 @@
 
 \chapter{버전별 변경사항}
 
+\newversionsection{0.8.2}{2026-11-28}{
+    \begin{itemize}
+        \item 난방·냉방·급탕·조명 에너지요구량 계산 기능 추가. 냉난방은 이상공조 기반의 현열 요구량, 급탕은 설비 효율을 적용하기 전의 급탕 부하, 조명은 조명 전력사용량으로 계산.
+        \item GRR의 `demands`에 용도별 월별 단위면적당 에너지요구량을 추가하고, `summary\_per\_area`와 `summary\_gross`의 `demands`에 각각 단위면적당 및 건물 전체의 요약 결과를 출력하도록 지원.
+        \item Python API에 에너지요구량 계산 여부를 선택하는 `calculate\_demand` 옵션 추가.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 기본 시뮬레이션 엔진을 EnergyPlus 24.2.0에서 26.2.0으로 변경하고, 설치·배포·실행 환경을 이에 맞게 갱신.
+        \item 직팽식 실내기에 일괄 적용하던 운전 시 30 W, 정지 시 20 W의 보조전력을 0 W로 변경.
+        \item 한 존의 공조설비 목록(`ZoneHVAC:EquipmentList`) 처리 한도를 18개 항목에서 80개 항목으로 확대.
+        \item EnergyPlus 실행 시 중복 전처리(`ExpandObjects`)와 불필요한 후처리(`ReadVarsESO`)를 생략하고, 필요한 결과파일만 수집하도록 변경.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 인접 존의 천장으로 입력된 면이 해당 존의 바닥면적에서 누락되던 오류 수정.
+    \end{itemize}
+}{
+    \par - 
+}
+
 \newversionsection{0.8.1}{2026-11-17}{
     \par -
 }{
