@@ -1,6 +1,22 @@
 
 \chapter{버전별 변경사항}
 
+\newversionsection{0.7.3}{2026-11-28}{
+    \par -
+}{
+    \begin{itemize}
+        \item 전기바닥난방 공급설비 적용 시 바닥 구조체의 실내측에 모르타르층 40~mm를 추가하고, 하부 10~mm와 상부 30~mm 사이에 열원을 배치하도록 변경.
+        \item 공조기(\texttt{air\_handling\_unit})로 모델링되는 VRF 실내기에 일괄 적용하던 운전 시 30~W, 정지 시 20~W의 보조전력을 0~W로 변경.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 무열용량 구조체(\texttt{NoMassConstruction})를 사용하는 문에서 특정 조건에 따라 표면온도가 발산하던 오류 수정. 
+        \item 인접 존의 천장으로 입력된 면이 해당 존의 바닥면적에서 누락되던 오류 수정.
+    \end{itemize}
+}{
+    \par -
+}
+
 \newversionsection{0.7.2}{2026-10-30}{
     \par -
 }{
