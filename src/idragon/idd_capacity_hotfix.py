@@ -9,7 +9,7 @@ import re
 from idragon.imugi import IDD, IddObject
 from idragon.common import Setting
 
-HOTFIX_REVISION = 'rooms1000-equipment80-preliminary-r1'
+HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-r2'
 
 DEFAULT_CAPACITIES = {
     'ZoneTerminalUnitList': 1200,
@@ -21,7 +21,9 @@ DEFAULT_CAPACITIES = {
     'NodeList': 600,
     'OutdoorAir:NodeList': 600,
     'Schedule:Compact': 600,
+    'Meter:Custom': 1200,
 }
+
 class CapacityError(ValueError):
     pass
 

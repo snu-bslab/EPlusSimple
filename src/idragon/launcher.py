@@ -141,6 +141,53 @@ class EnergyPlusResult:
         
         return tbl
 
+    def get_monthly_table(
+        self,
+        report_name: str,
+        columns: dict[str, str],
+    ) -> pd.DataFrame:
+        """Read twelve monthly rows; columns maps output names to report columns."""
+        if self.tbl is None:
+            raise ValueError("Simulation has no parsed monthly tables.")
+
+        def normalize(value):
+            return str(value).strip().upper()
+
+        tables = {normalize(name): table for name, table in self.tbl.items()}
+        report_key = normalize(report_name)
+        if report_key not in tables:
+            raise ValueError(f"Missing monthly report: {report_name}")
+
+        table = tables[report_key].rename(index=normalize, columns=normalize)
+        if not table.index.is_unique or not table.columns.is_unique:
+            raise ValueError(f"Duplicate rows or columns in {report_name}.")
+
+        months = (
+            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+        )
+        source_columns = [normalize(column) for column in columns.values()]
+        missing_months = set(months) - set(table.index)
+        missing_columns = set(source_columns) - set(table.columns)
+        if missing_months or missing_columns:
+            raise ValueError(
+                f"Incomplete monthly report {report_name}; "
+                f"missing months: {sorted(missing_months)}; "
+                f"missing columns: {sorted(missing_columns)}."
+            )
+
+        values = (
+            table.loc[list(months), source_columns]
+            .apply(pd.to_numeric, errors="raise")
+            .astype(float)
+        )
+        if any(not math.isfinite(value) for value in values.to_numpy().flat):
+            raise ValueError(f"Non-finite values in {report_name}.")
+
+        values.index = pd.Index(range(1, 13), name="month")
+        values.columns = list(columns)
+        return values
+
     def get_demand_monthly(
         self,
         *,
@@ -149,122 +196,41 @@ class EnergyPlusResult:
         """Return monthly sensible heating/cooling demand as building-total kWh.
 
         expected_system_count is len(energy_model.conditioned_zones).
-        Missing tables or invalid values raise; zero conditioned zones return
-        zeros. Annual/Min/Max rows and floor-area normalization are excluded.
+        It distinguishes no conditioned zones from missing simulation output.
         """
-        
-        # Number of key/variable pairs supported by the bundled Meter:Custom schema.
-        DEMAND_BATCH_SIZE = 50
-            
         if (
             isinstance(expected_system_count, bool)
             or not isinstance(expected_system_count, int)
             or expected_system_count < 0
         ):
-            raise ValueError(
-                "expected_system_count must be a nonnegative integer."
-            )
-
+            raise ValueError("expected_system_count must be a nonnegative integer.")
         if self.tbl is None:
-            raise ValueError(
-                "Demand simulation has no parsed monthly tables."
+            raise ValueError("Demand simulation has no parsed monthly tables.")
+
+        if expected_system_count == 0:
+            if any(
+                str(name).strip().upper().startswith("EPS_DEMAND_MONTHLY")
+                for name in self.tbl
+            ):
+                raise ValueError("Demand reports exist for a model with no conditioned zones.")
+            demand = pd.DataFrame(
+                0.0,
+                index=pd.Index(range(1, 13), name="month"),
+                columns=["heating", "cooling"],
             )
-
-        months = (
-            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
-            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
-        )
-
-        tables = {
-            str(key).strip().upper(): value
-            for key, value in self.tbl.items()
-        }
-
-        batch_count = (
-            expected_system_count + DEMAND_BATCH_SIZE - 1
-        ) // DEMAND_BATCH_SIZE
-
-        suffixes = [
-            f"{number:03d}"
-            for number in range(1, batch_count + 1)
-        ]
-
-        expected = {
-            f"EPS_DEMAND_MONTHLY_{suffix}"
-            for suffix in suffixes
-        }
-
-        actual = {
-            key
-            for key in tables
-            if key.startswith("EPS_DEMAND_MONTHLY_")
-        }
-
-        if actual != expected:
-            raise ValueError(
-                "Demand monthly reports do not match the conditioned-zone count. "
-                f"Missing: {sorted(expected - actual)}; "
-                f"unexpected: {sorted(actual - expected)}."
+        else:
+            demand = self.get_monthly_table(
+                "EPS_DEMAND_MONTHLY",
+                {
+                    "heating": "EPS_DEMAND_HEATING [kWh]",
+                    "cooling": "EPS_DEMAND_COOLING [kWh]",
+                },
             )
-
-        demand = pd.DataFrame(
-            0.0,
-            index=pd.Index(range(1, 13), name="month"),
-            columns=["heating", "cooling"],
-        )
-
-        for suffix in suffixes:
-            report_name = f"EPS_DEMAND_MONTHLY_{suffix}"
-            table = tables[report_name].copy()
-
-            table.index = table.index.map(
-                lambda value: str(value).strip().upper()
-            )
-            table.columns = table.columns.map(
-                lambda value: str(value).strip().upper()
-            )
-
-            if not table.index.is_unique or not table.columns.is_unique:
-                raise ValueError(
-                    f"Duplicate rows or columns in {report_name}."
-                )
-
-            missing_months = set(months) - set(table.index)
-
-            if missing_months:
-                raise ValueError(
-                    f"Missing months in {report_name}: "
-                    f"{sorted(missing_months)}"
-                )
-
-            for mode in ("heating", "cooling"):
-                column = f"EPS_DEMAND_{mode.upper()}_{suffix} [KWH]"
-
-                if column not in table.columns:
-                    raise ValueError(
-                        f"Missing kWh demand column: "
-                        f"{report_name}/{column}"
-                    )
-
-                values = pd.to_numeric(
-                    table.loc[list(months), column],
-                    errors="raise",
-                ).to_numpy(dtype=float)
-
-                if any(
-                    not math.isfinite(value) or value < 0
-                    for value in values
-                ):
-                    raise ValueError(
-                        f"Invalid demand values: "
-                        f"{report_name}/{column}"
-                    )
-
-                demand[mode] += values
+            if (demand < 0).to_numpy().any():
+                raise ValueError("Negative heating or cooling demand.")
 
         demand.attrs["unit"] = "kWh"
         demand.attrs["basis"] = "building_total"
-
         return demand
 
 # ---------------------------------------------------------------------------- #

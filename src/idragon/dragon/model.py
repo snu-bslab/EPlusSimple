@@ -265,30 +265,30 @@ class EnergyModel:
     @staticmethod
     def add_demand_outputs(idf: IDF, names: list[str]) -> None:
         """Output sensible demand in kWh using the existing JtoKWH table setting."""
-        DEMAND_BATCH_SIZE = 50
+        if not names:
+            return
 
-        for number, offset in enumerate(
-            range(0, len(names), DEMAND_BATCH_SIZE),
-            start=1,
-        ):
-            suffix = f"{number:03d}"
-            table = [f"EPS_DEMAND_MONTHLY_{suffix}", 6]
+        last_key = f"Output Variable or Meter Name {len(names)}"
+        if last_key not in idf.idd["Meter:Custom"].allowed_keys:
+            raise ValueError(
+                f"Meter:Custom capacity is too small for {len(names)} systems; "
+                "increase the startup hotfix capacity and regenerate the IDF."
+            )
 
-            for mode in ("Heating", "Cooling"):
-                meter = f"EPS_DEMAND_{mode.upper()}_{suffix}"
-                variable = (
-                    f"Zone Ideal Loads Zone Sensible {mode} Energy"
-                )
+        table = ["EPS_DEMAND_MONTHLY", 6]
 
-                fields = [meter, "Generic"]
+        for mode in ("Heating", "Cooling"):
+            meter = f"EPS_DEMAND_{mode.upper()}"
+            variable = f"Zone Ideal Loads Zone Sensible {mode} Energy"
+            fields = [meter, "Generic"]
 
-                for name in names[offset:offset + DEMAND_BATCH_SIZE]:
-                    fields.extend([name, variable])
+            for name in names:
+                fields.extend([name, variable])
 
-                idf["Meter:Custom"].append(fields)
-                table.extend([meter, "SumOrAverage"])
+            idf["Meter:Custom"].append(fields)
+            table.extend([meter, "SumOrAverage"])
 
-            idf["Output:Table:Monthly"].append(table)
+        idf["Output:Table:Monthly"].append(table)
     
     @staticmethod
     def add_supply_system(
