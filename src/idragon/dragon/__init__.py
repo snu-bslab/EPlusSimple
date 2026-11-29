@@ -56,6 +56,11 @@ from .hvac import (
     SteamBoiler,
     DistrictHeating,
     DistrictCooling,
+    SourceGroup,
+    HotWaterSourceGroup,
+    SteamSourceGroup,
+    ChilledWaterSourceGroup,
+    RefrigerantSourceGroup,
     # supply systems
     SupplySystem,
     SupplyGroup,

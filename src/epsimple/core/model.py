@@ -59,6 +59,7 @@ from . import (
     PhotoVoltaicSystem,
     WindTurbineSystem ,
     NoneSource        ,
+    Loop              ,
     # shape
     Surface                 ,
     Window                  ,
@@ -233,16 +234,15 @@ class GreenRetrofitModel:
         
     @property
     def source_system(self) -> list[SourceSystem]:
-        
+
         sources = {
-            supply.source.ID: supply.source
-            for zone in self.zone
-            for supply in zone.supply_systems
-            if not isinstance(supply.source, NoneSource)
+            source.ID: source
+            for loop in self.get_unique_loops().values()
+            for source in loop.systems
         }
-        
+
         unique_sources = list(sources.values())
-        
+
         return self.__source_system + unique_sources
     
     @property
@@ -472,6 +472,23 @@ class GreenRetrofitModel:
             for zone in self.zone
         }
     
+    def get_unique_loops(self) -> dict[str, Loop]:
+
+        return {
+            supply.source.ID: supply.source
+            for zone in self.zone
+            for supply in zone.supply_systems
+            if isinstance(supply.source, Loop)
+        }
+        
+    def get_unique_sources(self) -> dict[str, SourceSystem]:
+        
+        return {
+            source.ID: source
+            for loop in self.get_unique_loops().values()
+            for source in loop.systems
+        }
+    
     """ model in-out
     """
     
@@ -508,8 +525,13 @@ class GreenRetrofitModel:
             for sys_type, sys_list in vars(input.resources.source_systems).items()
             for sys_item in sys_list
         }
+        loop_dict = {
+            loop_item.id: Loop.TYPE_MAPPER[loop_type].from_json(loop_item, source_system_dict)
+            for loop_type, loop_list in vars(input.resources.loops).items()
+            for loop_item in loop_list
+        }
         supply_system_dict = {
-            sys_item.id: SupplySystem.TYPE_MAPPER[sys_type].from_json(sys_item, source_system_dict)
+            sys_item.id: SupplySystem.TYPE_MAPPER[sys_type].from_json(sys_item, loop_dict)
             for sys_type, sys_list in vars(input.resources.supply_systems).items()
             for sys_item in sys_list
         }
@@ -799,19 +821,12 @@ class GreenRetrofitModel:
         )
         
         # source / supply system
-        supply_dict = dict()
-        source_dict = dict()
-        for zone in self.zone:
-            
-            for supply_sys in zone.supply_systems:
-                
-                if not isinstance(supply_sys.source, NoneSource) and (supply_sys.source.ID not in source_dict.keys()):
-                    source_dict[supply_sys.source.ID] = supply_sys.source.to_dragon()
-                supply_dict[supply_sys.ID] = supply_sys.to_dragon(source_dict)
+        source_dict = {source_id: source.to_dragon()          for source_id, source in self.get_unique_sources().items()}
+        loop_dict   = {loop_id  : loop.to_dragon(source_dict) for loop_id  , loop   in self.get_unique_loops().items()  }
+        supply_dict = {supply.ID: supply.to_dragon(loop_dict) for zone in self.zone for supply in zone.supply_systems   }
         
         zone_supply_dict = {}
         for zone in self.zone:
-
             systems = [supply_dict[system.ID] for system in zone.supply_systems]
             zone_supply_dict[zone.ID] = (dragon.SupplyGroup(systems) if systems else None)
         
