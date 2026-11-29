@@ -26,6 +26,12 @@ from .hvac import (
     ElectricRadiator      ,
     RadiantFloor          ,
     ElectricRadiantFloor  ,
+    # loops
+    Loop              ,
+    HotWaterLoop      ,
+    SteamLoop         ,
+    ChilledWaterLoop  ,
+    RefrigerantLoop   ,
     # source systems
     SourceSystem      ,
     HeatPump          ,

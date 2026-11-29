@@ -167,6 +167,7 @@ class AUTOID_PREFIX(str, Enum):
     
     # hvac
     SOURCE_SYSTEM  = "SRCE"
+    LOOP           = "LOOP"
     SUPPLY_SYSTEM  = "SUPL"
     HEAT_EXCHANGER = "ERVT"
     PV_PANEL       = "PVPN"

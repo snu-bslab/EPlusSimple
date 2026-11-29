@@ -528,7 +528,7 @@
                     "name": "스팀보일러",
                     "fuel_type": "lpg",
                     "efficiency": 0.91,
-                    "capacity" : 3700
+                    "capacity_heating" : 3700
                 }
             ],
             "district_heating": [
