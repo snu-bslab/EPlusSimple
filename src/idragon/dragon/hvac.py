@@ -196,163 +196,157 @@ class HeatPump(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "AirConditioner:VariableRefrigerantFlow"
     
-    def to_idf_object(self) -> list[IdfObject]:
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
     
         curve_obj = [
             # Cooling capacity related
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:CoolingCapaMF_LowTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaMF_LowTemp",
                 0.576882692, 0.017447952, 0.000583269, -1.76324E-06, -7.474E-09, -1.30413E-07,
                 15, 24, -5, 23, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:CoolingCapaBoundary",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaBoundary",
                 25.73473775, -0.03150043, -0.01416595, 0,
                 11, 30, None, None, "Temperature",
             ]),
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:CoolingCapaMF_HighTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaMF_HighTemp",
                 0.6867358, 0.0207631, 0.0005447, -0.0016218, -4.259E-07, -0.0003392,
                 15, 24, 16, 43, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             # Cooling EIR related
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:CoolingEIRMF_LowTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_LowTemp",
                 0.989010541, -0.02347967, 0.000199711, 0.005968336, -1.0289E-07, -0.00015686,
                 15, 24, -5, 23, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:CoolingEIRBoundary",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRBoundary",
                 25.73473775, -0.03150043, -0.01416595, 0,
                 15, 24, None, None, "Temperature",
             ]),
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:CoolingEIRMF_HighTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_HighTemp",
                 0.14351470, 0.01860035, -0.0003954, 0.02485219, 0.00016329, -0.0006244,
                 15, 24, 16, 43, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:CoolingEIRMF_LowPLR",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_LowPLR",
                 0.4628123, -1.0402406, 2.17490997, -0.5974817,
                 0, 1, None, None, "Temperature", "Capacity",
             ]),
             IdfObject("Curve:Linear",[
-                f"Curve_for_{self.idf_objname}:CoolingEIRMF_HighPLR",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_HighPLR",
                 1.0, 0.0,
                 1.0, 1.5,
             ]),
             # Cooling multi-unit related
             IdfObject("Curve:Linear",[
-                f"Curve_for_{self.idf_objname}:CoolingCombCorrection",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCombCorrection",
                 0.618055, 0.381945,
                 1.0, 1.5,
             ]),
             IdfObject("Curve:Linear",[
-                f"Curve_for_{self.idf_objname}:CoolingPLRCorrelation",
+                f"Curve_for_{self.idf_get_objname(group, index)}:CoolingPLRCorrelation",
                 0.85, 0.15,
                 0.0, 1.0,
             ]),
             # Heating capacity related
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:HeatingCapaMF_LowTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaMF_LowTemp",
                 1.014599599, -0.002506703, -0.000141599, 0.026931595, 1.83538E-06, -0.000358147,
                 15, 27, -20, 15, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:HeatingCapaBoundary",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaBoundary",
                 -7.6000882, 3.05090016, -0.1162844, 0.0,
                 15, 27, None, None, "Temperature",
             ]),
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:HeatingCapaMF_HighTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaMF_HighTemp",
                 1.161134821, 0.027478868, -0.00168795, 0.001783378, 2.03208E-06, -6.8969E-05,
                 15, 27, -10, 15, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             # Heating EIR related
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:HeatingEIRMF_LowTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_LowTemp",
                 0.87465501, -0.01319754, 0.00110307, -0.0133118, 0.00089017, -0.00012766,
                 15, 27, -20, 12, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:HeatingEIRBoundary",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRBoundary",
                 -7.6000882, 3.05090016, -0.1162844, 0.0,
                 15, 27, -20, 15, "Temperature",
             ]),
             IdfObject("Curve:Biquadratic",[
-                f"Curve_for_{self.idf_objname}:HeatingEIRMF_HighTemp",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_HighTemp",
                 2.504005146, -0.05736767, 4.07336E-05, -0.12959669, 0.00135839, 0.00317047,
                 15, 27, -10, 15, None, None, "Temperature", "Temperature", "Dimensionless",
             ]),
             IdfObject("Curve:Cubic",[
-                f"Curve_for_{self.idf_objname}:HeatingEIRMF_LowPLR",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_LowPLR",
                 0.1400093, 0.6415002, 0.1339047, 0.0845859,
                 0, 1, None, None, "Dimensionless", "Dimensionless",
             ]),
             IdfObject("Curve:Quadratic",[
-                f"Curve_for_{self.idf_objname}:HeatingEIRMF_HighPLR",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_HighPLR",
                 2.4294355, -2.235887, 0.8064516,
                 1.0, 1.5,
             ]),
             # Heating multi-unit related
             IdfObject("Curve:Linear",[
-                f"Curve_for_{self.idf_objname}:HeatingCombCorrection",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCombCorrection",
                 0.96034, 0.03966,
                 1.0, 1.5,
             ]),
             IdfObject("Curve:Linear",[
-                f"Curve_for_{self.idf_objname}:HeatingPLRCorrelation",
+                f"Curve_for_{self.idf_get_objname(group, index)}:HeatingPLRCorrelation",
                 0.85, 0.15,
                 0.0, 1.0,
             ]),
         ]
         
-        demand_listobj = [
-            IdfObject("ZoneTerminalUnitList",{
-                "Zone Terminal Unit List Name": self.idf_terminalunitlistname
-            })
-        ]
-        
         outdoor_obj = [
             IdfObject("AirConditioner:VariableRefrigerantFlow",{
                 # specifications
-                "Heat Pump Name": self.idf_objname,
+                "Heat Pump Name": self.idf_get_objname(group, index),
                 "Availability Schedule Name": "ALLON",
                 "Gross Rated Total Cooling Capacity": self.cooling_capacity if self.cooling_capacity is not None else "autosize",
                 "Gross Rated Cooling COP": self.cooling_cop,
                 "Fuel Type": self.fuel.value,
                 # Cooling Curves
-                "Cooling Capacity Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_objname}:CoolingCapaMF_LowTemp",
-                "Cooling Capacity Ratio Boundary Curve Name": f"Curve_for_{self.idf_objname}:CoolingCapaBoundary",
-                "Cooling Capacity Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_objname}:CoolingCapaMF_HighTemp",
-                "Cooling Energy Input Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_objname}:CoolingEIRMF_LowTemp",
-                "Cooling Energy Input Ratio Boundary Curve Name": f"Curve_for_{self.idf_objname}:CoolingEIRBoundary",
-                "Cooling Energy Input Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_objname}:CoolingEIRMF_HighTemp",
-                "Cooling Energy Input Ratio Modifier Function of Low Part-Load Ratio Curve Name": f"Curve_for_{self.idf_objname}:CoolingEIRMF_LowPLR",
-                "Cooling Energy Input Ratio Modifier Function of High Part-Load Ratio Curve Name": f"Curve_for_{self.idf_objname}:CoolingEIRMF_HighPLR",
-                "Cooling Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_objname}:CoolingCombCorrection",
-                "Cooling Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_objname}:CoolingPLRCorrelation",
+                "Cooling Capacity Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaMF_LowTemp",
+                "Cooling Capacity Ratio Boundary Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaBoundary",
+                "Cooling Capacity Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaMF_HighTemp",
+                "Cooling Energy Input Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_LowTemp",
+                "Cooling Energy Input Ratio Boundary Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRBoundary",
+                "Cooling Energy Input Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_HighTemp",
+                "Cooling Energy Input Ratio Modifier Function of Low Part-Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_LowPLR",
+                "Cooling Energy Input Ratio Modifier Function of High Part-Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingEIRMF_HighPLR",
+                "Cooling Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCombCorrection",
+                "Cooling Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingPLRCorrelation",
                 # Heating Curves
                 "Gross Rated Heating Capacity": self.heating_capacity if self.heating_capacity is not None else "autosize",
                 "Gross Rated Heating COP": self.heating_cop,
-                "Heating Capacity Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_objname}:HeatingCapaMF_LowTemp",
-                "Heating Capacity Ratio Boundary Curve Name": f"Curve_for_{self.idf_objname}:HeatingCapaBoundary",
-                "Heating Capacity Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_objname}:HeatingCapaMF_HighTemp",
-                "Heating Energy Input Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_objname}:HeatingEIRMF_LowTemp",
-                "Heating Energy Input Ratio Boundary Curve Name": f"Curve_for_{self.idf_objname}:HeatingEIRBoundary",
-                "Heating Energy Input Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_objname}:HeatingEIRMF_HighTemp",
-                "Heating Energy Input Ratio Modifier Function of Low Part-Load Ratio Curve Name": f"Curve_for_{self.idf_objname}:HeatingEIRMF_LowPLR",
-                "Heating Energy Input Ratio Modifier Function of High Part-Load Ratio Curve Name": f"Curve_for_{self.idf_objname}:HeatingEIRMF_HighPLR",
-                "Heating Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_objname}:HeatingCombCorrection",
-                "Heating Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_objname}:HeatingPLRCorrelation",
+                "Heating Capacity Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaMF_LowTemp",
+                "Heating Capacity Ratio Boundary Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaBoundary",
+                "Heating Capacity Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaMF_HighTemp",
+                "Heating Energy Input Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_LowTemp",
+                "Heating Energy Input Ratio Boundary Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRBoundary",
+                "Heating Energy Input Ratio Modifier Function of High Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_HighTemp",
+                "Heating Energy Input Ratio Modifier Function of Low Part-Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_LowPLR",
+                "Heating Energy Input Ratio Modifier Function of High Part-Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_HighPLR",
+                "Heating Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCombCorrection",
+                "Heating Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingPLRCorrelation",
                 # others
                 "Master Thermostat Priority Control Type": "LoadPriority",
                 # connections
-                "Zone Terminal Unit List Name": self.idf_terminalunitlistname,
+                "Zone Terminal Unit List Name": group.idf_terminalunitlistname,
             })
         ]
         
-        return curve_obj + demand_listobj + outdoor_obj
+        return curve_obj + outdoor_obj
 
 
 class CompressorType(str, Enum):
@@ -364,22 +358,26 @@ class CompressorType(str, Enum):
     def __str__(self) -> str:
         return self.value
 
-    def to_idf_curve_object(self, chiller:Chiller) -> list[IdfObject]:
+    def to_idf_curve_object(self,
+        chiller:Chiller,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ) -> list[IdfObject]:
         
         match self.value:
             case "turbo"        : return [
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCapaTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
                     0.257183345, 0.038794102, -0.00021648, 0.046738887, -0.000940235, -0.000342491,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
                     0.933678591, -0.058199196, 0.00449937, 0.002429466, 0.000485893, -0.001214733,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPPLR",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
                     0.222903, 0.313387, 0.46371,
                     0, 1,
                 ]),
@@ -387,17 +385,17 @@ class CompressorType(str, Enum):
             
             case "screw"        : return [
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCapaTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
                     0.907133913, 0.029260566, -0.00036511, -0.000971992, -0.0000906018, 0.000252984,
                     0, 10, 0, 50,
                 ]),
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
                     0.392011698, -0.024908656, -0.001031643, 0.01429376, 0.000406631, -0.000765035,
                     0, 20, 0, 50,
                 ]),
                 IdfObject("Curve:Bicubic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPPLR",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
                     0.044612112, 0.023594163, 0.0000619872, -0.353684198, 1.797965254, -0.0272333223, 0, -0.467387755, 0, 0,
                     14.56, 34.97, 0.18, 1.03,
                 ]),
@@ -405,17 +403,17 @@ class CompressorType(str, Enum):
             
             case "reciprocating": return [
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCapaTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
                     0.9441897, 0.03371079, 0.00009756685, -0.003220573, -0.00004917369, -0.0001775717,
                     5.56, 10, 23.89, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPTemp",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
                     0.727387, -0.01189276, 0.0005411677, 0.001879294, 0.0004734664, -0.000711485,
                     5.56, 10, 23.89, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
-                    f"Curve_for_{chiller.idf_objname}:CoolingCOPPLR",
+                    f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
                     0.04146742, 0.6543795, 0.3044125,
                     0.25, 1.01,
                 ]),
@@ -454,245 +452,30 @@ class Chiller(SourceSystem):
         return "Chiller:Electric:EIR"
     
 
-    def to_idf_object(self) -> list[IdfObject]:
-        
-        curve_obj = self.compressor.to_idf_curve_object(self)
-        
-        component_obj = self.coolingtower.to_idf_object(self) + [
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        curve_obj = self.compressor.to_idf_curve_object(self, group, index)
+
+        component_obj = self.coolingtower.to_idf_object(self, group, index) + [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
+                "Sizing Factor": group.sizing_factor(index),
                 "Reference Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Reference COP"     : self.cop,
                 "Reference Chilled Water Flow Rate"  : "autosize",
                 "Reference Condenser Fluid Flow Rate": "autosize",
-                "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_objname}:CoolingCapaTemp",
-                "Electric Input to Cooling Output Ratio Function of Temperature Curve Name"    : f"Curve_for_{self.idf_objname}:CoolingCOPTemp",
-                "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name": f"Curve_for_{self.idf_objname}:CoolingCOPPLR",
-                "Chilled Water Inlet Node Name" : f"{self.idf_objname} ChilledWater InletNode" ,
-                "Chilled Water Outlet Node Name": f"{self.idf_objname} ChilledWater OutletNode",
-                "Condenser Inlet Node Name" : f"{self.idf_objname} Condenser InletNode" ,
-                "Condenser Outlet Node Name": f"{self.idf_objname} Condenser OutletNode",
+                "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaTemp",
+                "Electric Input to Cooling Output Ratio Function of Temperature Curve Name"    : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPTemp",
+                "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPPLR",
+                "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
+                "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
+                "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
+                "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
             }, ignore_default=True),
-            IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-                "Design Maximum Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
-                "Design Power Consumption": "autosize",
-            }, ignore_default=False),
         ]
-        
-        non_functional_pipes = [
-            # supply
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-        ]
-        
-        branches = [
-            # supply
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : f"{self.idf_objname} ChilledWater InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_objname} ChilledWater OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand: list
-            IdfObject("BranchList", {
-               "Name": self.idf_demandbranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Demand Outlet",
-            }, ignore_default=False),
-        ]
-        
-        connectors = [
-            # supply
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_supplysplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_supplymixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Supply Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_supplysplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_supplymixername,
-            }, ignore_default=False),
-            # demand
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_demandsplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_demandmixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Demand Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_demandsplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_demandmixername,
-            }, ignore_default=False),
-        ]
-        
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:CoolingLoad", {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperationSchemes", {
-                "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:CoolingLoad",
-                "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
-                "Control Scheme 1 Schedule Name": "ALLON"
-            }, ignore_default=False),
-            # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": self.setpoint_temperature
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name":  f"{self.idf_loopname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",     
-            }, ignore_default=False),
-            # availability
-            IdfObject("AvailabilityManager:Scheduled", {
-                "Name": f"{self.idf_loopname} AvailabilityManager",
-                "Schedule Name": "ALLON",
-            }, ignore_default=False),
-            IdfObject("AvailabilityManagerAssignmentList", {
-                "Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Availability Manager 1 Object Type": "AvailabilityManager:Scheduled",
-                "Availability Manager 1 Name": f"{self.idf_loopname} AvailabilityManager",
-            }, ignore_default=False)
-        ]
-        
-        loop = [
-            IdfObject("PlantLoop", {
-                "Name": self.idf_loopname,
-                "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
-                "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": 80,
-                "Minimum Loop Temperature": 0.1,
-                "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode",
-                "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Plant Side Branch List Name": self.idf_supplybranchlistname,
-                "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-                "Demand Side Branch List Name": self.idf_demandbranchlistname,
-                "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
-            }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Cooling",
-                "Design Loop Exit Temperature": 6,
-                "Loop Design Temperature Difference": 4,
-            })
-        ]
-        
-        return curve_obj + component_obj + non_functional_pipes + branches + connectors + loop_controls + loop
+
+        return curve_obj + component_obj
 
 class CoolingTower(ABC):
     
@@ -715,29 +498,29 @@ class CoolingTower(ABC):
     """ idf-related
     """
     
-    def idf_get_objname(self, chiller:Chiller) -> str:
-        return f"CT_for_{chiller.idf_objname}"
+    def idf_get_objname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"CT_for_{chiller.idf_objname(group, index)}"
     
-    def idf_get_loopname(self, chiller:Chiller) -> str:
-        return f"Loop_for_{self.idf_get_objname(chiller)}"
+    def idf_get_loopname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"Loop_for_{self.idf_get_objname(chiller, group, index)}"
     
-    def idf_get_demandbranchlistname(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Demand BranchList"
+    def idf_get_demandbranchlistname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Demand BranchList"
     
-    def idf_get_demandsplittername(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Demand Splitter"
+    def idf_get_demandsplittername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Demand Splitter"
     
-    def idf_get_demandmixername(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Demand Mixer"
+    def idf_get_demandmixername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Demand Mixer"
 
-    def idf_get_supplybranchlistname(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Supply BranchList"
+    def idf_get_supplybranchlistname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Supply BranchList"
 
-    def idf_get_supplysplittername(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Supply Splitter"
+    def idf_get_supplysplittername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Supply Splitter"
 
-    def idf_get_supplymixername(self, chiller:Chiller) -> str:
-        return f"{self.idf_get_loopname(chiller)} Supply Mixer"
+    def idf_get_supplymixername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_loopname(chiller, group, index)} Supply Mixer"
     
     
     @property
@@ -745,16 +528,16 @@ class CoolingTower(ABC):
     def idf_objtypename(self) -> str: ...
     
     @abstractmethod
-    def to_idf_main_object(self, chiller:Chiller) -> list[IdfObject]:
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
         ...
     
-    def to_idf_object(self, chiller:Chiller) -> list[IdfObject]:
+    def to_idf_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
         
-        component_obj = self.to_idf_main_object(chiller) + [
+        component_obj = self.to_idf_main_object(chiller, group, index) + [
             IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_get_objname(chiller)}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller)} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller)} Water OutletNode",
+                "Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)}",
+                "Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water InletNode" ,
+                "Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Maximum Flow Rate": "autosize",
                 "Motor Efficiency": self.pump_efficiency,
                 "Design Power Consumption": "autosize",
@@ -764,202 +547,202 @@ class CoolingTower(ABC):
         non_functional_pipes = [
             # supply
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe OutletNode",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
+                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe OutletNode",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe",
+                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",
             }, ignore_default=False),
             # demand
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe OutletNode",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe",
+                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe OutletNode",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe",
+                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe OutletNode",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe",
+                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe OutletNode",
             }, ignore_default=False),
         ]
         
         branches = [
             # supply
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Inlet",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
                 "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_get_objname(chiller)}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller)} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller)} Water OutletNode",
+                "Component 1 Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)}",
+                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water InletNode" ,
+                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Bypass",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
                 "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Bypass Pipe OutletNode",
+                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
+                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply MainComponent",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
                 "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_get_objname(chiller),
-                "Component 1 Inlet Node Name" : f"{self.idf_get_objname(chiller)} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_objname(chiller)} Water OutletNode",
+                "Component 1 Name": self.idf_get_objname(chiller, group, index),
+                "Component 1 Inlet Node Name" : f"{self.idf_get_objname(chiller, group, index)} Water InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Outlet",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
                 "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe OutletNode",
+                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe",
+                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",
             }, ignore_default=False),
             # supply: list
             IdfObject("BranchList", {
-               "Name": self.idf_get_supplybranchlistname(chiller),
-               "Branch 1 Name": f"{self.idf_get_loopname(chiller)} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_get_loopname(chiller)} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_get_loopname(chiller)} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_get_loopname(chiller)} Supply Outlet",
+               "Name": self.idf_get_supplybranchlistname(chiller, group, index),
+               "Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
+               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
+               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
+               "Branch 4 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
             }, ignore_default=False),
             # demand
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Inlet",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet",
                 "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe OutletNode",
+                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe",
+                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Bypass",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass",
                 "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Bypass Pipe OutletNode",
+                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe",
+                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand MainChiller",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand MainChiller",
                 "Component 1 Object Type": chiller.idf_objtypename,
-                "Component 1 Name": chiller.idf_objname,
-                "Component 1 Inlet Node Name" : f"{chiller.idf_objname} Condenser InletNode",
-                "Component 1 Outlet Node Name": f"{chiller.idf_objname} Condenser OutletNode",
+                "Component 1 Name": chiller.idf_objname(group, index),
+                "Component 1 Inlet Node Name" : f"{chiller.idf_objname(group, index)} Condenser InletNode",
+                "Component 1 Outlet Node Name": f"{chiller.idf_objname(group, index)} Condenser OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Outlet",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet",
                 "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe OutletNode",
+                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe",
+                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe InletNode" ,
+                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe OutletNode",
             }, ignore_default=False),
             # demand: list
             IdfObject("BranchList", {
-               "Name": self.idf_get_demandbranchlistname(chiller),
-               "Branch 1 Name": f"{self.idf_get_loopname(chiller)} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_get_loopname(chiller)} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_get_loopname(chiller)} Demand MainChiller",
-               "Branch 4 Name": f"{self.idf_get_loopname(chiller)} Demand Outlet",
+               "Name": self.idf_get_demandbranchlistname(chiller, group, index),
+               "Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet",
+               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass",
+               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand MainChiller",
+               "Branch 4 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet",
             }, ignore_default=False),
         ]
         
         connectors = [
             # supply
             IdfObject("Connector:Splitter", {
-                "Name": self.idf_get_supplysplittername(chiller),
-                "Inlet Branch Name": f"{self.idf_get_loopname(chiller)} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller)} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller)} Supply Bypass",
+                "Name": self.idf_get_supplysplittername(chiller, group, index),
+                "Inlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
+                "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
+                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("Connector:Mixer", {
-                "Name": self.idf_get_supplymixername(chiller),
-                "Outlet Branch Name": f"{self.idf_get_loopname(chiller)} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller)} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller)} Supply Bypass",
+                "Name": self.idf_get_supplymixername(chiller, group, index),
+                "Outlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
+                "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
+                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("ConnectorList",{
-                "Name": f"{self.idf_get_loopname(chiller)} Supply Connectors",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Connectors",
                 "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_get_supplysplittername(chiller),
+                "Connector 1 Name"       : self.idf_get_supplysplittername(chiller, group, index),
                 "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_get_supplymixername(chiller),
+                "Connector 2 Name"       : self.idf_get_supplymixername(chiller, group, index),
             }, ignore_default=False),
             # demand
             IdfObject("Connector:Splitter", {
-                "Name": self.idf_get_demandsplittername(chiller),
-                "Inlet Branch Name": f"{self.idf_get_loopname(chiller)} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller)} Demand Bypass",
-                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller)} Demand MainChiller",
+                "Name": self.idf_get_demandsplittername(chiller, group, index),
+                "Inlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet",
+                "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass",
+                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand MainChiller",
             }, ignore_default=False),
             IdfObject("Connector:Mixer", {
-                "Name": self.idf_get_demandmixername(chiller),
-                "Outlet Branch Name": f"{self.idf_get_loopname(chiller)} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller)} Demand Bypass",
-                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller)} Demand MainChiller",
+                "Name": self.idf_get_demandmixername(chiller, group, index),
+                "Outlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet",
+                "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Bypass",
+                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Demand MainChiller",
             }, ignore_default=False),
             IdfObject("ConnectorList",{
-                "Name": f"{self.idf_get_loopname(chiller)} Demand Connectors",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Connectors",
                 "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_get_demandsplittername(chiller),
+                "Connector 1 Name"       : self.idf_get_demandsplittername(chiller, group, index),
                 "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_get_demandmixername(chiller),
+                "Connector 2 Name"       : self.idf_get_demandmixername(chiller, group, index),
             }, ignore_default=False),
         ]
         
         loop_controls = [
             # load distribution
             IdfObject("CondenserEquipmentList", {
-                "Name": f"{self.idf_get_loopname(chiller)} EquipmentList",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} EquipmentList",
                 "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_get_objname(chiller),
+                "Equipment 1 Name": self.idf_get_objname(chiller, group, index),
             }, ignore_default=False),
             IdfObject("PlantEquipmentOperation:CoolingLoad", {
-                "Name": f"{self.idf_get_loopname(chiller)} Operation",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} Operation",
                 "Load Range 1 Lower Limit":    0,
                 "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_get_loopname(chiller)} EquipmentList",
+                "Range 1 Equipment List Name": f"{self.idf_get_loopname(chiller, group, index)} EquipmentList",
             }, ignore_default=False),
             IdfObject("CondenserEquipmentOperationSchemes", {
-                "Name": f"{self.idf_get_loopname(chiller)} OperationScheme",
+                "Name": f"{self.idf_get_loopname(chiller, group, index)} OperationScheme",
                 "Control Scheme 1 Object Type": "PlantEquipmentOperation:CoolingLoad",
-                "Control Scheme 1 Name": f"{self.idf_get_loopname(chiller)} Operation",
+                "Control Scheme 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Operation",
                 "Control Scheme 1 Schedule Name": "ALLON"
             }, ignore_default=False),
             # setpoint
             IdfObject("SetpointManager:FollowOutdoorAirTemperature", {
-                "Name":  f"{self.idf_get_loopname(chiller)} SetpointManager",
+                "Name":  f"{self.idf_get_loopname(chiller, group, index)} SetpointManager",
                 "Offset Temperature Difference": 1.5,
                 "Maximum Setpoint Temperature": 50,
                 "Minimum Setpoint Temperature": 20,
-                "Setpoint Node or NodeList Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe OutletNode",     
+                "Setpoint Node or NodeList Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",     
             }, ignore_default=False),
         ]
         
         loop = [
             IdfObject("CondenserLoop", {
-                "Name": self.idf_get_loopname(chiller),
-                "Condenser Equipment Operation Scheme Name": f"{self.idf_get_loopname(chiller)} OperationScheme",
-                "Condenser Loop Temperature Setpoint Node Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe OutletNode",
+                "Name": self.idf_get_loopname(chiller, group, index),
+                "Condenser Equipment Operation Scheme Name": f"{self.idf_get_loopname(chiller, group, index)} OperationScheme",
+                "Condenser Loop Temperature Setpoint Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",
                 "Maximum Loop Temperature": 50,
                 "Minimum Loop Temperature":  5,
                 "Maximum Loop Flow Rate":"autosize",
                 "Minimum Loop Flow Rate": 0,
-                "Condenser Side Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller)} Water InletNode",
-                "Condenser Side Outlet Node Name": f"{self.idf_get_loopname(chiller)} Supply Outlet Pipe OutletNode",
-                "Condenser Side Branch List Name": self.idf_get_supplybranchlistname(chiller),
-                "Condenser Side Connector List Name": f"{self.idf_get_loopname(chiller)} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_get_loopname(chiller)} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_get_loopname(chiller)} Demand Outlet Pipe OutletNode",
-                "Condenser Demand Side Branch List Name": self.idf_get_demandbranchlistname(chiller),
-                "Condenser Demand Side Connector List Name": f"{self.idf_get_loopname(chiller)} Demand Connectors",
+                "Condenser Side Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water InletNode",
+                "Condenser Side Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",
+                "Condenser Side Branch List Name": self.idf_get_supplybranchlistname(chiller, group, index),
+                "Condenser Side Connector List Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Connectors",
+                "Demand Side Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Demand Inlet Pipe InletNode",
+                "Demand Side Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet Pipe OutletNode",
+                "Condenser Demand Side Branch List Name": self.idf_get_demandbranchlistname(chiller, group, index),
+                "Condenser Demand Side Connector List Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Connectors",
             }, ignore_default=False),
             IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_get_loopname(chiller),
+                "Plant or Condenser Loop Name": self.idf_get_loopname(chiller, group, index),
                 "Loop Type": "Condenser",
                 "Design Loop Exit Temperature": 29,
                 "Loop Design Temperature Difference": 5,
@@ -975,13 +758,13 @@ class OpenSingleSpeedCoolingTower(CoolingTower):
     def idf_objtypename(self) -> str: 
         return "CoolingTower:SingleSpeed"
     
-    def to_idf_main_object(self, chiller:Chiller) -> list[IdfObject]: 
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
 
         return [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_get_objname(chiller),
-                "Water Inlet Node Name": f"{self.idf_get_objname(chiller)} Water InletNode",
-                "Water Outlet Node Name": f"{self.idf_get_objname(chiller)} Water OutletNode",
+                "Name": self.idf_get_objname(chiller, group, index),
+                "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
+                "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Water Flow Rate"          : "autosize",
                 "Design Air Flow Rate"            : "autosize",
                 "Design Fan Power"                : "autosize",
@@ -1000,13 +783,13 @@ class OpenTwoSpeedCoolingTower(CoolingTower):
     def idf_objtypename(self) -> str: 
         return "CoolingTower:TwoSpeed"
     
-    def to_idf_main_object(self, chiller:Chiller) -> list[IdfObject]: 
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
 
         return [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_get_objname(chiller),
-                "Water Inlet Node Name": f"{self.idf_get_objname(chiller)} Water InletNode",
-                "Water Outlet Node Name": f"{self.idf_get_objname(chiller)} Water OutletNode",
+                "Name": self.idf_get_objname(chiller, group, index),
+                "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
+                "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Water Flow Rate"          : "autosize",
                 "High Fan Speed Air Flow Rate"            : "autosize",
                 "High Fan Speed Fan Power"                : "autosize",
@@ -1028,13 +811,13 @@ class ClosedSingleSpeedCoolingTower(CoolingTower):
     def idf_objtypename(self) -> str: 
         return "FluidCooler:SingleSpeed"
     
-    def to_idf_main_object(self, chiller:Chiller) -> list[IdfObject]: 
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
 
         return [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_get_objname(chiller),
-                "Water Inlet Node Name": f"{self.idf_get_objname(chiller)} Water InletNode",
-                "Water Outlet Node Name": f"{self.idf_get_objname(chiller)} Water OutletNode",
+                "Name": self.idf_get_objname(chiller, group, index),
+                "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
+                "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Air Flow Rate U-Factor Times Area Value": "autosize",
                 "Nominal Capacity": self.capacity if self.capacity is not None else (chiller.capacity if chiller.capacity is not None else 1E6),
                 "Design Entering Water Temperature": 35,
@@ -1051,13 +834,13 @@ class ClosedTwoSpeedCoolingTower(CoolingTower):
     def idf_objtypename(self) -> str: 
         return "FluidCooler:TwoSpeed"
     
-    def to_idf_main_object(self, chiller:Chiller) -> list[IdfObject]: 
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
 
         return [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_get_objname(chiller),
-                "Water Inlet Node Name": f"{self.idf_get_objname(chiller)} Water InletNode",
-                "Water Outlet Node Name": f"{self.idf_get_objname(chiller)} Water OutletNode",
+                "Name": self.idf_get_objname(chiller, group, index),
+                "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
+                "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Performance Input Method": "UFactorTimesAreaAndDesignWaterFlowRate",
                 "High Fan Speed U-Factor Times Area Value": "autosize",
                 "Low Fan Speed U-Factor Times Area Value": "autocalculate",
@@ -1102,17 +885,18 @@ class AbsorptionChiller(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "Chiller:Absorption"
 
-    def to_idf_object(self) -> list[IdfObject]:
-                
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
         component_obj = [
             IdfObject(self.idf_objtypename, {
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
+                "Sizing Factor": group.sizing_factor(index),
                 "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Nominal Pumping Power": "autosize",
-                "Chilled Water Inlet Node Name" : f"{self.idf_objname} ChilledWater InletNode" ,
-                "Chilled Water Outlet Node Name": f"{self.idf_objname} ChilledWater OutletNode",
-                "Condenser Inlet Node Name" : f"{self.idf_objname} Condenser InletNode" ,
-                "Condenser Outlet Node Name": f"{self.idf_objname} Condenser OutletNode",
+                "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
+                "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
+                "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
+                "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Minimum Part Load Ratio": 0.15,
                 "Maximum Part Load Ratio": 1,
                 "Optimum Part Load Ratio": 0.65,
@@ -1126,232 +910,16 @@ class AbsorptionChiller(SourceSystem):
                 "Coefficient 2 of the Pump Electric Use Part Load Ratio Curve": 0,
                 "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0,
                 "Chilled Water Outlet Temperature Lower Limit": 5,
-                "Generator Inlet Node Name" : f"{self.idf_objname} Generator InletNode",
-                "Generator Outlet Node Name": f"{self.idf_objname} Generator OutletNode",
+                "Generator Inlet Node Name" : f"{self.idf_get_objname(group, index)} Generator InletNode",
+                "Generator Outlet Node Name": f"{self.idf_get_objname(group, index)} Generator OutletNode",
                 "Generator Heat Source Type": "HotWater",
                 "Design Generator Fluid Flow Rate": "autosize",
             }),
-            IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-                "Design Maximum Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
-                "Design Power Consumption": "autosize",
-            }, ignore_default=False),
         ]
-        
-        non_functional_pipes = [
-            # supply
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-        ]
-        
-        branches = [
-            # supply
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : f"{self.idf_objname} ChilledWater InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_objname} ChilledWater OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand: list
-            IdfObject("BranchList", {
-               "Name": self.idf_demandbranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Demand Outlet",
-            }, ignore_default=False),
-        ]
-        
-        connectors = [
-            # supply
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_supplysplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_supplymixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Supply Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_supplysplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_supplymixername,
-            }, ignore_default=False),
-            # demand
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_demandsplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_demandmixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Demand Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_demandsplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_demandmixername,
-            }, ignore_default=False),
-        ]
-        
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:CoolingLoad", {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperationSchemes", {
-                "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:CoolingLoad",
-                "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
-                "Control Scheme 1 Schedule Name": "ALLON"
-            }, ignore_default=False),
-            # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": self.setpoint_temperature
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name":  f"{self.idf_loopname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",     
-            }, ignore_default=False),
-            # availability
-            IdfObject("AvailabilityManager:Scheduled", {
-                "Name": f"{self.idf_loopname} AvailabilityManager",
-                "Schedule Name": "ALLON",
-            }, ignore_default=False),
-            IdfObject("AvailabilityManagerAssignmentList", {
-                "Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Availability Manager 1 Object Type": "AvailabilityManager:Scheduled",
-                "Availability Manager 1 Name": f"{self.idf_loopname} AvailabilityManager",
-            }, ignore_default=False)
-        ]
-        
-        subloop_obj = self.heatsource.to_idf_object_as_generator(self) + self.coolingtower.to_idf_object(self)
-        
-        loop_obj = [
-            IdfObject("PlantLoop", {
-                "Name": self.idf_loopname,
-                "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
-                "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": 80,
-                "Minimum Loop Temperature": 0.1,
-                "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode",
-                "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Plant Side Branch List Name": self.idf_supplybranchlistname,
-                "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-                "Demand Side Branch List Name": self.idf_demandbranchlistname,
-                "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
-            }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Cooling",
-                "Design Loop Exit Temperature": 6,
-                "Loop Design Temperature Difference": 4,
-            })
-        ]
-        
-        return component_obj+non_functional_pipes+branches+connectors+loop_controls+subloop_obj+loop_obj
+
+        subloop_obj = self.heatsource.to_idf_object_as_generator(self, group, index) + self.coolingtower.to_idf_object(self, group, index)
+
+        return component_obj+subloop_obj
 
 class Boiler(SourceSystem):
     
@@ -1380,270 +948,63 @@ class Boiler(SourceSystem):
     def idf_objtypename(self) -> str:
         return "Boiler:HotWater"
         
-    def to_idf_object(self) -> list[IdfObject]:
-        
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
         components = [
             IdfObject("Boiler:HotWater",{
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
+                "Sizing Factor": group.sizing_factor(index),
                 "Fuel Type": self.fuel.value,
                 "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Nominal Thermal Efficiency": self.efficiency,
                 "Efficiency Curve Temperature Evaluation Variable": "LeavingBoiler",
-                "Boiler Water Inlet Node Name" : f"{self.idf_objname} Water InletNode" ,
-                "Boiler Water Outlet Node Name": f"{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-                "Design Maximum Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
-                "Design Power Consumption": "autosize",
+                "Boiler Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} Water InletNode" ,
+                "Boiler Water Outlet Node Name": f"{self.idf_get_objname(group, index)} Water OutletNode",
             }, ignore_default=False),
         ]
-        
-        non_functional_pipes = [
-            # supply
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-        ]
-        
-        branches = [
-            # supply
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : f"{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand: list
-            IdfObject("BranchList", {
-               "Name": self.idf_demandbranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Demand Outlet",
-            }, ignore_default=False),
-        ]
-        
-        connectors = [
-            # supply
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_supplysplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_supplymixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Supply Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_supplysplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_supplymixername,
-            }, ignore_default=False),
-            # demand
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_demandsplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_demandmixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Demand Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_demandsplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_demandmixername,
-            }, ignore_default=False),
-        ]
-        
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:HeatingLoad", {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperationSchemes", {
-                "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:HeatingLoad",
-                "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
-                "Control Scheme 1 Schedule Name": "ALLON"
-            }, ignore_default=False),
-            # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": self.setpoint_temperature
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name":  f"{self.idf_loopname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",     
-            }, ignore_default=False),
-            # availability
-            IdfObject("AvailabilityManager:Scheduled", {
-                "Name": f"{self.idf_loopname} AvailabilityManager",
-                "Schedule Name": "ALLON",
-            }, ignore_default=False),
-            IdfObject("AvailabilityManagerAssignmentList", {
-                "Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Availability Manager 1 Object Type": "AvailabilityManager:Scheduled",
-                "Availability Manager 1 Name": f"{self.idf_loopname} AvailabilityManager",
-            }, ignore_default=False)
-        ]
-        
-        loop = [
-            IdfObject("PlantLoop", {
-                "Name": self.idf_loopname,
-                "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
-                "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": 99.9,
-                "Minimum Loop Temperature":  0.1,
-                "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode",
-                "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Plant Side Branch List Name": self.idf_supplybranchlistname,
-                "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-                "Demand Side Branch List Name": self.idf_demandbranchlistname,
-                "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
-            }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Heating",
-                "Design Loop Exit Temperature": self.setpoint_temperature,
-                "Loop Design Temperature Difference": 10,
-            })
-        ]
-        
-        return components + non_functional_pipes + branches + connectors + loop_controls + loop
 
-    def to_idf_object_as_generator(self, target:AbsorptionChiller):
-        
-        subloop_obj = self.to_idf_object()
-        
-        generatorbranch_name = f"{self.idf_loopname} Demand MainGenerator"
+        return components
+
+    def to_idf_object_as_generator(self,
+        target:AbsorptionChiller,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ):
+
+        subloop = HotWaterSourceGroup(
+            f"Generator_for_{target.idf_get_objname(group, index)}",
+            [self],
+        )
+        subloop_obj = subloop.to_idf_object()
+
+        generatorbranch_name = f"{subloop.idf_loopname} Demand MainGenerator"
         generatorbranch_obj = [
             IdfObject("Branch", {
                     "Name": generatorbranch_name,
                     "Component 1 Object Type": "Chiller:Absorption",
-                    "Component 1 Name": target.idf_objname,
-                    "Component 1 Inlet Node Name" : f"{target.idf_objname} Generator InletNode",
-                    "Component 1 Outlet Node Name": f"{target.idf_objname} Generator OutletNode",
+                    "Component 1 Name": target.idf_get_objname(group, index),
+                    "Component 1 Inlet Node Name" : f"{target.idf_get_objname(group, index)} Generator InletNode",
+                    "Component 1 Outlet Node Name": f"{target.idf_get_objname(group, index)} Generator OutletNode",
                 }),
         ]
-        
-         # splitter
-        subloop_demandspliter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == self.idf_demandsplittername][0]
+
+        # splitter
+        subloop_demandspliter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == subloop.idf_demandsplittername][0]
         num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandspliter_obj)
         subloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = generatorbranch_name
-        
+
         # mixer
-        subloop_demandmixer_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == self.idf_demandmixername][0]
+        subloop_demandmixer_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == subloop.idf_demandmixername][0]
         num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandmixer_obj)
         subloop_demandmixer_obj[f"Inlet Branch {num_current_branches+1} Name"] = generatorbranch_name
-        
+
         # branchlist
-        subloop_demandbranchlist_obj = [obj for obj in subloop_obj if (obj.idd.name == "BranchList") and obj["Name"] == self.idf_demandbranchlistname][0]
+        subloop_demandbranchlist_obj = [obj for obj in subloop_obj if (obj.idd.name == "BranchList") and obj["Name"] == subloop.idf_demandbranchlistname][0]
         num_current_branches = DemandBranchAppender.count_current_branches_branchlist(subloop_demandbranchlist_obj)
         lastbranch = subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"]
         subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"] = generatorbranch_name
         subloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
-        
+
         return subloop_obj + generatorbranch_obj
 
 class SteamBoiler(SourceSystem):
@@ -1677,252 +1038,29 @@ class SteamBoiler(SourceSystem):
     def idf_objtypename(self) -> str:
         return "Boiler:Steam"
         
-    def to_idf_object(self) -> list[IdfObject]:
-        
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
         components = [
             IdfObject("Boiler:Steam",{
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
+                "Sizing Factor": group.sizing_factor(index),
                 "Fuel Type": self.fuel.value,
                 "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Maximum Operating Pressure": self.maximum_operating_pressure,
                 "Theoretical Efficiency": self.efficiency,
-                "Design Outlet Steam Temperature": self.setpoint_temperature,
+                "Design Outlet Steam Temperature": group.setpoint_temperature,
                 "Minimum Part Load Ratio": 0.001,
                 "Maximum Part Load Ratio": 1.0,
                 "Optimum Part Load Ratio": 1.0,
                 "Coefficient 1 of Fuel Use Function of Part Load Ratio Curve": 1.0,
                 "Coefficient 2 of Fuel Use Function of Part Load Ratio Curve": 0.0,
                 "Coefficient 3 of Fuel Use Function of Part Load Ratio Curve": 0.0,
-                "Water Inlet Node Name"  : f"{self.idf_objname} Steam InletNode" ,
-                "Steam Outlet Node Name": f"{self.idf_objname} Steam OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pump:VariableSpeed:Condensate",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Steam InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Steam OutletNode",
-                "Design Steam Volume Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
-                "Design Power Consumption": "autosize",
+                "Water Inlet Node Name"  : f"{self.idf_get_objname(group, index)} Steam InletNode" ,
+                "Steam Outlet Node Name": f"{self.idf_get_objname(group, index)} Steam OutletNode",
             }, ignore_default=False),
         ]
-        
-        non_functional_pipes = [
-            # supply
-            IdfObject("Pipe:Adiabatic:Steam",{
-                "Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic:Steam",{
-                "Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Pipe:Adiabatic:Steam",{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic:Steam",{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic:Steam",{
-                "Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-        ]
-        
-        branches = [
-            # supply
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed:Condensate",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Steam InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Steam OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic:Steam",
-                "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : f"{self.idf_objname} Steam InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_objname} Steam OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic:Steam",
-                "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic:Steam",
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic:Steam",
-                "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic:Steam",
-                "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand: list
-            IdfObject("BranchList", {
-               "Name": self.idf_demandbranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Demand Outlet",
-            }, ignore_default=False),
-        ]
-        
-        connectors = [
-            # supply
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_supplysplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_supplymixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Supply Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_supplysplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_supplymixername,
-            }, ignore_default=False),
-            # demand
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_demandsplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_demandmixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Demand Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_demandsplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_demandmixername,
-            }, ignore_default=False),
-        ]
-        
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:HeatingLoad", {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperationSchemes", {
-                "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:HeatingLoad",
-                "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
-                "Control Scheme 1 Schedule Name": "ALLON"
-            }, ignore_default=False),
-            # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": self.setpoint_temperature
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name":  f"{self.idf_loopname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name": f"{self.idf_objname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_objname} Steam OutletNode",
-            }, ignore_default=False),
-            # availability
-            IdfObject("AvailabilityManager:Scheduled", {
-                "Name": f"{self.idf_loopname} AvailabilityManager",
-                "Schedule Name": "ALLON",
-            }, ignore_default=False),
-            IdfObject("AvailabilityManagerAssignmentList", {
-                "Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Availability Manager 1 Object Type": "AvailabilityManager:Scheduled",
-                "Availability Manager 1 Name": f"{self.idf_loopname} AvailabilityManager",
-            }, ignore_default=False)
-        ]
-        
-        loop = [
-            IdfObject("PlantLoop", {
-                "Name": self.idf_loopname,
-                "Fluid Type": "Steam",
-                "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
-                "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": self.setpoint_temperature + 10,
-                "Minimum Loop Temperature":  0.1,
-                "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Steam InletNode",
-                "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Plant Side Branch List Name": self.idf_supplybranchlistname,
-                "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-                "Demand Side Branch List Name": self.idf_demandbranchlistname,
-                "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Plant Loop Demand Calculation Scheme": "SingleSetpoint",
-            }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Steam",
-                "Design Loop Exit Temperature": self.setpoint_temperature,
-                "Loop Design Temperature Difference": self.degree_of_subcooling,
-            })
-        ]
-        
-        return components + non_functional_pipes + branches + connectors + loop_controls + loop
+
+        return components
     
 
 class DistrictHeating(SourceSystem):
@@ -1956,234 +1094,24 @@ class DistrictHeating(SourceSystem):
     def idf_outletnodename(self) -> str:
         return f"{self.idf_objname} Demand Inlet Pipe InletNode"
     
-    def to_idf_object(self) -> list[IdfObject]:
-        
+    def idf_get_inletnodename(self, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_objname(group, index)} Supply Outlet Pipe OutletNode"
+    
+    def idf_get_outletnodename(self, group:SourceGroup|None=None, index:int=0) -> str:
+        return f"{self.idf_get_objname(group, index)} Demand Inlet Pipe InletNode"
+    
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
         components = [
             IdfObject(self.idf_objtypename,{
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
                 "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
-                "Hot Water Inlet Node Name" : self.idf_inletnodename,
-                "Hot Water Outlet Node Name": self.idf_outletnodename,
-            }, ignore_default=False),
-            IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-                "Design Maximum Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
-                "Design Power Consumption": "autosize",
+                "Hot Water Inlet Node Name" : self.idf_get_inletnodename(group, index),
+                "Hot Water Outlet Node Name": self.idf_get_outletnodename(group, index),
             }, ignore_default=False),
         ]
-        
-        non_functional_pipes = [
-            # supply
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-        ]
-        
-        branches = [
-            # supply
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : self.idf_inletnodename,
-                "Component 1 Outlet Node Name": self.idf_outletnodename,
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
-            # demand
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-            }, ignore_default=False),
-            # demand: list
-            IdfObject("BranchList", {
-               "Name": self.idf_demandbranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Demand Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Demand Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Demand Outlet",
-            }, ignore_default=False),
-        ]
-        
-        connectors = [
-            # supply
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_supplysplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_supplymixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Supply Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_supplysplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_supplymixername,
-            }, ignore_default=False),
-            # demand
-            IdfObject("Connector:Splitter", {
-                "Name": self.idf_demandsplittername,
-                "Inlet Branch Name": f"{self.idf_loopname} Demand Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("Connector:Mixer", {
-                "Name": self.idf_demandmixername,
-                "Outlet Branch Name": f"{self.idf_loopname} Demand Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Demand Bypass",
-            }, ignore_default=False),
-            IdfObject("ConnectorList",{
-                "Name": f"{self.idf_loopname} Demand Connectors",
-                "Connector 1 Object Type": "Connector:Splitter",
-                "Connector 1 Name"       : self.idf_demandsplittername,
-                "Connector 2 Object Type": "Connector:Mixer",
-                "Connector 2 Name"       : self.idf_demandmixername,
-            }, ignore_default=False),
-        ]
-        
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:HeatingLoad", {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject("PlantEquipmentOperationSchemes", {
-                "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:HeatingLoad",
-                "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
-                "Control Scheme 1 Schedule Name": "ALLON"
-            }, ignore_default=False),
-            # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
-            }, ignore_default=False),
-            IdfObject("SetpointManager:Scheduled", {
-                "Name":  f"{self.idf_loopname} SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
-                "Setpoint Node or NodeList Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",     
-            }, ignore_default=False),
-            # availability
-            IdfObject("AvailabilityManager:Scheduled", {
-                "Name": f"{self.idf_loopname} AvailabilityManager",
-                "Schedule Name": "ALLON",
-            }, ignore_default=False),
-            IdfObject("AvailabilityManagerAssignmentList", {
-                "Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Availability Manager 1 Object Type": "AvailabilityManager:Scheduled",
-                "Availability Manager 1 Name": f"{self.idf_loopname} AvailabilityManager",
-            }, ignore_default=False)
-        ]
-        
-        loop = [
-            IdfObject("PlantLoop", {
-                "Name": self.idf_loopname,
-                "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
-                "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT + 10,
-                "Minimum Loop Temperature":  0.1,
-                "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode",
-                "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Plant Side Branch List Name": self.idf_supplybranchlistname,
-                "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
-                "Demand Side Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
-                "Demand Side Branch List Name": self.idf_demandbranchlistname,
-                "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
-            }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
-                "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Heating",
-                "Design Loop Exit Temperature": DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT,
-                "Loop Design Temperature Difference": DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT - DistrictHeating.RETURN_TEMPERATURE_DEFAULT,
-            })
-        ]
-        
-        return components + non_functional_pipes + branches + connectors + loop_controls + loop
+
+        return components
 
 class DistrictCooling(SourceSystem):
     
@@ -2215,49 +1143,166 @@ class DistrictCooling(SourceSystem):
     def idf_outletnodename(self) -> str:
         return f"{self.idf_objname} Demand Inlet Pipe InletNode"
     
-    def to_idf_object(self) -> list[IdfObject]:
-        
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
         component_obj = [
             IdfObject(self.idf_objtypename,{
-                "Name": self.idf_objname,
+                "Name": self.idf_get_objname(group, index),
                 "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
-                "Chilled Water Inlet Node Name" : self.idf_inletnodename,
-                "Chilled Water Outlet Node Name": self.idf_outletnodename,
+                "Chilled Water Inlet Node Name" : self.idf_get_inletnodename(group, index),
+                "Chilled Water Outlet Node Name": self.idf_get_outletnodename(group, index),
             }, ignore_default=False),
-            IdfObject("Pump:VariableSpeed",{
-                "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
-                "Design Maximum Flow Rate": "autosize",
-                "Motor Efficiency": self.pump_efficiency,
+        ]
+
+        return component_obj
+
+
+class SourceGroup:
+
+    supported_sources = ()
+
+    def __init__(self,
+        name   :str,
+        systems:list[SourceSystem],
+        ) -> None:
+
+        self.name = name
+        self.systems = systems
+        self._direct_source = None
+
+    def sizing_factor(self, index:int) -> float:
+
+        if len(self.systems) == 1:
+            return 1
+        if any(system.capacity is None for system in self.systems):
+            return 1 / len(self.systems)
+        return self.systems[index].capacity / sum(system.capacity for system in self.systems)
+
+    """ idf-related naming rules
+    """
+
+    @property
+    def idf_objname(self) -> str:
+        if self._direct_source is not None:
+            return self._direct_source.idf_objname
+        return f"{type(self).__name__}_named_{self.name}"
+
+    @property
+    def idf_loopname(self) -> str:
+        return f"Loop_for_{self.name}"
+
+    @property
+    def idf_demandbranchlistname(self) -> str:
+        return f"{self.idf_loopname} Demand BranchList"
+
+    @property
+    def idf_demandsplittername(self) -> str:
+        return f"{self.idf_loopname} Demand Splitter"
+
+    @property
+    def idf_demandmixername(self) -> str:
+        return f"{self.idf_loopname} Demand Mixer"
+
+    @property
+    def idf_supplybranchlistname(self) -> str:
+        return f"{self.idf_loopname} Supply BranchList"
+
+    @property
+    def idf_supplysplittername(self) -> str:
+        return f"{self.idf_loopname} Supply Splitter"
+
+    @property
+    def idf_supplymixername(self) -> str:
+        return f"{self.idf_loopname} Supply Mixer"
+
+    
+    def to_idf_object(self) -> list[IdfObject]:
+        
+        if isinstance(self, HotWaterSourceGroup):
+            fluid_name = "Water"
+            pipe_type = "Pipe:Adiabatic"
+            operation_type = "PlantEquipmentOperation:HeatingLoad"
+            sizing_type = "Heating"
+            setpoint_temperature = self.setpoint_temperature
+            is_district = all(isinstance(system, DistrictHeating) for system in self.systems)
+            temperature_difference = 55 if is_district else 10
+            maximum_temperature = 130 if is_district else 99.9
+
+        elif isinstance(self, SteamSourceGroup):
+            fluid_name = "Steam"
+            pipe_type = "Pipe:Adiabatic:Steam"
+            operation_type = "PlantEquipmentOperation:HeatingLoad"
+            sizing_type = "Steam"
+            setpoint_temperature = self.setpoint_temperature
+            temperature_difference = self.degree_of_subcooling
+            maximum_temperature = setpoint_temperature + 10
+
+        elif isinstance(self, ChilledWaterSourceGroup):
+            fluid_name = "Water"
+            pipe_type = "Pipe:Adiabatic"
+            operation_type = "PlantEquipmentOperation:CoolingLoad"
+            sizing_type = "Cooling"
+            setpoint_temperature = self.setpoint_temperature
+            temperature_difference = 4
+            maximum_temperature = 80
+
+        if isinstance(self, SteamSourceGroup):
+            pump_type = "Pump:VariableSpeed:Condensate"
+            pump_flow_field = "Design Steam Volume Flow Rate"
+            pump_name = f"VSDPump_for_{self.idf_objname}"
+        elif self.pump_type == "constant":
+            pump_type = "Pump:ConstantSpeed"
+            pump_flow_field = "Design Flow Rate"
+            pump_name = f"ConstantPump_for_{self.idf_objname}"
+        else:
+            pump_type = "Pump:VariableSpeed"
+            pump_flow_field = "Design Maximum Flow Rate"
+            pump_name = f"VSDPump_for_{self.idf_objname}"
+
+        setting_source = self._direct_source
+        if setting_source is None and len(self.systems) == 1:
+            setting_source = self.systems[0]
+        pump_efficiency = 0.9 if setting_source is None else setting_source.pump_efficiency
+        
+        components = []
+        for index, system in enumerate(self.systems):
+            components += system.to_idf_main_object(self, index)
+
+        components += [
+            IdfObject(pump_type,{
+                "Name": pump_name,
+                "Inlet Node Name" : f"{pump_name} {fluid_name} InletNode" ,
+                "Outlet Node Name": f"{pump_name} {fluid_name} OutletNode",
+                pump_flow_field: "autosize",
+                "Motor Efficiency": pump_efficiency,
                 "Design Power Consumption": "autosize",
             }, ignore_default=False),
         ]
         
         non_functional_pipes = [
             # supply
-            IdfObject("Pipe:Adiabatic",{
+            IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Supply Bypass Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
             }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
+            IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Supply Outlet Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
             }, ignore_default=False),
             # demand
-            IdfObject("Pipe:Adiabatic",{
+            IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Demand Inlet Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
             }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
+            IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Demand Bypass Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
             }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
+            IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Demand Outlet Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
@@ -2268,58 +1313,73 @@ class DistrictCooling(SourceSystem):
             # supply
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Supply Inlet",
-                "Component 1 Object Type": "Pump:VariableSpeed",
-                "Component 1 Name": f"VSDPump_for_{self.idf_objname}",
-                "Component 1 Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
-                "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
+                "Component 1 Object Type": pump_type,
+                "Component 1 Name": pump_name,
+                "Component 1 Inlet Node Name" : f"{pump_name} {fluid_name} InletNode" ,
+                "Component 1 Outlet Node Name": f"{pump_name} {fluid_name} OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
+                "Component 1 Object Type": pipe_type,
                 "Component 1 Name": f"{self.idf_loopname} Supply Bypass Pipe",
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Bypass Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
             }, ignore_default=False),
-            IdfObject("Branch",{
-                "Name": f"{self.idf_loopname} Supply MainComponent",
-                "Component 1 Object Type": self.idf_objtypename,
-                "Component 1 Name": self.idf_objname,
-                "Component 1 Inlet Node Name" : self.idf_inletnodename,
-                "Component 1 Outlet Node Name": self.idf_outletnodename,
-            }, ignore_default=False),
+        ]
+
+        main_branch_names = []
+        for index, system in enumerate(self.systems):
+            branch_name = f"{self.idf_loopname} Supply MainComponent"
+            if len(self.systems) > 1:
+                branch_name += f"_{index+1}"
+            main_branch_names.append(branch_name)
+            branches.append(
+                IdfObject("Branch",{
+                    "Name": branch_name,
+                    "Component 1 Object Type": system.idf_objtypename,
+                    "Component 1 Name": system.idf_get_objname(self, index),
+                    "Component 1 Inlet Node Name" : system.idf_get_inletnodename(self, index),
+                    "Component 1 Outlet Node Name": system.idf_get_outletnodename(self, index),
+                }, ignore_default=False),
+            )
+
+        supply_branchlist = IdfObject("BranchList", {
+            "Name": self.idf_supplybranchlistname,
+            "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
+            "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
+        }, ignore_default=False)
+        for index, branch_name in enumerate(main_branch_names):
+            supply_branchlist[f"Branch {index+3} Name"] = branch_name
+        supply_branchlist[f"Branch {len(self.systems)+3} Name"] = f"{self.idf_loopname} Supply Outlet"
+
+        branches += [
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Supply Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
+                "Component 1 Object Type": pipe_type,
                 "Component 1 Name": f"{self.idf_loopname} Supply Outlet Pipe",
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Supply Outlet Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
             }, ignore_default=False),
             # supply: list
-            IdfObject("BranchList", {
-               "Name": self.idf_supplybranchlistname,
-               "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_loopname} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=False),
+            supply_branchlist,
             # demand
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
+                "Component 1 Object Type": pipe_type,
                 "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Demand Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
+                "Component 1 Object Type": pipe_type,
                 "Component 1 Name": f"{self.idf_loopname} Demand Bypass Pipe",
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Bypass Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Demand Outlet",
-                "Component 1 Object Type": "Pipe:Adiabatic",
+                "Component 1 Object Type": pipe_type,
                 "Component 1 Name": f"{self.idf_loopname} Demand Outlet Pipe",
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Outlet Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
@@ -2338,14 +1398,10 @@ class DistrictCooling(SourceSystem):
             IdfObject("Connector:Splitter", {
                 "Name": self.idf_supplysplittername,
                 "Inlet Branch Name": f"{self.idf_loopname} Supply Inlet",
-                "Outlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
             }, ignore_default=False),
             IdfObject("Connector:Mixer", {
                 "Name": self.idf_supplymixername,
                 "Outlet Branch Name": f"{self.idf_loopname} Supply Outlet",
-                "Inlet Branch 1 Name": f"{self.idf_loopname} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
             }, ignore_default=False),
             IdfObject("ConnectorList",{
                 "Name": f"{self.idf_loopname} Supply Connectors",
@@ -2373,15 +1429,18 @@ class DistrictCooling(SourceSystem):
                 "Connector 2 Name"       : self.idf_demandmixername,
             }, ignore_default=False),
         ]
+        for index, branch_name in enumerate(main_branch_names):
+            connectors[0][f"Outlet Branch {index+1} Name"] = branch_name
+            connectors[1][f"Inlet Branch {index+1} Name"] = branch_name
+        connectors[0][f"Outlet Branch {len(self.systems)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
+        connectors[1][f"Inlet Branch {len(self.systems)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
         
         loop_controls = [
             # load distribution
             IdfObject("PlantEquipmentList", {
                 "Name": f"{self.idf_loopname} EquipmentList",
-                "Equipment 1 Object Type": self.idf_objtypename,
-                "Equipment 1 Name": self.idf_objname
             }, ignore_default=False),
-            IdfObject("PlantEquipmentOperation:CoolingLoad", {
+            IdfObject(operation_type, {
                 "Name": f"{self.idf_loopname} Operation",
                 "Load Range 1 Lower Limit":    0,
                 "Load Range 1 Upper Limit": 1E20,
@@ -2389,14 +1448,14 @@ class DistrictCooling(SourceSystem):
             }, ignore_default=False),
             IdfObject("PlantEquipmentOperationSchemes", {
                 "Name": f"{self.idf_loopname} OperationScheme",
-                "Control Scheme 1 Object Type": "PlantEquipmentOperation:CoolingLoad",
+                "Control Scheme 1 Object Type": operation_type,
                 "Control Scheme 1 Name": f"{self.idf_loopname} Operation",
                 "Control Scheme 1 Schedule Name": "ALLON"
             }, ignore_default=False),
             # setpoint
             IdfObject("Schedule:Constant", {
                 "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": DistrictCooling.SETPOINT_TEMPERATURE_DEFAULT
+                "Hourly Value": setpoint_temperature
             }, ignore_default=False),
             IdfObject("SetpointManager:Scheduled", {
                 "Name":  f"{self.idf_loopname} SetpointManager",
@@ -2416,15 +1475,30 @@ class DistrictCooling(SourceSystem):
             }, ignore_default=False)
         ]
         
+        for index, system in enumerate(self.systems):
+            loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_objtypename
+            loop_controls[0][f"Equipment {index+1} Name"] = system.idf_get_objname(self, index)
+
+        if isinstance(self, SteamSourceGroup):
+            for index, system in enumerate(self.systems):
+                loop_controls.append(
+                    IdfObject("SetpointManager:Scheduled", {
+                        "Name": f"{system.idf_get_objname(self, index)} SetpointManager",
+                        "Control Variable": "Temperature",
+                        "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
+                        "Setpoint Node or NodeList Name": system.idf_get_outletnodename(self, index),
+                    }, ignore_default=False),
+                )
+        
         loop = [
             IdfObject("PlantLoop", {
                 "Name": self.idf_loopname,
                 "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
                 "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": 80,
-                "Minimum Loop Temperature": 0.1,
+                "Maximum Loop Temperature": 99.9,
+                "Maximum Loop Temperature": maximum_temperature,
                 "Maximum Loop Flow Rate":"autosize",
-                "Plant Side Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode",
+                "Plant Side Inlet Node Name" : f"{pump_name} {fluid_name} InletNode",
                 "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
                 "Plant Side Branch List Name": self.idf_supplybranchlistname,
                 "Plant Side Connector List Name": f"{self.idf_loopname} Supply Connectors",
@@ -2432,17 +1506,137 @@ class DistrictCooling(SourceSystem):
                 "Demand Side Outlet Node Name": f"{self.idf_loopname} Demand Outlet Pipe OutletNode",
                 "Demand Side Branch List Name": self.idf_demandbranchlistname,
                 "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
-                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
+                "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
+                "Fluid Type": fluid_name,
+                "Load Distribution Scheme": "UniformLoad",
             }, ignore_default=False),
             IdfObject("Sizing:Plant",{
                 "Plant or Condenser Loop Name": self.idf_loopname,
-                "Loop Type": "Cooling",
-                "Design Loop Exit Temperature": DistrictCooling.SETPOINT_TEMPERATURE_DEFAULT,
-                "Loop Design Temperature Difference": 4,
+                "Loop Type": sizing_type,
+                "Design Loop Exit Temperature": setpoint_temperature,
+                "Loop Design Temperature Difference": temperature_difference,
             })
         ]
         
-        return component_obj + non_functional_pipes + branches + connectors + loop_controls + loop
+        return components + non_functional_pipes + branches + connectors + loop_controls + loop
+
+class HotWaterSourceGroup(SourceGroup):
+
+    supported_sources = (Boiler, DistrictHeating)
+
+    def __init__(self,
+        name   :str,
+        systems:list[SourceSystem],
+        *,
+        pump_type:str|None=None,
+        ) -> None:
+
+        super().__init__(name, systems)
+        self.pump_type = "variable" if pump_type is None else pump_type
+
+    @property
+    def setpoint_temperature(self) -> int|float:
+        setting_source = self._direct_source
+        if setting_source is None and len(self.systems) == 1:
+            setting_source = self.systems[0]
+        if isinstance(setting_source, Boiler):
+            return setting_source.setpoint_temperature
+        if all(isinstance(system, DistrictHeating) for system in self.systems):
+            return DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
+        return 60
+
+
+class SteamSourceGroup(SourceGroup):
+
+    supported_sources = (SteamBoiler,)
+
+    @property
+    def setpoint_temperature(self) -> int|float:
+        setting_source = self._direct_source
+        if setting_source is None and len(self.systems) == 1:
+            setting_source = self.systems[0]
+        if setting_source is not None:
+            return setting_source.setpoint_temperature
+        return 100
+
+    @property
+    def degree_of_subcooling(self) -> int|float:
+        setting_source = self._direct_source
+        if setting_source is None and len(self.systems) == 1:
+            setting_source = self.systems[0]
+        if setting_source is not None:
+            return setting_source.degree_of_subcooling
+        return 5
+
+
+class ChilledWaterSourceGroup(SourceGroup):
+
+    supported_sources = (Chiller, AbsorptionChiller, DistrictCooling)
+
+    def __init__(self,
+        name   :str,
+        systems:list[SourceSystem],
+        *,
+        pump_type:str|None=None,
+        ) -> None:
+
+        super().__init__(name, systems)
+        self.pump_type = "variable" if pump_type is None else pump_type
+
+    @property
+    def setpoint_temperature(self) -> int|float:
+        setting_source = self._direct_source
+        if setting_source is None and len(self.systems) == 1:
+            setting_source = self.systems[0]
+        if isinstance(setting_source, (Chiller, AbsorptionChiller)):
+            return setting_source.setpoint_temperature
+        if all(isinstance(system, DistrictCooling) for system in self.systems):
+            return DistrictCooling.SETPOINT_TEMPERATURE_DEFAULT
+        return 6
+    
+
+class RefrigerantSourceGroup(SourceGroup):
+
+    supported_sources = (HeatPump,)
+
+    @property
+    def idf_terminalunitlistname(self) -> str:
+        if self._direct_source is not None:
+            return self._direct_source.idf_terminalunitlistname
+        return f"Terminal_Units_for_{self.idf_loopname}"
+
+    def to_idf_object(self) -> list[IdfObject]:
+
+        demand_listobj = [
+            IdfObject("ZoneTerminalUnitList",{
+                "Zone Terminal Unit List Name": self.idf_terminalunitlistname,
+            })
+        ]
+
+        component_obj = self.systems[0].to_idf_main_object(self, 0)
+
+        if len(self.systems) > 1:
+            outdoor_obj = [obj for obj in component_obj if obj.idd.name == "AirConditioner:VariableRefrigerantFlow"][0]
+
+            if all(system.heating_capacity is None for system in self.systems):
+                outdoor_obj["Gross Rated Heating Capacity"] = "autosize"
+                outdoor_obj["Gross Rated Heating COP"] = len(self.systems) / sum(1 / system.heating_cop for system in self.systems)
+            else:
+                heating_capacity = sum(system.heating_capacity for system in self.systems)
+                heating_input = sum(system.heating_capacity / system.heating_cop for system in self.systems)
+                outdoor_obj["Gross Rated Heating Capacity"] = heating_capacity
+                outdoor_obj["Gross Rated Heating COP"] = heating_capacity / heating_input
+
+            if all(system.cooling_capacity is None for system in self.systems):
+                outdoor_obj["Gross Rated Total Cooling Capacity"] = "autosize"
+                outdoor_obj["Gross Rated Cooling COP"] = len(self.systems) / sum(1 / system.cooling_cop for system in self.systems)
+            else:
+                cooling_capacity = sum(system.cooling_capacity for system in self.systems)
+                cooling_input = sum(system.cooling_capacity / system.cooling_cop for system in self.systems)
+                outdoor_obj["Gross Rated Total Cooling Capacity"] = cooling_capacity
+                outdoor_obj["Gross Rated Cooling COP"] = cooling_capacity / cooling_input
+
+        return demand_listobj + component_obj
 
 # ---------------------------------------------------------------------------- #
 #                                SUPPLY SYSTEMS                                #
@@ -2461,7 +1655,7 @@ class SupplySystemToIdfPostProcessor(ABC):
         self.supply = supply
     
     @property
-    def source(self) -> SourceSystem:
+    def source(self) -> SourceSystem|SourceGroup:
         return self.supply.source
     
     @abstractmethod
@@ -3002,7 +2196,7 @@ class SupplyGroup:
     @property
     def sources(
         self,
-        ) -> tuple[SourceSystem, ...]:
+        ) -> tuple[SourceSystem|SourceGroup, ...]:
 
         unique_sources = []
 
@@ -3060,7 +2254,7 @@ class DXIndoorUnit(SupplySystem):
     
     def __init__(self,
         name,
-        source:SourceSystem,
+        source:SourceSystem|SourceGroup,
         *,
         fan_efficiency   = 0.7, # - 
         fan_pressure     = 100, # Pa
@@ -3212,7 +2406,7 @@ class FanCoilUnit(SupplySystem):
     
     def __init__(self,
         name,
-        source:SourceSystem,
+        source:SourceSystem|SourceGroup,
         *,
         fan_efficiency   = 0.7, # - 
         fan_pressure     = 100, # Pa
@@ -3232,11 +2426,11 @@ class FanCoilUnit(SupplySystem):
     
     @property
     def heatable(self) -> bool:
-        return isinstance(self.source, Boiler|DistrictHeating)
+        return isinstance(self.source, Boiler|DistrictHeating|HotWaterSourceGroup)
         
     @property
     def coolable(self) -> bool:
-        return isinstance(self.source, Chiller|AbsorptionChiller|DistrictCooling)
+        return isinstance(self.source, Chiller|AbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
     
     """ idf-related
     """
@@ -3424,7 +2618,7 @@ class Radiator(SupplySystem):
     def __init__(self,
         name:str,
         capacity:int|float   ,
-        source  :SourceSystem,
+        source  :SourceSystem|SourceGroup,
         *,
         radiant_fraction:int|float = 0
         ) -> None:
@@ -3452,7 +2646,7 @@ class Radiator(SupplySystem):
     
     @property
     def idf_objtypename(self) -> str:
-        if isinstance(self.source, SteamBoiler):
+        if isinstance(self.source, SteamBoiler|SteamSourceGroup):
             return "ZoneHVAC:Baseboard:RadiantConvective:Steam"
         else:
             return "ZoneHVAC:Baseboard:RadiantConvective:Water"
@@ -3466,13 +2660,8 @@ class Radiator(SupplySystem):
         
         if availability is None:
             availability = zone.profile.hvac_availability
-        
-        if (not self.heatable and for_heating) or (not self.coolable and for_cooling):
-            raise ValueError(
-                f"그런건 못해요..."
-            )
 
-        is_steam = isinstance(self.source, SteamBoiler)
+        is_steam = isinstance(self.source, SteamBoiler|SteamSourceGroup)
         fluid_name = "Steam" if is_steam else "Water"
         inlet_node_name  = f"{self.idf_get_objname(zone)} {fluid_name} InletNode"
         outlet_node_name = f"{self.idf_get_objname(zone)} {fluid_name} OutletNode"
@@ -3590,7 +2779,7 @@ class RadiantFloor(SupplySystem):
     
     def __init__(self,
         name  :str,
-        source:SourceSystem,
+        source:SourceSystem|SourceGroup,
         *,
         throttling_range:int|float = 2,
         ) -> None:

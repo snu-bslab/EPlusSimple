@@ -1069,7 +1069,7 @@ class Loop:
         for system in self.systems:
             if not isinstance(system, self.SUPPORTED_SOURCES):
                 raise TypeError(
-                    f"Unsupported source system for {type(self).__name__} {self.ID}: {type(system).__name__}."
+                    f"Unsupported source system for {type(self).__name__} {self.name}: {type(system).__name__}."
                 )
 
         if ID is None:
