@@ -65,9 +65,26 @@ class Fuel(str, Enum):
 
 class SourceSystem(ABC):
 
-    
     @abstractmethod
-    def to_idf_object(self) -> list[IdfObject]: ...
+    def to_idf_main_object(
+        self,
+        group:SourceGroup,
+        index:int,
+        ) -> list[IdfObject]: ...
+    
+    def to_idf_object(self) -> list[IdfObject]:
+
+        for group_type in (
+            HotWaterSourceGroup,
+            SteamSourceGroup,
+            ChilledWaterSourceGroup,
+            RefrigerantSourceGroup,
+            ):
+
+            if isinstance(self, group_type.supported_sources):
+                group = group_type(self.name, [self])
+                group._direct_source = self
+                return group.to_idf_object()
     
     """ idf-related naming rules
     """
@@ -75,6 +92,45 @@ class SourceSystem(ABC):
     @property
     def idf_objname(self) -> str:
         return f"{type(self).__name__}_named_{self.name}"
+    
+    def idf_get_objname(
+        self,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ) -> str:
+
+        if group is None or group._direct_source is self:
+            return self.idf_objname
+
+        return f"{self.idf_objname}_in_{group.name}_{index+1}"
+    
+    @property
+    def idf_fluidname(self) -> str:
+
+        if isinstance(self, Boiler):
+            return "Water"
+
+        elif isinstance(self, SteamBoiler):
+            return "Steam"
+
+        elif isinstance(self, (Chiller, AbsorptionChiller)):
+            return "ChilledWater"
+    
+    def idf_get_inletnodename(
+        self,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ) -> str:
+
+        return f"{self.idf_get_objname(group, index)} {self.idf_fluidname} InletNode"
+    
+    def idf_get_outletnodename(
+        self,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ) -> str:
+
+        return f"{self.idf_get_objname(group, index)} {self.idf_fluidname} OutletNode"
     
     @property
     @abstractmethod
