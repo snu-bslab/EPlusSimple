@@ -499,7 +499,7 @@ class CoolingTower(ABC):
     """
     
     def idf_get_objname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
-        return f"CT_for_{chiller.idf_objname(group, index)}"
+        return f"CT_for_{chiller.idf_get_objname(group, index)}"
     
     def idf_get_loopname(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
         return f"Loop_for_{self.idf_get_objname(chiller, group, index)}"
@@ -630,9 +630,9 @@ class CoolingTower(ABC):
             IdfObject("Branch",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand MainChiller",
                 "Component 1 Object Type": chiller.idf_objtypename,
-                "Component 1 Name": chiller.idf_objname(group, index),
-                "Component 1 Inlet Node Name" : f"{chiller.idf_objname(group, index)} Condenser InletNode",
-                "Component 1 Outlet Node Name": f"{chiller.idf_objname(group, index)} Condenser OutletNode",
+                "Component 1 Name": chiller.idf_get_objname(group, index),
+                "Component 1 Inlet Node Name" : f"{chiller.idf_get_objname(group, index)} Condenser InletNode",
+                "Component 1 Outlet Node Name": f"{chiller.idf_get_objname(group, index)} Condenser OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Demand Outlet",
@@ -1495,7 +1495,7 @@ class SourceGroup:
                 "Name": self.idf_loopname,
                 "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
                 "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Maximum Loop Temperature": 99.9,
+                "Minimum Loop Temperature":  0.1,
                 "Maximum Loop Temperature": maximum_temperature,
                 "Maximum Loop Flow Rate":"autosize",
                 "Plant Side Inlet Node Name" : f"{pump_name} {fluid_name} InletNode",
