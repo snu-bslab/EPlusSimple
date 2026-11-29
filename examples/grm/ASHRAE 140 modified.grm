@@ -232,7 +232,7 @@
                 {
                     "id": "SUPL-0x000000",
                     "name": "실내기-실",
-                    "source_system_id": "SRCE-0x000000"
+                    "source_system_id": "LOOP-0x000000"
                 }
             ],
             "fan_coil_unit": [
@@ -248,11 +248,44 @@
                 {
                     "id": "SUPL-0x000001",
                     "name":"바닥난방",
-                    "source_system_id": "SRCE-0x000001"
+                    "source_system_id": "LOOP-0x000001"
                 }
             ],
             "electric_radiant_floor": [
 
+            ]
+        },
+        "loops": {
+            "hot_water": [
+                {
+                    "id": "LOOP-0x000001",
+                    "name": "보일러 루프",
+                    "source_system_assignments": [
+                        {
+                            "id": "SRCE-0x000001",
+                            "count": 1
+                        }
+                    ],
+                    "pump_type": "variable"
+                }
+            ],
+            "steam": [
+
+            ],
+            "chilled_water": [
+
+            ],
+            "refrigerant": [
+                {
+                    "id": "LOOP-0x000000",
+                    "name": "실외기 루프",
+                    "source_system_assignments": [
+                        {
+                            "id": "SRCE-0x000000",
+                            "count": 1
+                        }
+                    ]
+                }
             ]
         },
         "source_systems": {
