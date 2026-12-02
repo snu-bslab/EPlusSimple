@@ -584,7 +584,11 @@ class GreenRetrofitModel:
             if assignment.id in windturbine_system_dict.keys()
             for _ in range(assignment.count)
         ]
-        grm.hotwater = list(source_system_dict[sys_id] for sys_id in input.building.hotwater_source_system_ids)
+        grm.hotwater = list(
+            sys
+            for loop_id in input.building.hotwater_loop_ids
+            for sys in loop_dict[loop_id].systems
+        )
         
         # assign adjacent-zone references
         zone_dict = {zone.ID: zone for zone in grm.zone}

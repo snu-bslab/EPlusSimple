@@ -111,8 +111,8 @@
         "renewable_energy_system_assignments":[
 
         ],
-        "hotwater_source_system_ids":[
-            "SRCE-0x000001"
+        "hotwater_loop_ids":[
+            "LOOP-0x000001"
         ]     
     },
     "resources": {

@@ -221,8 +221,9 @@
                 "count": 2
             }
         ],
-        "hotwater_source_system_ids":[
-            "SRCE-0x000001"
+        "hotwater_loop_ids":[
+            "LOOP-0x000001",
+            "LOOP-0x000002"
         ]     
     },
     "resources": {
