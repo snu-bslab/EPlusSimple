@@ -54,6 +54,7 @@ from . import (
     Boiler            ,
     DistrictHeating   ,
     DistrictCooling   ,
+    HeatStorageSystem ,
     SupplySystem      ,
     VentilationSystem ,
     PhotoVoltaicSystem,
@@ -525,8 +526,15 @@ class GreenRetrofitModel:
             for sys_type, sys_list in vars(input.resources.source_systems).items()
             for sys_item in sys_list
         }
+        storage_system_dict = {
+            sys_item.id: HeatStorageSystem.TYPE_MAPPER[storage_type].from_json(sys_item)
+            for storage_type, storage_list in vars(input.resources.heat_storage_systems).items()
+            for sys_item in storage_list
+        }
         loop_dict = {
-            loop_item.id: Loop.TYPE_MAPPER[loop_type].from_json(loop_item, source_system_dict)
+            loop_item.id: (Loop.TYPE_MAPPER[loop_type].from_json(loop_item, source_system_dict, storage_system_dict)
+            if loop_type == "chilled_water"
+            else Loop.TYPE_MAPPER[loop_type].from_json(loop_item, source_system_dict))
             for loop_type, loop_list in vars(input.resources.loops).items()
             for loop_item in loop_list
         }

@@ -32,6 +32,10 @@ from .hvac import (
     SteamLoop         ,
     ChilledWaterLoop  ,
     RefrigerantLoop   ,
+    # heat storage systems
+    HeatStorageSystem  ,
+    IceStorage         ,
+    ChilledWaterStorage,
     # source systems
     SourceSystem      ,
     HeatPump          ,

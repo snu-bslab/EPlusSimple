@@ -1046,6 +1046,212 @@ class NoneSource(SourceSystem):
     def to_dragon(self) -> None:
         return None
 
+
+# ---------------------------------------------------------------------------- #
+#                             HEAT STORAGE SYSTEMS                             #
+# ---------------------------------------------------------------------------- #
+
+class HeatStorageSystem:
+    
+    TYPE_MAPPER = {}
+
+
+class IceStorage(HeatStorageSystem):
+    
+    def __init__(self,
+        name    :str,
+        capacity:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.capacity = capacity
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+        
+    """ fundamental properties
+    """
+    
+    @property
+    def capacity(self) -> int|float:
+        return self.__capacity
+    
+    @capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def capacity(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError(
+                "capacity must be a positive finite number in kWh."
+            )
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "capacity must be a positive finite number in kWh."
+            )
+
+        self.__capacity = value
+        
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:IceStorage) -> bool:
+        
+        # type validation
+        if not isinstance(other, IceStorage):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        return self.capacity == other.capacity
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        ) -> IceStorage:
+        
+        return IceStorage(
+            input.name,
+            input.capacity,
+            ID=input.id,
+        )
+    
+    def to_dragon(self) -> dragon.IceStorage:
+        
+        return dragon.IceStorage(
+            self.ID,
+            self.capacity,
+        )
+
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return (
+            f"IceStorage {self.name} (ID={self.ID})\n"
+            f"\t- capacity={self.capacity:4,.1f}kWh"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<IceStorage {self.name} (ID={self.ID}) at {hex(id(self))}>"
+    
+
+class ChilledWaterStorage(HeatStorageSystem):
+    
+    def __init__(self,
+        name  :str,
+        volume:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.volume = volume
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+        
+    """ fundamental properties
+    """
+    
+    @property
+    def volume(self) -> int|float:
+        return self.__volume
+    
+    @volume.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def volume(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError(
+                "volume must be a positive finite number in m3."
+            )
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "volume must be a positive finite number in m3."
+            )
+
+        self.__volume = value
+        
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:ChilledWaterStorage) -> bool:
+        
+        # type validation
+        if not isinstance(other, ChilledWaterStorage):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        return self.volume == other.volume
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        ) -> ChilledWaterStorage:
+        
+        return ChilledWaterStorage(
+            input.name,
+            input.volume,
+            ID=input.id,
+        )
+    
+    def to_dragon(self) -> dragon.ChilledWaterStorage:
+        
+        return dragon.ChilledWaterStorage(
+            self.ID,
+            self.volume,
+        )
+        
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return (
+            f"ChilledWaterStorage {self.name} (ID={self.ID})\n"
+            f"\t- volume={self.volume:4,.1f}m3"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<ChilledWaterStorage {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
 # ---------------------------------------------------------------------------- #
 #                                     LOOPS                                    #
 # ---------------------------------------------------------------------------- #
@@ -1213,6 +1419,7 @@ class ChilledWaterLoop(Loop):
     def __init__(self,
         name     :str,
         systems  :list[SourceSystem],
+        storages :list[HeatStorageSystem],
         pump_type:str,
         *,
         ID:str|None=None,
@@ -1220,6 +1427,7 @@ class ChilledWaterLoop(Loop):
 
         super().__init__(name, systems, ID=ID)
         self.pump_type = pump_type
+        self.storages = storages
 
     """ fundamental properties
     """
@@ -1249,6 +1457,7 @@ class ChilledWaterLoop(Loop):
     def from_json(
         input             :SimpleNamespace,
         source_system_dict:dict[str, SourceSystem],
+        storage_type_dict :dict[str, HeatStorageSystem],
         ) -> ChilledWaterLoop:
 
         return ChilledWaterLoop(
@@ -1256,6 +1465,11 @@ class ChilledWaterLoop(Loop):
             [
                 source_system_dict[assignment.id]
                 for assignment in input.source_system_assignments
+                for _ in range(assignment.count)
+            ],
+            storages=[
+                storage_type_dict[assignment.id]
+                for assignment in input.heat_storage_system_assignments
                 for _ in range(assignment.count)
             ],
             pump_type=input.pump_type,
@@ -2241,6 +2455,11 @@ SourceSystem.TYPE_MAPPER = {
     "boiler"             : Boiler            ,
     "steam_boiler"       : SteamBoiler       ,
     "district_heating"   : DistrictHeating   ,
+}
+
+HeatStorageSystem.TYPE_MAPPER = {
+    "ice"          : IceStorage        ,
+    "chilled_water": ChilledWaterStorage,
 }
 
 Loop.TYPE_MAPPER = {

@@ -476,6 +476,16 @@
                             "count": 1
                         }
                     ],
+                    "heat_storage_system_assignments": [
+                        {
+                            "id": "HSTR-0x000000",
+                            "count": 2
+                        },
+                        {
+                            "id": "HSTR-0x000001",
+                            "count": 1
+                        }
+                    ],
                     "pump_type": "variable"
                 }
             ],
@@ -538,6 +548,22 @@
                     "name": "지역난방"
                 }
 
+            ]
+        },
+        "heat_storage_systems": {
+            "ice": [
+                {
+                    "id": "HSTR-0x000000",
+                    "name": "빙축열조",
+                    "capacity": 1000000
+                }
+            ],
+            "chilled_water": [
+                {
+                    "id": "HSTR-0x000001",
+                    "name": "수축열조",
+                    "volume": 100
+                }
             ]
         },
         "ventilation_systems": {

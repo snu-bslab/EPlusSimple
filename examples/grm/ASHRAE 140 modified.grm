@@ -320,6 +320,14 @@
 
             ]
         },
+        "heat_storage_systems": {
+            "ice": [
+
+            ],
+            "chilled_water": [
+
+            ]
+        },
         "ventilation_systems": {
             "energy_recovery_ventilator": [
 
