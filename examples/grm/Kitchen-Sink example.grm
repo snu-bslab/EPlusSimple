@@ -23,7 +23,8 @@
                            "SUPL-0x000000",
                            "SUPL-0x000002",
                            "SUPL-0x000004",
-                           "SUPL-0x000005"
+                           "SUPL-0x000005",
+                           "SUPL-0x000006"
                         ],
                         "ventilation_system_assignments": [
 
@@ -116,7 +117,9 @@
                         "supply_system_ids": [
                             "SUPL-0x000001",
                             "SUPL-0x000000",
-                            "SUPL-0x000003"
+                            "SUPL-0x000003",
+                            "SUPL-0x000007",
+                            "SUPL-0x000008"
                         ],
                         "ventilation_system_assignments": [
 
@@ -396,6 +399,31 @@
                     "source_system_id": "LOOP-0x000003"
                 }
 
+            ],
+            "air_handling_unit": [
+                {
+                    "id": "SUPL-0x000006",
+                    "name": "직팽식 외기도입 공조기",
+                    "fan_type": "constant",
+                    "heat_recovery": true,
+                    "efficiency_heating": 0.8,
+                    "efficiency_cooling": 0.7,
+                    "source_system_id": "LOOP-0x000000"
+                },
+                {
+                    "id": "SUPL-0x000007",
+                    "name": "냉온수식 공조기 (온수부분)",
+                    "fan_type": "variable",
+                    "heat_recovery": false,
+                    "source_system_id": "LOOP-0x000001"
+                },
+                {
+                    "id": "SUPL-0x000008",
+                    "name": "냉온수식 공조기 (냉수부분)",
+                    "fan_type": "variable",
+                    "heat_recovery": false,
+                    "source_system_id": "LOOP-0x000003"
+                }
             ],
             "radiator": [
                 {
