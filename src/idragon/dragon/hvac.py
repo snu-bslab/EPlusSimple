@@ -1049,41 +1049,79 @@ class AbsorptionChiller(SourceSystem):
         self.setpoint_temperature = setpoint_temperature
     
     @property
-    def idf_objtypename(self) -> str: 
-        return "Chiller:Absorption"
+    def idf_objtypename(self) -> str:
+        return "ChillerHeater:Absorption:DirectFired"
 
     def to_idf_object(self) -> list[IdfObject]:
-                
+
+        NONUSED_HOTWATER_FLOWRATE = 1E-4
+
+        curve_obj = [
+            IdfObject("Curve:Biquadratic", [
+                f"Curve_for_{self.idf_objname}:ConstantTemperature",
+                1, 0, 0, 0, 0, 0,
+                0, 100, 0, 100,
+                None, None, "Temperature", "Temperature", "Dimensionless",
+            ]),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{self.idf_objname}:CoolingFuelPLR",
+                0.03303, 0.6852, 0.2818,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{self.idf_objname}:ConstantPLR",
+                1, 0, 0,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+        ]
+
         component_obj = [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_objname,
-                "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
-                "Nominal Pumping Power": "autosize",
-                "Chilled Water Inlet Node Name" : f"{self.idf_objname} ChilledWater InletNode" ,
+                "Nominal Cooling Capacity": self.capacity if self.capacity is not None else "autosize",
+                "Heating to Cooling Capacity Ratio": 0,
+                "Fuel Input to Cooling Output Ratio": 1 / (self.cop * self.heatsource.efficiency),
+                "Fuel Input to Heating Output Ratio": 1 / self.heatsource.efficiency,
+                "Electric Input to Cooling Output Ratio": 0.0045,
+                "Electric Input to Heating Output Ratio": 0,
+                "Chilled Water Inlet Node Name": f"{self.idf_objname} ChilledWater InletNode",
                 "Chilled Water Outlet Node Name": f"{self.idf_objname} ChilledWater OutletNode",
-                "Condenser Inlet Node Name" : f"{self.idf_objname} Condenser InletNode" ,
+                "Condenser Inlet Node Name": f"{self.idf_objname} Condenser InletNode",
                 "Condenser Outlet Node Name": f"{self.idf_objname} Condenser OutletNode",
+                "Hot Water Inlet Node Name": f"{self.idf_objname} NonUsedHotWater InletNode",
+                "Hot Water Outlet Node Name": f"{self.idf_objname} NonUsedHotWater OutletNode",
                 "Minimum Part Load Ratio": 0.15,
                 "Maximum Part Load Ratio": 1,
                 "Optimum Part Load Ratio": 0.65,
-                "Design Condenser Inlet Temperature": 35,
-                "Design Chilled Water Flow Rate"  : "autosize",
+                "Design Entering Condenser Water Temperature": 35,
+                "Design Leaving Chilled Water Temperature": self.setpoint_temperature,
+                "Design Chilled Water Flow Rate": "autosize",
                 "Design Condenser Water Flow Rate": "autosize",
-                "Coefficient 1 of the Hot Water or Steam Use Part Load Ratio Curve": 0.03303 / self.cop,
-                "Coefficient 2 of the Hot Water or Steam Use Part Load Ratio Curve": 0.6852  / self.cop,
-                "Coefficient 3 of the Hot Water or Steam Use Part Load Ratio Curve": 0.2818  / self.cop,
-                "Coefficient 1 of the Pump Electric Use Part Load Ratio Curve": 1,
-                "Coefficient 2 of the Pump Electric Use Part Load Ratio Curve": 0,
-                "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0,
-                "Chilled Water Outlet Temperature Lower Limit": 5,
-                "Generator Inlet Node Name" : f"{self.idf_objname} Generator InletNode",
-                "Generator Outlet Node Name": f"{self.idf_objname} Generator OutletNode",
-                "Generator Heat Source Type": "HotWater",
-                "Design Generator Fluid Flow Rate": "autosize",
+                "Design Hot Water Flow Rate": NONUSED_HOTWATER_FLOWRATE,
+                "Cooling Capacity Function of Temperature Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantTemperature",
+                "Fuel Input to Cooling Output Ratio Function of Temperature Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantTemperature",
+                "Fuel Input to Cooling Output Ratio Function of Part Load Ratio Curve Name":
+                    f"Curve_for_{self.idf_objname}:CoolingFuelPLR",
+                "Electric Input to Cooling Output Ratio Function of Temperature Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantTemperature",
+                "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantPLR",
+                "Heating Capacity Function of Cooling Capacity Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantPLR",
+                "Fuel Input to Heat Output Ratio During Heating Only Operation Curve Name":
+                    f"Curve_for_{self.idf_objname}:ConstantPLR",
+                "Temperature Curve Input Variable": "EnteringCondenser",
+                "Condenser Type": "WaterCooled",
+                "Chilled Water Temperature Lower Limit": 5,
+                "Fuel Type": Fuel(self.heatsource.fuel).value,
             }),
-            IdfObject("Pump:VariableSpeed",{
+            IdfObject("Pump:VariableSpeed", {
                 "Name": f"VSDPump_for_{self.idf_objname}",
-                "Inlet Node Name" : f"VSDPump_for_{self.idf_objname} Water InletNode" ,
+                "Inlet Node Name": f"VSDPump_for_{self.idf_objname} Water InletNode",
                 "Outlet Node Name": f"VSDPump_for_{self.idf_objname} Water OutletNode",
                 "Design Maximum Flow Rate": "autosize",
                 "Motor Efficiency": self.pump_efficiency,
@@ -1273,7 +1311,68 @@ class AbsorptionChiller(SourceSystem):
             }, ignore_default=False)
         ]
         
-        subloop_obj = self.heatsource.to_idf_object_as_generator(self) + self.coolingtower.to_idf_object(self)
+        # Reuse the existing loop generator, then remove the boiler component.
+        nonusedsource = Boiler(
+            f"NonUsedHeating_for_{self.idf_objname}",
+            Fuel(self.heatsource.fuel),
+            1,
+            1,
+        )
+        nonusedloop_obj = [
+            obj for obj in nonusedsource.to_idf_object()
+            if obj.idd.name != "Boiler:HotWater"
+        ]
+
+        for obj in nonusedloop_obj:
+
+            if (
+                obj.idd.name == "Branch"
+                and obj["Name"] == f"{nonusedsource.idf_loopname} Supply MainComponent"
+            ):
+                obj["Component 1 Object Type"] = self.idf_objtypename
+                obj["Component 1 Name"] = self.idf_objname
+                obj["Component 1 Inlet Node Name"] = f"{self.idf_objname} NonUsedHotWater InletNode"
+                obj["Component 1 Outlet Node Name"] = f"{self.idf_objname} NonUsedHotWater OutletNode"
+
+            elif obj.idd.name == "PlantEquipmentList":
+                obj["Equipment 1 Object Type"] = self.idf_objtypename
+                obj["Equipment 1 Name"] = self.idf_objname
+
+            elif obj.idd.name == "Pump:VariableSpeed":
+                obj["Design Maximum Flow Rate"] = NONUSED_HOTWATER_FLOWRATE
+                obj["Design Minimum Flow Rate"] = 0
+                obj["Design Pump Head"] = 0
+                obj["Design Power Consumption"] = 0
+                obj["Pump Control Type"] = "Intermittent"
+                obj["Pump Flow Rate Schedule Name"] = "ALLOFF"
+
+            elif obj.idd.name == "PlantLoop":
+                obj["Maximum Loop Flow Rate"] = NONUSED_HOTWATER_FLOWRATE
+                obj["Minimum Loop Flow Rate"] = 0
+
+            elif obj.idd.name == "PlantEquipmentOperationSchemes":
+                obj["Control Scheme 1 Schedule Name"] = "ALLOFF"
+
+            elif obj.idd.name == "AvailabilityManager:Scheduled":
+                obj["Schedule Name"] = "ALLOFF"
+
+        # The direct-fired model checks setpoints at both component outlets.
+        loop_controls += [
+            IdfObject("SetpointManager:Scheduled", {
+                "Name": f"{self.idf_objname} ChilledWater SetpointManager",
+                "Control Variable": "Temperature",
+                "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
+                "Setpoint Node or NodeList Name": f"{self.idf_objname} ChilledWater OutletNode",
+            }),
+            IdfObject("SetpointManager:Scheduled", {
+                "Name": f"{self.idf_objname} NonUsedHotWater SetpointManager",
+                "Control Variable": "Temperature",
+                "Schedule Name": f"{nonusedsource.idf_loopname} SetpointTemperature",
+                "Setpoint Node or NodeList Name": f"{self.idf_objname} NonUsedHotWater OutletNode",
+            }),
+        ]
+
+        subloop_obj = nonusedloop_obj + self.coolingtower.to_idf_object(self)
         
         loop_obj = [
             IdfObject("PlantLoop", {
@@ -1293,15 +1392,15 @@ class AbsorptionChiller(SourceSystem):
                 "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
                 "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList"
             }, ignore_default=False),
-            IdfObject("Sizing:Plant",{
+            IdfObject("Sizing:Plant", {
                 "Plant or Condenser Loop Name": self.idf_loopname,
                 "Loop Type": "Cooling",
-                "Design Loop Exit Temperature": 6,
+                "Design Loop Exit Temperature": self.setpoint_temperature,
                 "Loop Design Temperature Difference": 4,
             })
         ]
         
-        return component_obj+non_functional_pipes+branches+connectors+loop_controls+subloop_obj+loop_obj
+        return curve_obj+component_obj+non_functional_pipes+branches+connectors+loop_controls+subloop_obj+loop_obj
 
 class Boiler(SourceSystem):
     
