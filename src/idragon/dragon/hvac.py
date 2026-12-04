@@ -3678,7 +3678,7 @@ class RadiantFloor(SupplySystem):
     
     @staticmethod
     def _get_internal_heatsource_layer(construction:Construction):
-        return max(len(construction.layers) + 1, 1)
+        return construction.idf_layer_count + 1
     
     def to_idf_object(self,
         zone       :Zone,
@@ -3825,7 +3825,7 @@ class ElectricRadiantFloor(SupplySystem):
     
     @staticmethod
     def _get_internal_heatsource_layer(construction:Construction):    
-        return max(len(construction.layers) + 1, 1)
+        return construction.idf_layer_count + 1
     
     def to_idf_object(self,
         zone       :Zone,
