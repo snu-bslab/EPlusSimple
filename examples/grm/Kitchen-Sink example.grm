@@ -466,6 +466,14 @@
                         {
                             "id": "SRCE-0x000001",
                             "count": 2
+                        },
+                        {
+                            "id": "SRCE-0x000005",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000006",
+                            "count": 1
                         }
                     ],
                     "pump_type": "variable"
@@ -476,6 +484,10 @@
                     "source_system_assignments": [
                         {
                             "id": "SRCE-0x000002",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000007",
                             "count": 1
                         }
                     ],
@@ -502,7 +514,16 @@
                         {
                             "id": "SRCE-0x000003",
                             "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000007",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000008",
+                            "count": 1
                         }
+                        
                     ],
                     "heat_storage_system_assignments": [
                         {
@@ -531,7 +552,7 @@
             ]
         },
         "source_systems": {
-            "heatpump": [
+            "dx_heatpump": [
                 {
                     "id": "SRCE-0x000000",
                     "name": "실외기",
@@ -540,6 +561,48 @@
                     "cop_cooling": 3.0,
                     "cop_heating": 3.0,
                     "fuel_type": "electricity"
+                }
+            ],
+            "hydronic_heatpump": [
+                {
+                    "id": "SRCE-0x000005",
+                    "name": "지열 히트펌프",
+                    "heat_source_type": "ground-closed",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 1000,
+                    "capacity_heating": 1200,
+                    "cop_cooling": 4.0,
+                    "cop_heating": 4.5
+                },
+                {
+                    "id": "SRCE-0x000008",
+                    "name": "지열 히트펌프",
+                    "heat_source_type": "ground-open",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 1000,
+                    "capacity_heating": 1200,
+                    "cop_cooling": 4.0,
+                    "cop_heating": 4.5
+                },
+                {
+                    "id": "SRCE-0x000006",
+                    "name": "수열 히트펌프",
+                    "heat_source_type": "water",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 1000,
+                    "capacity_heating": 1200,
+                    "cop_cooling": 4.0,
+                    "cop_heating": 4.5
+                },
+                {
+                    "id": "SRCE-0x000007",
+                    "name": "공기열 히트펌프",
+                    "heat_source_type": "air",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 1000,
+                    "capacity_heating": 1200,
+                    "cop_cooling": 4.0,
+                    "cop_heating": 4.5
                 }
             ],
             "chiller": [

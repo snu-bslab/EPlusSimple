@@ -292,7 +292,7 @@
             ]
         },
         "source_systems": {
-            "heatpump": [
+            "dx_heatpump": [
                 {
                     "id": "SRCE-0x000000",
                     "name": "실외기",
@@ -302,6 +302,9 @@
                     "cop_heating": 3.0,
                     "fuel_type": "electricity"
                 }
+            ],
+            "hydronic_heatpump": [
+
             ],
             "chiller": [
 
