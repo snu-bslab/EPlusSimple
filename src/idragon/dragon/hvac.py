@@ -10,8 +10,9 @@ from abc    import (
     ABC           ,
     abstractmethod,
 )
-from enum        import Enum
-from typing      import (
+from copy    import copy
+from enum    import Enum
+from typing  import (
     final        ,
     TYPE_CHECKING,
 )
@@ -1605,38 +1606,71 @@ class RefrigerantSourceGroup(SourceGroup):
             return self._direct_source.idf_terminalunitlistname
         return f"Terminal_Units_for_{self.idf_loopname}"
 
-    def to_idf_object(self) -> list[IdfObject]:
+    def idf_get_groups(self) -> list[RefrigerantSourceGroup]:
 
-        demand_listobj = [
-            IdfObject("ZoneTerminalUnitList",{
-                "Zone Terminal Unit List Name": self.idf_terminalunitlistname,
-            })
+        systems_by_fuel = {}
+        for sys in self.systems:
+            if sys.fuel not in systems_by_fuel:
+                systems_by_fuel[sys.fuel] = []
+            systems_by_fuel[sys.fuel].append(sys)
+            
+        if len(systems_by_fuel) == 1:
+            return [self]
+
+        else:
+            return [
+                RefrigerantSourceGroup(f"{self.name}:{fuel.value}", systems)
+                for fuel, systems in systems_by_fuel.items()
+            ]
+
+    @staticmethod
+    def _get_capacity_and_cop(
+        capacities:list[int|float|None],
+        cops      :list[int|float],
+        ) -> tuple[int|float|None, float]:
+
+        defined = [capacity for capacity in capacities if capacity is not None]
+        if len(defined) == 0:
+            return None, sum(cops) / len(cops)
+
+        defined_total = sum(defined)
+        average_capacity = defined_total / len(defined)
+        weights = [
+            capacity if capacity is not None else average_capacity
+            for capacity in capacities
         ]
 
-        component_obj = self.systems[0].to_idf_main_object(self, 0)
+        capacity = defined_total if len(defined) == len(capacities) else None
+        cop = sum(weight * rated_cop for weight, rated_cop in zip(weights, cops)) / sum(weights)
+    
+        return capacity, cop
+    
+    def to_idf_object(self) -> list[IdfObject]:
 
-        if len(self.systems) > 1:
-            outdoor_obj = [obj for obj in component_obj if obj.idd.name == "AirConditioner:VariableRefrigerantFlow"][0]
+        idf_objects = []
+        for group in self.idf_get_groups():
+            systems = group.systems
+            heatpump = systems[0]
 
-            if all(system.heating_capacity is None for system in self.systems):
-                outdoor_obj["Gross Rated Heating Capacity"] = "autosize"
-                outdoor_obj["Gross Rated Heating COP"] = len(self.systems) / sum(1 / system.heating_cop for system in self.systems)
-            else:
-                heating_capacity = sum(system.heating_capacity for system in self.systems)
-                heating_input = sum(system.heating_capacity / system.heating_cop for system in self.systems)
-                outdoor_obj["Gross Rated Heating Capacity"] = heating_capacity
-                outdoor_obj["Gross Rated Heating COP"] = heating_capacity / heating_input
+            if len(systems) > 1:
+                heatpump = copy(heatpump)
+                heatpump.heating_capacity, heatpump.heating_cop = self._get_capacity_and_cop(
+                    [system.heating_capacity for system in systems],
+                    [system.heating_cop for system in systems],
+                )
+                heatpump.cooling_capacity, heatpump.cooling_cop = self._get_capacity_and_cop(
+                    [system.cooling_capacity for system in systems],
+                    [system.cooling_cop for system in systems],
+                )
 
-            if all(system.cooling_capacity is None for system in self.systems):
-                outdoor_obj["Gross Rated Total Cooling Capacity"] = "autosize"
-                outdoor_obj["Gross Rated Cooling COP"] = len(self.systems) / sum(1 / system.cooling_cop for system in self.systems)
-            else:
-                cooling_capacity = sum(system.cooling_capacity for system in self.systems)
-                cooling_input = sum(system.cooling_capacity / system.cooling_cop for system in self.systems)
-                outdoor_obj["Gross Rated Total Cooling Capacity"] = cooling_capacity
-                outdoor_obj["Gross Rated Cooling COP"] = cooling_capacity / cooling_input
+            idf_objects.append(
+                IdfObject("ZoneTerminalUnitList",{
+                    "Zone Terminal Unit List Name": group.idf_terminalunitlistname,
+                })
+            )
+            idf_objects.extend(heatpump.to_idf_main_object(group, 0))
 
-        return demand_listobj + component_obj
+        return idf_objects
 
 # ---------------------------------------------------------------------------- #
 #                                SUPPLY SYSTEMS                                #
@@ -1883,7 +1917,7 @@ class SequentialLoadFractionController(
                 1,
             )
 
-        return schedule.changetype(
+        return schedule.astype(
             ScheduleType.REAL
         )
 
@@ -2218,36 +2252,37 @@ class SupplyGroup:
 
         idf_objects = []
         postprocessors = []
+        idf_systems = []
+        idf_availabilities = []
 
-        for system, availability in zip(
-            self.systems,
-            self.availabilities,
-           ):
-            objects, processors = (
-                system.to_idf_object(
+        for system, availability in zip(self.systems, self.availabilities):
+
+            if isinstance(system, DXIndoorUnit):
+                units = system.idf_get_units()
+            else:
+                units = [system]
+
+            for unit in units:
+                objects, processors = unit.to_idf_object(
                     zone,
-                    for_heating=system.heatable,
-                    for_cooling=system.coolable,
+                    for_heating=unit.heatable,
+                    for_cooling=unit.coolable,
                     availability=availability,
                 )
-            )
-
-            idf_objects.extend(objects)
-            postprocessors.extend(processors)
+                idf_objects.extend(objects)
+                postprocessors.extend(processors)
+                idf_systems.append(unit)
+                idf_availabilities.append(availability)
 
             if availability is not None:
-                idf_objects.append(
-                    availability.to_idf_object()
-                )
+                idf_objects.append(availability.to_idf_object())
 
-        postprocessors.append(
-            SequentialLoadFractionController(
-                self,
-                zone,
-            )
-        )
+        idf_supply = self
+        if len(idf_systems) > len(self.systems):
+            idf_supply = SupplyGroup(idf_systems, availabilities=idf_availabilities)
+        postprocessors.append(SequentialLoadFractionController(idf_supply, zone))
 
-        return idf_objects, postprocessors    
+        return idf_objects, postprocessors
         
     
 class DXIndoorUnit(SupplySystem):
@@ -2286,13 +2321,47 @@ class DXIndoorUnit(SupplySystem):
     @property
     def idf_objtypename(self) -> str:
         return "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"
-    
+
+    def idf_get_units(self) -> list[DXIndoorUnit]:
+
+        if not isinstance(self.source, RefrigerantSourceGroup):
+            return [self]
+
+        groups = self.source.idf_get_groups()
+        if len(groups) == 1:
+            return [self]
+
+        units = []
+        for group in groups:
+            unit = copy(self)
+            unit.name = f"{self.name}:{group.systems[0].fuel.value}"
+            unit.source = group
+            units.append(unit)
+
+        return units
+
     def to_idf_object(self,
         zone       :Zone,
         for_heating:bool,
         for_cooling:bool,
         availability:None|Schedule=None,
         ) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
+        
+        units = self.idf_get_units()
+        if len(units) > 1:
+            indoor_objects = []
+            postprocessors = []
+            for unit in units:
+                objects, processors = unit.to_idf_object(
+                    zone,
+                    for_heating=for_heating,
+                    for_cooling=for_cooling,
+                    availability=availability,
+                )
+                indoor_objects.extend(objects)
+                postprocessors.extend(processors)
+
+            return indoor_objects, postprocessors
         
         if availability is None:
             availability = zone.profile.hvac_availability
