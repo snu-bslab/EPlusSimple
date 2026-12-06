@@ -2232,8 +2232,6 @@ class ChilledWaterSourceGroup(SourceGroup):
 
     def to_idf_object(self) -> list[IdfObject]:
 
-    def to_idf_object(self) -> list[IdfObject]:
-
         if not self.storages:
             return super().to_idf_object()
 

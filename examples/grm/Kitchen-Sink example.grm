@@ -469,10 +469,10 @@
             "chilled_water": [
                 {
                     "id": "LOOP-0x000003",
-                    "name": "지역냉방 루프",
+                    "name": "냉동기 루프",
                     "source_system_assignments": [
                         {
-                            "id": "SRCE-0x000003",
+                            "id": "SRCE-0x000005",
                             "count": 1
                         }
                     ],
@@ -515,7 +515,16 @@
                 }
             ],
             "chiller": [
-
+                {
+                    "id": "SRCE-0x000005",
+                    "name": "축열용 전기냉동기",
+                    "compressor_type": "turbo",
+                    "coolingtower_type": "open",
+                    "coolingtower_control": "single-speed",
+                    "cop_cooling": null,
+                    "capacity_cooling": null,
+                    "coolingtower_capacity": null
+                }
             ],
             "absorption_chiller": [
 
