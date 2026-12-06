@@ -169,6 +169,7 @@ class AUTOID_PREFIX(str, Enum):
     SOURCE_SYSTEM  = "SRCE"
     LOOP           = "LOOP"
     SUPPLY_SYSTEM  = "SUPL"
+    HEAT_STORAGE   = "HSTG"   
     HEAT_EXCHANGER = "ERVT"
     PV_PANEL       = "PVPN"
     WIND_TURBINE   = "WDTB"

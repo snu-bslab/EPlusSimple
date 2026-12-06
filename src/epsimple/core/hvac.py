@@ -1073,7 +1073,7 @@ class IceStorage(HeatStorageSystem):
         
         # set default ID if not specified
         if ID is None:
-            ID = f"{AUTOID_PREFIX.HEAT_STORAGE_SYSTEM}AUTOID{hex(id(self))}"
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE}AUTOID{hex(id(self))}"
         self.__ID = ID
         
     """ fundamental properties
@@ -1171,7 +1171,7 @@ class ChilledWaterStorage(HeatStorageSystem):
         
         # set default ID if not specified
         if ID is None:
-            ID = f"{AUTOID_PREFIX.HEAT_STORAGE_SYSTEM}AUTOID{hex(id(self))}"
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE}AUTOID{hex(id(self))}"
         self.__ID = ID
         
     """ fundamental properties
@@ -1483,6 +1483,7 @@ class ChilledWaterLoop(Loop):
         return dragon.ChilledWaterSourceGroup(
             self.ID,
             [source_dict[system.ID] for system in self.systems],
+            [storage.to_dragon() for storage in self.storages],
             pump_type=self.pump_type,
         )
 

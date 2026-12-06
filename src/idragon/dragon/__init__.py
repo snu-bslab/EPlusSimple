@@ -42,6 +42,10 @@ from .model import (
 )
 from .hvac import (
     Fuel,
+    # heat storage systems
+    HeatStorageSystem  ,
+    IceStorage         ,
+    ChilledWaterStorage,
     # source systems
     SourceSystem,
     HeatPump,
