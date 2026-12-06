@@ -1,6 +1,6 @@
 {
     "building": {
-        "name": "ASHRAE 140 modified",
+        "name": "Kitchen-Sink extended",
         "north_axis": 0,
         "address": "서울특별시 관악구",
         "vintage": [
@@ -11,61 +11,122 @@
         "is_multifamily_housing": false,
         "floors": [
             {
-                "floor_number": 1,
+                "floor_number": -1,
                 "zones": [
                     {
                         "id": "ZONE-0x000000",
-                        "name": "실",
-                        "height": 2.7,
-                        "profile_id": "@소규모사무실",
-                        "light_density": 10,
+                        "name": "B1 설비실",
+                        "height": 3,
+                        "profile_id": "@설비실",
+                        "light_density": 3,
                         "supply_system_ids": [
-                           "SUPL-0x000000",
-                           "SUPL-0x000002",
-                           "SUPL-0x000004",
-                           "SUPL-0x000005",
-                           "SUPL-0x000006"
+                            "SUPL-0x00000a"
                         ],
-                        "ventilation_system_assignments": [
-
-                        ],
+                        "ventilation_system_assignments": [],
                         "surfaces": [
                             {
                                 "id": "SURF-0x000000",
-                                "name": "실_바닥",
+                                "name": "B1 설비실_floor_48",
                                 "type": "floor",
                                 "boundary_condition": "ground",
-                                "area": 48.0,
-                                "construction_id": "CTSF-0x000001",
+                                "area": 36,
+                                "construction_id": "@current_regulation",
                                 "fenestrations": []
                             },
                             {
                                 "id": "SURF-0x000001",
-                                "name": "실_북벽",
+                                "name": "B1 설비실_wall_49",
                                 "type": "wall",
-                                "boundary_condition": "outdoors",
-                                "area": 21.6,
-                                "azimuth": 0.0,
-                                "construction_id": "CTSF-0x000000",
+                                "boundary_condition": "ground",
+                                "area": 18,
+                                "construction_id": "@current_regulation",
                                 "fenestrations": []
                             },
                             {
                                 "id": "SURF-0x000002",
-                                "name": "실_서벽",
+                                "name": "B1 설비실_wall_50",
                                 "type": "wall",
-                                "boundary_condition": "outdoors",
-                                "area": 16.2,
-                                "azimuth": 90.0,
-                                "construction_id": "CTSF-0x000000",
+                                "boundary_condition": "ground",
+                                "area": 18,
+                                "construction_id": "@current_regulation",
                                 "fenestrations": []
                             },
                             {
                                 "id": "SURF-0x000003",
+                                "name": "B1 설비실_wall_51",
+                                "type": "wall",
+                                "boundary_condition": "ground",
+                                "area": 18,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000004",
+                                "name": "B1 설비실_wall_52",
+                                "type": "wall",
+                                "boundary_condition": "ground",
+                                "area": 18,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "floor_number": 1,
+                "zones": [
+                    {
+                        "id": "ZONE-0x000001",
+                        "name": "1F 복합설비 사무실",
+                        "height": 2.7,
+                        "profile_id": "@소규모사무실",
+                        "light_density": 10,
+                        "supply_system_ids": [
+                            "SUPL-0x000000",
+                            "SUPL-0x000005",
+                            "SUPL-0x000009",
+                            "SUPL-0x00000a",
+                            "SUPL-0x00000c"
+                        ],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x000005",
+                                "name": "실_바닥",
+                                "type": "floor",
+                                "boundary_condition": "ground",
+                                "area": 48,
+                                "construction_id": "CTSF-0x000001",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000006",
+                                "name": "실_북벽",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 21.6,
+                                "azimuth": 0,
+                                "construction_id": "CTSF-0x000000",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000007",
+                                "name": "실_서벽",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 16.2,
+                                "azimuth": 90,
+                                "construction_id": "CTSF-0x000000",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000008",
                                 "name": "실_남벽",
                                 "type": "wall",
                                 "boundary_condition": "outdoors",
                                 "area": 21.6,
-                                "azimuth": 180.0,
+                                "azimuth": 180,
                                 "construction_id": "CTSF-0x000000",
                                 "fenestrations": [
                                     {
@@ -87,21 +148,11 @@
                                 ]
                             },
                             {
-                                "id": "SURF-0x000004",
-                                "name": "실_동벽",
-                                "type": "wall",
-                                "boundary_condition": "outdoors",
-                                "area": 16.2,
-                                "azimuth": 270.0,
-                                "construction_id": "CTSF-0x000000",
-                                "fenestrations": []
-                            },
-                            {
-                                "id": "SURF-0x000005",
+                                "id": "SURF-0x000009",
                                 "name": "실_천장",
                                 "type": "ceiling",
                                 "boundary_condition": "outdoors",
-                                "area": 48.0,
+                                "area": 48,
                                 "coolroof_reflectance": null,
                                 "construction_id": "CTSF-0x000002",
                                 "fenestrations": []
@@ -109,62 +160,60 @@
                         ]
                     },
                     {
-                        "id": "ZONE-0x000001",
-                        "name": "실",
+                        "id": "ZONE-0x000002",
+                        "name": "1F 사용자 프로필 사무실",
                         "height": 2.7,
                         "profile_id": "PROF-0x000000",
                         "light_density": 10,
                         "supply_system_ids": [
-                            "SUPL-0x000001",
                             "SUPL-0x000000",
-                            "SUPL-0x000003",
+                            "SUPL-0x000002",
+                            "SUPL-0x000006",
                             "SUPL-0x000007",
-                            "SUPL-0x000008"
+                            "SUPL-0x00000d"
                         ],
-                        "ventilation_system_assignments": [
-
-                        ],
+                        "ventilation_system_assignments": [],
                         "surfaces": [
                             {
-                                "id": "SURF-0x000006",
+                                "id": "SURF-0x00000a",
                                 "name": "실_바닥",
                                 "type": "floor",
                                 "boundary_condition": "ground",
-                                "area": 48.0,
+                                "area": 48,
                                 "construction_id": "@current_regulation",
                                 "fenestrations": []
                             },
                             {
-                                "id": "SURF-0x000007",
+                                "id": "SURF-0x00000b",
                                 "name": "실_북벽",
                                 "type": "wall",
                                 "boundary_condition": "outdoors",
                                 "area": 21.6,
-                                "azimuth": 0.0,
+                                "azimuth": 0,
                                 "construction_id": "@vintage_regulation",
                                 "fenestrations": []
                             },
                             {
-                                "id": "SURF-0x000008",
-                                "name": "실_서벽",
+                                "id": "SURF-0x00000c",
+                                "name": "1F 사무실 사이 개방경계",
                                 "type": "wall",
                                 "boundary_condition": "zone",
                                 "area": 16.2,
-                                "adjacent_zone_id": "ZONE-0x000000",
+                                "adjacent_zone_id": "ZONE-0x000001",
                                 "construction_id": "@open",
                                 "fenestrations": []
                             },
                             {
-                                "id": "SURF-0x000009",
+                                "id": "SURF-0x00000d",
                                 "name": "실_남벽",
                                 "type": "wall",
                                 "boundary_condition": "outdoors",
                                 "area": 21.6,
-                                "azimuth": 180.0,
+                                "azimuth": 180,
                                 "construction_id": "CTSF-0x000003",
                                 "fenestrations": [
                                     {
-                                        "id": "FNST-0x000000",
+                                        "id": "FNST-0x000002",
                                         "name": "실_남벽_창_1",
                                         "type": "window",
                                         "area": 6,
@@ -172,7 +221,7 @@
                                         "construction_id": "CTFN-0x000000"
                                     },
                                     {
-                                        "id": "FNST-0x000001",
+                                        "id": "FNST-0x000003",
                                         "name": "실_남벽_창_2",
                                         "type": "window",
                                         "area": 6,
@@ -182,52 +231,527 @@
                                 ]
                             },
                             {
-                                "id": "SURF-0x000010",
+                                "id": "SURF-0x00000e",
                                 "name": "실_동벽",
                                 "type": "wall",
                                 "boundary_condition": "outdoors",
                                 "area": 16.2,
-                                "azimuth": 270.0,
+                                "azimuth": 270,
                                 "construction_id": "CTSF-0x000003",
                                 "fenestrations": []
                             },
                             {
-                                "id": "SURF-0x000011",
+                                "id": "SURF-0x00000f",
                                 "name": "실_천장",
                                 "type": "ceiling",
                                 "boundary_condition": "outdoors",
-                                "area": 48.0,
+                                "area": 48,
                                 "coolroof_reflectance": 0.7,
                                 "construction_id": "@current_regulation",
                                 "fenestrations": []
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ZONE-0x000003",
+                        "name": "1F 회의실",
+                        "height": 3,
+                        "profile_id": "@회의실 및 세미나실",
+                        "light_density": 8,
+                        "supply_system_ids": [
+                            "SUPL-0x000002",
+                            "SUPL-0x000004",
+                            "SUPL-0x000008"
+                        ],
+                        "ventilation_system_assignments": [
+                            {
+                                "id": "ERVT-0x000000",
+                                "count": 1
+                            }
+                        ],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x000010",
+                                "name": "1F 회의실_floor_13",
+                                "type": "floor",
+                                "boundary_condition": "ground",
+                                "area": 36,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000011",
+                                "name": "1F 회의실_wall_14",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x000012",
+                                "name": "1F 회의실_wall_15",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 90
+                            },
+                            {
+                                "id": "SURF-0x000013",
+                                "name": "1F 회의실_wall_16",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [
+                                    {
+                                        "id": "FNST-0x000004",
+                                        "name": "1F 회의실_window_3",
+                                        "type": "window",
+                                        "area": 5,
+                                        "blind": "venetian",
+                                        "construction_id": "CTFN-0x000002"
+                                    }
+                                ],
+                                "azimuth": 180
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ZONE-0x000004",
+                        "name": "1F 창고",
+                        "height": 3,
+                        "profile_id": "@창고/문서실",
+                        "light_density": 2,
+                        "supply_system_ids": [],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x000014",
+                                "name": "1F 창고_floor_18",
+                                "type": "floor",
+                                "boundary_condition": "ground",
+                                "area": 36,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000015",
+                                "name": "1F 창고_wall_19",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x000016",
+                                "name": "1F 창고_wall_20",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [
+                                    {
+                                        "id": "FNST-0x000005",
+                                        "name": "1F 창고_door_4",
+                                        "type": "door",
+                                        "area": 2,
+                                        "construction_id": "CTFN-0x000001"
+                                    }
+                                ],
+                                "azimuth": 180
+                            },
+                            {
+                                "id": "SURF-0x000017",
+                                "name": "1F 창고_wall_21",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 270
+                            },
+                            {
+                                "id": "SURF-0x000018",
+                                "name": "1F 창고_ceiling_22",
+                                "type": "ceiling",
+                                "boundary_condition": "outdoors",
+                                "area": 36,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "coolroof_reflectance": null
+                            },
+                            {
+                                "id": "SURF-0x000019",
+                                "name": "1F 창고_wall_23",
+                                "type": "wall",
+                                "boundary_condition": "zone",
+                                "area": 18,
+                                "construction_id": "@vintage_regulation",
+                                "fenestrations": [],
+                                "adjacent_zone_id": "ZONE-0x000003"
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ZONE-0x000005",
+                        "name": "1F 지역냉방 사무실",
+                        "height": 3,
+                        "profile_id": "@대규모사무실",
+                        "light_density": 8,
+                        "supply_system_ids": [
+                            "SUPL-0x000003",
+                            "SUPL-0x00000b"
+                        ],
+                        "ventilation_system_assignments": [
+                            {
+                                "id": "ERVT-0x000001",
+                                "count": 2
+                            }
+                        ],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x00001a",
+                                "name": "1F 지역냉방 사무실_floor_24",
+                                "type": "floor",
+                                "boundary_condition": "zone",
+                                "area": 36,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "adjacent_zone_id": "ZONE-0x000000"
+                            },
+                            {
+                                "id": "SURF-0x00001b",
+                                "name": "1F 지역냉방 사무실_wall_25",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x00001c",
+                                "name": "1F 지역냉방 사무실_wall_26",
+                                "type": "wall",
+                                "boundary_condition": "adiabatic",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x00001d",
+                                "name": "1F 지역냉방 사무실_wall_27",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [
+                                    {
+                                        "id": "FNST-0x000006",
+                                        "name": "1F 지역냉방 사무실_window_5",
+                                        "type": "window",
+                                        "area": 4,
+                                        "blind": "shade",
+                                        "construction_id": "CTFN-0x000002"
+                                    }
+                                ],
+                                "azimuth": 180
+                            },
+                            {
+                                "id": "SURF-0x00001e",
+                                "name": "1F 지역냉방 사무실_wall_28",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 270
+                            },
+                            {
+                                "id": "SURF-0x00001f",
+                                "name": "1F 지역냉방 사무실_ceiling_29",
+                                "type": "ceiling",
+                                "boundary_condition": "outdoors",
+                                "area": 36,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "coolroof_reflectance": null
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "floor_number": 2,
+                "zones": [
+                    {
+                        "id": "ZONE-0x000006",
+                        "name": "2F 교육실",
+                        "height": 3,
+                        "profile_id": "@교실(초중고)",
+                        "light_density": 8,
+                        "supply_system_ids": [
+                            "SUPL-0x000001",
+                            "SUPL-0x000006",
+                            "SUPL-0x000007"
+                        ],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x000020",
+                                "name": "2F 교육실_floor_30",
+                                "type": "floor",
+                                "boundary_condition": "zone",
+                                "area": 36,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "adjacent_zone_id": "ZONE-0x000003"
+                            },
+                            {
+                                "id": "SURF-0x000021",
+                                "name": "2F 교육실_wall_31",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x000022",
+                                "name": "2F 교육실_wall_32",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 90
+                            },
+                            {
+                                "id": "SURF-0x000023",
+                                "name": "2F 교육실_wall_33",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [
+                                    {
+                                        "id": "FNST-0x000007",
+                                        "name": "2F 교육실_window_6",
+                                        "type": "window",
+                                        "area": 4,
+                                        "blind": null,
+                                        "construction_id": "CTFN-0x000000"
+                                    }
+                                ],
+                                "azimuth": 180
+                            },
+                            {
+                                "id": "SURF-0x000024",
+                                "name": "2F 교육실_wall_34",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 18,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 270
+                            },
+                            {
+                                "id": "SURF-0x000025",
+                                "name": "2F 교육실_ceiling_35",
+                                "type": "ceiling",
+                                "boundary_condition": "outdoors",
+                                "area": 36,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "coolroof_reflectance": 0.7
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ZONE-0x000007",
+                        "name": "2F 부속공간",
+                        "height": 3,
+                        "profile_id": "@부속공간",
+                        "light_density": 3,
+                        "supply_system_ids": [
+                            "SUPL-0x00000e"
+                        ],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x000026",
+                                "name": "2F 부속공간_floor_36",
+                                "type": "floor",
+                                "boundary_condition": "outdoors",
+                                "area": 25,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x000027",
+                                "name": "2F 부속공간_wall_37",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x000028",
+                                "name": "2F 부속공간_wall_38",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 90
+                            },
+                            {
+                                "id": "SURF-0x000029",
+                                "name": "2F 부속공간_wall_39",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 180
+                            },
+                            {
+                                "id": "SURF-0x00002a",
+                                "name": "2F 부속공간_wall_40",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 270
+                            },
+                            {
+                                "id": "SURF-0x00002b",
+                                "name": "2F 부속공간_ceiling_41",
+                                "type": "ceiling",
+                                "boundary_condition": "outdoors",
+                                "area": 25,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "coolroof_reflectance": 0.5
+                            }
+                        ]
+                    },
+                    {
+                        "id": "ZONE-0x000008",
+                        "name": "2F 전산실",
+                        "height": 3,
+                        "profile_id": "@전산실",
+                        "light_density": 5,
+                        "supply_system_ids": [
+                            "SUPL-0x000002"
+                        ],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                                "id": "SURF-0x00002c",
+                                "name": "2F 전산실_floor_42",
+                                "type": "floor",
+                                "boundary_condition": "adiabatic",
+                                "area": 25,
+                                "construction_id": "@current_regulation",
+                                "fenestrations": []
+                            },
+                            {
+                                "id": "SURF-0x00002d",
+                                "name": "2F 전산실_wall_43",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 0
+                            },
+                            {
+                                "id": "SURF-0x00002e",
+                                "name": "2F 전산실_wall_44",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 90
+                            },
+                            {
+                                "id": "SURF-0x00002f",
+                                "name": "2F 전산실_wall_45",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [
+                                    {
+                                        "id": "FNST-0x000008",
+                                        "name": "2F 전산실_window_7",
+                                        "type": "window",
+                                        "area": 2,
+                                        "blind": null,
+                                        "construction_id": "CTFN-0x000002"
+                                    }
+                                ],
+                                "azimuth": 180
+                            },
+                            {
+                                "id": "SURF-0x000030",
+                                "name": "2F 전산실_wall_46",
+                                "type": "wall",
+                                "boundary_condition": "outdoors",
+                                "area": 15,
+                                "construction_id": "CTSF-0x000003",
+                                "fenestrations": [],
+                                "azimuth": 270
+                            },
+                            {
+                                "id": "SURF-0x000031",
+                                "name": "2F 전산실_ceiling_47",
+                                "type": "ceiling",
+                                "boundary_condition": "outdoors",
+                                "area": 25,
+                                "construction_id": "CTSF-0x000002",
+                                "fenestrations": [],
+                                "coolroof_reflectance": null
                             }
                         ]
                     }
                 ]
             }
         ],
-        "renewable_energy_system_assignments":[
+        "renewable_energy_system_assignments": [
             {
-                "id"   : "PVPN-0x000000",
+                "id": "PVPN-0x000000",
                 "count": 3
             },
             {
-                "id"   : "PVPN-0x000001",
+                "id": "PVPN-0x000001",
                 "count": 1
             },
             {
-                "id"   : "WDTB-0x000000",
+                "id": "WDTB-0x000000",
                 "count": 5
             },
             {
-                "id"   : "WDTB-0x000001",
+                "id": "WDTB-0x000001",
                 "count": 2
             }
         ],
-        "hotwater_loop_ids":[
-            "LOOP-0x000001",
-            "LOOP-0x000002"
-        ]     
+        "hotwater_loop_ids": [
+            "LOOP-0x000000",
+            "LOOP-0x000001"
+        ]
     },
     "resources": {
         "profiles": [
@@ -235,25 +759,45 @@
                 "id": "PROF-0x000000",
                 "name": "Custom profile",
                 "occupant_start": 8,
-                "occupant_end" : 18,
-                "hvac_start"   :  8,
-                "hvac_end"     : 18,
-                "lighting_hours":10,
-                "ventilation_airflow"   :  2,
+                "occupant_end": 18,
+                "hvac_start": 8,
+                "hvac_end": 18,
+                "lighting_hours": 10,
+                "ventilation_airflow": 2,
                 "domestic_hotwater_load": 20,
-                "occupancy_load"        : 10,
-                "equipment_load"        : 10,
+                "occupancy_load": 10,
+                "equipment_load": 10,
                 "heating_setpoint": 20,
                 "cooling_setpoint": 26,
                 "weekly_schedule": {
-                    "monday"   : true , "tuesday"  : true , "wednesday": true ,
-                    "thursday" : true , "friday"   : true , "saturday" : false,
-                    "sunday"   : true , "holiday"  : false
+                    "monday": true,
+                    "tuesday": true,
+                    "wednesday": true,
+                    "thursday": true,
+                    "friday": true,
+                    "saturday": false,
+                    "sunday": true,
+                    "holiday": false
                 },
                 "vacations": [
-                    {"start_month": 7, "start_day": 1, "end_month": 7, "end_day": 11},
-                    {"start_month": 8, "start_day": 1, "end_month": 8, "end_day": 31},
-                    {"start_month": 9, "start_day": 1, "end_month": 9, "end_day":  5}
+                    {
+                        "start_month": 7,
+                        "start_day": 1,
+                        "end_month": 7,
+                        "end_day": 11
+                    },
+                    {
+                        "start_month": 8,
+                        "start_day": 1,
+                        "end_month": 8,
+                        "end_day": 31
+                    },
+                    {
+                        "start_month": 9,
+                        "start_day": 1,
+                        "end_month": 9,
+                        "end_day": 5
+                    }
                 ]
             }
         ],
@@ -262,42 +806,42 @@
                 "id": "MTRL-0x000000",
                 "name": "Plasterboard",
                 "conductivity": 0.16,
-                "density": 950.0,
+                "density": 950,
                 "specific_heat": 840
             },
             {
                 "id": "MTRL-0x000001",
                 "name": "Fiberglass quilt",
                 "conductivity": 0.04,
-                "density": 12.0,
+                "density": 12,
                 "specific_heat": 840
             },
             {
                 "id": "MTRL-0x000002",
                 "name": "Wood siding",
                 "conductivity": 0.14,
-                "density": 530.0,
+                "density": 530,
                 "specific_heat": 900
             },
             {
                 "id": "MTRL-0x000003",
                 "name": "Timber flooring",
                 "conductivity": 0.14,
-                "density": 650.0,
+                "density": 650,
                 "specific_heat": 1200
             },
             {
                 "id": "MTRL-0x000004",
                 "name": "Insulation",
                 "conductivity": 0.04,
-                "density": 12.0,
+                "density": 12,
                 "specific_heat": 100
             },
             {
                 "id": "MTRL-0x000005",
                 "name": "Roofdeck",
                 "conductivity": 0.14,
-                "density": 530.0,
+                "density": 530,
                 "specific_heat": 900
             }
         ],
@@ -310,25 +854,6 @@
                     {
                         "material_id": "MTRL-0x000002",
                         "thickness": 0.009
-                    },
-                    {
-                        "material_id": "MTRL-0x000001",
-                        "thickness": 0.066
-                    },
-                    {
-                        "material_id": "MTRL-0x000000",
-                        "thickness": 0.012
-                    }
-                ]
-            },
-            {
-                "id": "CTSF-0x000003",
-                "name": "외벽",
-                "vintage_layer_position": null,
-                "layers": [
-                    {
-                        "material_id": "MTRL-0x000002",
-                        "thickness": 0.009000000000000001
                     },
                     {
                         "material_id": "MTRL-0x000001",
@@ -373,6 +898,25 @@
                         "thickness": 0.01
                     }
                 ]
+            },
+            {
+                "id": "CTSF-0x000003",
+                "name": "외벽",
+                "vintage_layer_position": null,
+                "layers": [
+                    {
+                        "material_id": "MTRL-0x000002",
+                        "thickness": 0.009000000000000001
+                    },
+                    {
+                        "material_id": "MTRL-0x000001",
+                        "thickness": 0.066
+                    },
+                    {
+                        "material_id": "MTRL-0x000000",
+                        "thickness": 0.012
+                    }
+                ]
             }
         ],
         "fenestration_constructions": [
@@ -382,14 +926,27 @@
                 "is_transparent": true,
                 "u": 2.1,
                 "g": 0.769
+            },
+            {
+                "id": "CTFN-0x000001",
+                "name": "불투명 단열문",
+                "is_transparent": false,
+                "u": 1.8
+            },
+            {
+                "id": "CTFN-0x000002",
+                "name": "Low-E 복층유리",
+                "is_transparent": true,
+                "u": 1.4,
+                "g": 0.4
             }
         ],
         "supply_systems": {
-            "dx_indoor_unit":[
+            "dx_indoor_unit": [
                 {
                     "id": "SUPL-0x000000",
                     "name": "실내기-실",
-                    "source_system_id": "LOOP-0x000000"
+                    "source_system_id": "LOOP-0x000006"
                 }
             ],
             "fan_coil_unit": [
@@ -397,97 +954,126 @@
                     "id": "SUPL-0x000001",
                     "name": "냉방용FCU",
                     "source_system_id": "LOOP-0x000003"
+                },
+                {
+                    "id": "SUPL-0x000002",
+                    "name": "HP 냉방 FCU",
+                    "source_system_id": "LOOP-0x000004"
+                },
+                {
+                    "id": "SUPL-0x000003",
+                    "name": "지역냉방 FCU",
+                    "source_system_id": "LOOP-0x000005"
+                },
+                {
+                    "id": "SUPL-0x000004",
+                    "name": "온수 FCU",
+                    "source_system_id": "LOOP-0x000000"
                 }
-
             ],
             "air_handling_unit": [
                 {
-                    "id": "SUPL-0x000006",
+                    "id": "SUPL-0x000005",
                     "name": "직팽식 외기도입 공조기",
                     "fan_type": "constant",
                     "heat_recovery": true,
                     "efficiency_heating": 0.8,
                     "efficiency_cooling": 0.7,
+                    "source_system_id": "LOOP-0x000006"
+                },
+                {
+                    "id": "SUPL-0x000006",
+                    "name": "냉온수식 공조기 (온수부분)",
+                    "fan_type": "variable",
+                    "heat_recovery": false,
                     "source_system_id": "LOOP-0x000000"
                 },
                 {
                     "id": "SUPL-0x000007",
-                    "name": "냉온수식 공조기 (온수부분)",
-                    "fan_type": "variable",
-                    "heat_recovery": false,
-                    "source_system_id": "LOOP-0x000001"
-                },
-                {
-                    "id": "SUPL-0x000008",
                     "name": "냉온수식 공조기 (냉수부분)",
                     "fan_type": "variable",
                     "heat_recovery": false,
                     "source_system_id": "LOOP-0x000003"
+                },
+                {
+                    "id": "SUPL-0x000008",
+                    "name": "HP 냉수 정풍량 공조기",
+                    "fan_type": "constant",
+                    "heat_recovery": true,
+                    "efficiency_heating": 0.75,
+                    "efficiency_cooling": 0.65,
+                    "source_system_id": "LOOP-0x000004"
                 }
             ],
             "radiator": [
                 {
-                    "id": "SUPL-0x000004",
+                    "id": "SUPL-0x000009",
                     "name": "그냥 라디에이터",
-                    "source_system_id": "LOOP-0x000001"
+                    "source_system_id": "LOOP-0x000000"
                 },
                 {
-                    "id": "SUPL-0x000005",
+                    "id": "SUPL-0x00000a",
                     "name": "스팀 라디에이터",
-                    "source_system_id": "LOOP-0x000004"
-                }
-
-            ],
-            "electric_radiator": [
-
-            ],
-            "radiant_floor":[
-                {
-                    "id": "SUPL-0x000002",
-                    "name":"바닥난방",
-                    "source_system_id": "LOOP-0x000001"
-                },
-                {
-                    "id": "SUPL-0x000003",
-                    "name":"바닥난방",
                     "source_system_id": "LOOP-0x000002"
                 }
             ],
+            "electric_radiator": [
+                {
+                    "id": "SUPL-0x00000b",
+                    "name": "전기 라디에이터",
+                    "capacity_heating": null
+                }
+            ],
+            "radiant_floor": [
+                {
+                    "id": "SUPL-0x00000c",
+                    "name": "바닥난방",
+                    "source_system_id": "LOOP-0x000000"
+                },
+                {
+                    "id": "SUPL-0x00000d",
+                    "name": "바닥난방",
+                    "source_system_id": "LOOP-0x000001"
+                }
+            ],
             "electric_radiant_floor": [
-
+                {
+                    "id": "SUPL-0x00000e",
+                    "name": "전기 바닥난방"
+                }
             ]
         },
         "loops": {
             "hot_water": [
                 {
-                    "id": "LOOP-0x000001",
+                    "id": "LOOP-0x000000",
                     "name": "보일러 루프",
-                    "source_system_assignments": [
-                        {
-                            "id": "SRCE-0x000001",
-                            "count": 2
-                        },
-                        {
-                            "id": "SRCE-0x000005",
-                            "count": 1
-                        },
-                        {
-                            "id": "SRCE-0x000006",
-                            "count": 1
-                        }
-                    ],
-                    "pump_type": "variable"
-                },
-                {
-                    "id": "LOOP-0x000002",
-                    "name": "지역난방 루프",
                     "source_system_assignments": [
                         {
                             "id": "SRCE-0x000002",
                             "count": 1
                         },
                         {
+                            "id": "SRCE-0x000003",
+                            "count": 1
+                        },
+                        {
                             "id": "SRCE-0x000007",
+                            "count": 2
+                        }
+                    ],
+                    "pump_type": "variable"
+                },
+                {
+                    "id": "LOOP-0x000001",
+                    "name": "지역난방 루프",
+                    "source_system_assignments": [
+                        {
+                            "id": "SRCE-0x000001",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000009",
                             "count": 1
                         }
                     ],
@@ -496,11 +1082,11 @@
             ],
             "steam": [
                 {
-                    "id": "LOOP-0x000004",
+                    "id": "LOOP-0x000002",
                     "name": "스팀보일러 루프",
                     "source_system_assignments": [
                         {
-                            "id": "SRCE-0x000004",
+                            "id": "SRCE-0x000008",
                             "count": 1
                         }
                     ]
@@ -509,29 +1095,12 @@
             "chilled_water": [
                 {
                     "id": "LOOP-0x000003",
-                    "name": "냉동기 루프",
+                    "name": "빙축열·수축열 냉동기 루프",
                     "source_system_assignments": [
                         {
                             "id": "SRCE-0x000005",
                             "count": 1
-                        },
-                        {
-                            "id": "SRCE-0x000007",
-                            "count": 1
-                        },
-                        {
-                            "id": "SRCE-0x000008",
-                            "count": 1
-                        },
-                        {
-                            "id": "SRCE-0x000007",
-                            "count": 1
-                        },
-                        {
-                            "id": "SRCE-0x000008",
-                            "count": 1
                         }
-                        
                     ],
                     "heat_storage_system_assignments": [
                         {
@@ -544,11 +1113,52 @@
                         }
                     ],
                     "pump_type": "variable"
+                },
+                {
+                    "id": "LOOP-0x000004",
+                    "name": "냉온수 HP 냉수 루프",
+                    "source_system_assignments": [
+                        {
+                            "id": "SRCE-0x000001",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000002",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000003",
+                            "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x000004",
+                            "count": 1
+                        }
+                    ],
+                    "heat_storage_system_assignments": [],
+                    "pump_type": "variable"
+                },
+                {
+                    "id": "LOOP-0x000005",
+                    "name": "지역냉방·수축열 루프",
+                    "source_system_assignments": [
+                        {
+                            "id": "SRCE-0x000006",
+                            "count": 1
+                        }
+                    ],
+                    "heat_storage_system_assignments": [
+                        {
+                            "id": "HSTR-0x000002",
+                            "count": 1
+                        }
+                    ],
+                    "pump_type": "constant"
                 }
             ],
             "refrigerant": [
                 {
-                    "id": "LOOP-0x000000",
+                    "id": "LOOP-0x000006",
                     "name": "실외기 루프",
                     "source_system_assignments": [
                         {
@@ -566,50 +1176,53 @@
                     "name": "실외기",
                     "capacity_cooling": null,
                     "capacity_heating": null,
-                    "cop_cooling": 3.0,
-                    "cop_heating": 3.0,
+                    "cop_cooling": 3,
+                    "cop_heating": 3,
                     "fuel_type": "electricity"
                 }
             ],
-            "hydronic_heatpump": [
+            "air_source_heatpump": [
                 {
-                    "id": "SRCE-0x000005",
-                    "name": "지열 히트펌프",
-                    "heat_source_type": "ground-closed",
-                    "fuel_type": "electricity",
-                    "capacity_cooling": 1000,
-                    "capacity_heating": 1200,
-                    "cop_cooling": 4.0,
-                    "cop_heating": 4.5
-                },
-                {
-                    "id": "SRCE-0x000008",
-                    "name": "지열 히트펌프",
-                    "heat_source_type": "ground-open",
-                    "fuel_type": "electricity",
-                    "capacity_cooling": 1000,
-                    "capacity_heating": 1200,
-                    "cop_cooling": 4.0,
-                    "cop_heating": 4.5
-                },
-                {
-                    "id": "SRCE-0x000006",
-                    "name": "수열 히트펌프",
-                    "heat_source_type": "water",
-                    "fuel_type": "electricity",
-                    "capacity_cooling": 1000,
-                    "capacity_heating": 1200,
-                    "cop_cooling": 4.0,
-                    "cop_heating": 4.5
-                },
-                {
-                    "id": "SRCE-0x000007",
+                    "id": "SRCE-0x000001",
                     "name": "공기열 히트펌프",
-                    "heat_source_type": "air",
                     "fuel_type": "electricity",
-                    "capacity_cooling": 1000,
-                    "capacity_heating": 1200,
-                    "cop_cooling": 4.0,
+                    "capacity_cooling": null,
+                    "capacity_heating": null,
+                    "cop_cooling": 4,
+                    "cop_heating": 4.5
+                }
+            ],
+            "water_source_heatpump": [
+                {
+                    "id": "SRCE-0x000002",
+                    "name": "하천수 히트펌프",
+                    "heat_source_type": "river",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 5000,
+                    "capacity_heating": 6000,
+                    "cop_cooling": 4,
+                    "cop_heating": 4.5
+                }
+            ],
+            "ground_source_heatpump": [
+                {
+                    "id": "SRCE-0x000003",
+                    "name": "밀폐형 지열 히트펌프",
+                    "heat_source_type": "closed",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 6000,
+                    "capacity_heating": 7000,
+                    "cop_cooling": 4,
+                    "cop_heating": 4.5
+                },
+                {
+                    "id": "SRCE-0x000004",
+                    "name": "개방형 지열 히트펌프",
+                    "heat_source_type": "open",
+                    "fuel_type": "electricity",
+                    "capacity_cooling": 5000,
+                    "capacity_heating": 6000,
+                    "cop_cooling": 4,
                     "cop_heating": 4.5
                 }
             ],
@@ -625,37 +1238,34 @@
                     "coolingtower_capacity": null
                 }
             ],
-            "absorption_chiller": [
-
-            ],
+            "absorption_chiller": [],
             "district_cooling": [
                 {
-                    "id": "SRCE-0x000003",
+                    "id": "SRCE-0x000006",
                     "name": "지역냉방"
                 }
             ],
             "boiler": [
                 {
-                    "id": "SRCE-0x000001",
+                    "id": "SRCE-0x000007",
                     "name": "보일러",
                     "fuel_type": "biomass"
                 }
             ],
             "steam_boiler": [
                 {
-                    "id": "SRCE-0x000004",
+                    "id": "SRCE-0x000008",
                     "name": "스팀보일러",
                     "fuel_type": "lpg",
                     "efficiency": 0.91,
-                    "capacity_heating" : 3700
+                    "capacity_heating": 3700
                 }
             ],
             "district_heating": [
                 {
-                    "id": "SRCE-0x000002",
+                    "id": "SRCE-0x000009",
                     "name": "지역난방"
                 }
-
             ]
         },
         "heat_storage_systems": {
@@ -663,20 +1273,38 @@
                 {
                     "id": "HSTR-0x000000",
                     "name": "빙축열조",
-                    "capacity": 1000000
+                    "capacity": 12
                 }
             ],
             "chilled_water": [
                 {
                     "id": "HSTR-0x000001",
                     "name": "수축열조",
-                    "volume": 100
+                    "volume": 2
+                },
+                {
+                    "id": "HSTR-0x000002",
+                    "name": "지역냉방 수축열조",
+                    "volume": 1
                 }
             ]
         },
         "ventilation_systems": {
             "energy_recovery_ventilator": [
-
+                {
+                    "id": "ERVT-0x000000",
+                    "name": "전열교환기",
+                    "airflow_rate": null,
+                    "efficiency_heating": 0.75,
+                    "efficiency_cooling": 0.65
+                },
+                {
+                    "id": "ERVT-0x000001",
+                    "name": "전열교환기 정격풍량",
+                    "airflow_rate": 0.08,
+                    "efficiency_heating": 0.7,
+                    "efficiency_cooling": 0.6
+                }
             ]
         },
         "renewable_energy_systems": {
@@ -685,16 +1313,16 @@
                     "id": "PVPN-0x000000",
                     "name": "태양광발전",
                     "area": 3.2,
-                    "azimuth": 180.0,
-                    "tilt": 30.0,
+                    "azimuth": 180,
+                    "tilt": 30,
                     "efficiency": 0.19
                 },
                 {
                     "id": "PVPN-0x000001",
                     "name": "태양광발전",
                     "area": 6,
-                    "azimuth": 160.0,
-                    "tilt": 45.0,
+                    "azimuth": 160,
+                    "tilt": 45,
                     "efficiency": 0.25
                 }
             ],
