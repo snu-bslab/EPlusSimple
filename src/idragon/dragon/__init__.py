@@ -87,6 +87,6 @@ from .hvac import (
     Generator               ,
     PhotoVoltaicPanel       ,
     WindTurbine             ,
-    ElectricStorageSystem   ,
+    ElectricStorage         ,
 )
     
