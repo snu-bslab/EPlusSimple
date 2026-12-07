@@ -2219,8 +2219,13 @@ class VentilationSystem:
     def __repr__(self) -> str:
         return f"<VentilationSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
-    
-class PhotoVoltaicSystem:
+
+class GeneratorSystem:
+
+    TYPE_MAPPER = {}
+
+
+class PhotoVoltaicSystem(GeneratorSystem):
     
     def __init__(self,
         name:str,
@@ -2350,7 +2355,7 @@ class PhotoVoltaicSystem:
         return f"<PhotoVoltaicSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
 
-class WindTurbineSystem:
+class WindTurbineSystem(GeneratorSystem):
     """Wind turbine product with net rated electrical capacity in W."""
 
     def __init__(
@@ -2435,7 +2440,7 @@ class WindTurbineSystem:
             f"(ID={self.ID}) at {hex(id(self))}>"
         )
         
-class ElectricStorageSystem:
+class ElectricStorageSystem(GeneratorSystem):
     """Electrical storage product with energy in Wh and rated power in W."""
 
     def __init__(self,
@@ -2459,16 +2464,9 @@ class ElectricStorageSystem:
         return self.__energy_capacity
 
     @energy_capacity.setter
+    @validate_range(min=math.nextafter(0, math.inf))
     @validate_type(int, float)
     def energy_capacity(self, value:int|float) -> None:
-
-        if isinstance(value, bool):
-            raise TypeError("energy_capacity must be a number, not bool.")
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError(
-                "energy_capacity must be finite and greater than zero."
-            )
-
         self.__energy_capacity = value
 
     @property
@@ -2482,17 +2480,9 @@ class ElectricStorageSystem:
         return self.__rated_power
 
     @rated_power.setter
+    @validate_range(min=math.nextafter(0, math.inf))
     @validate_type(int, float, allow_none=True)
     def rated_power(self, value:int|float|None) -> None:
-
-        if value is not None:
-            if isinstance(value, bool):
-                raise TypeError("rated_power must be a number, not bool.")
-            if not math.isfinite(value) or value <= 0:
-                raise ValueError(
-                    "rated_power must be finite and greater than zero."
-                )
-
         self.__rated_power = value
 
     @property
@@ -2502,30 +2492,13 @@ class ElectricStorageSystem:
     @staticmethod
     def from_json(
         input:SimpleNamespace,
-        *,
-        ID:str|None=None,
         ) -> ElectricStorageSystem:
-
-        required_fields = {
-            "id",
-            "name",
-            "energy_capacity",
-            "rated_power",
-        }
-        fields = set(vars(input))
-
-        if fields != required_fields:
-            raise ValueError(
-                "Invalid ESS properties: "
-                f"missing={sorted(required_fields-fields)}, "
-                f"unknown={sorted(fields-required_fields)}."
-            )
 
         return ElectricStorageSystem(
             input.name,
             input.energy_capacity,
             input.rated_power,
-            ID=input.id if ID is None else ID,
+            ID=input.id,
         )
 
     def to_dragon(self) -> dragon.ElectricStorage:
@@ -2561,6 +2534,13 @@ SupplySystem.TYPE_MAPPER = {
     "electric_radiant_floor"  : ElectricRadiantFloor  ,
 }
 
+Loop.TYPE_MAPPER = {
+    "hot_water"    : HotWaterLoop,
+    "steam"        : SteamLoop,
+    "chilled_water": ChilledWaterLoop,
+    "refrigerant"  : RefrigerantLoop,
+}
+
 SourceSystem.TYPE_MAPPER = {
     "heatpump"           : HeatPump          ,
     "chiller"            : Chiller           ,
@@ -2576,15 +2556,11 @@ HeatStorageSystem.TYPE_MAPPER = {
     "chilled_water": ChilledWaterStorage,
 }
 
-Loop.TYPE_MAPPER = {
-    "hot_water"    : HotWaterLoop,
-    "steam"        : SteamLoop,
-    "chilled_water": ChilledWaterLoop,
-    "refrigerant"  : RefrigerantLoop,
+GeneratorSystem.TYPE_MAPPER = {
+    "photovoltaic_panel"     : PhotoVoltaicSystem   ,
+    "wind_turbine"           : WindTurbineSystem    ,
+    "electric_storage_system": ElectricStorageSystem,
 }
-
-
-
 
 
 

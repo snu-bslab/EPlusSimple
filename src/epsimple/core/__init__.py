@@ -47,6 +47,7 @@ from .hvac import (
     SteamBoiler      ,
     NoneSource       ,
     # etc
+    GeneratorSystem      ,
     VentilationSystem    ,
     PhotoVoltaicSystem   ,
     WindTurbineSystem    ,

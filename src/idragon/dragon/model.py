@@ -34,8 +34,8 @@ from .shape import (
 from .hvac import (   
     SupplySystem     ,
     SupplyGroup      ,
-    PhotoVoltaicPanel,
-    WindTurbine      ,
+    Generator        ,
+    ElectricStorage  ,
 )
 from .profile import (
     Schedule    ,
@@ -69,16 +69,14 @@ class EnergyModel:
         terrain   :str=Terrain.SUBURBS,
         zone      :list[Zone]=None,
         *,
-        pv        :list[PhotoVoltaicPanel]=None,
-        wt        :list[WindTurbine] = None
+        generators:list[Generator]=None,
         ):
-        
-        self.name       = name
+
+        self.name = name
         self.north_axis = north_axis
-        self.terrain    = terrain
-        self.zone       = zone if zone is not None else []
-        self.pv         = pv   if pv   is not None else []
-        self.wt         = wt   if wt   is not None else []
+        self.terrain = terrain
+        self.zone = zone if zone is not None else []
+        self.generators = generators if generators is not None else []
     
     @property
     def surfaces(self) -> list[Surface]:
@@ -400,11 +398,25 @@ class EnergyModel:
                 )           
         
         # generators
-        for pv in self.pv:
-            idf.append(*pv.to_idf_object())
-        for wt in self.wt:
-            idf.append(*wt.to_idf_object())
-        
+        for generator in self.generators:
+            if not isinstance(generator, ElectricStorage):
+                idf.append(*generator.to_idf_object())
+
+        # storage follows all generators and shares the remaining facility demand
+        if mode == "use":
+            storage_systems = [
+                generator
+                for generator in self.generators
+                if isinstance(generator, ElectricStorage)
+            ]
+
+            if storage_systems:
+                storage = ElectricStorage.combine(
+                    "ESS_for_Building",
+                    storage_systems,
+                )
+                idf.append(*storage.to_idf_object())
+
         check_idf(idf)
         return idf
     

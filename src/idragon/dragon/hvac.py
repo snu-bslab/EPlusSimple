@@ -3880,9 +3880,14 @@ class EnergyRecoveryVentilator:
     def to_idf_object(self) -> list[IdfObject]:
         
         return []
+
+class Generator(ABC):
+
+    @abstractmethod
+    def to_idf_object(self) -> list[IdfObject]:
+        pass
     
-    
-class PhotoVoltaicPanel:
+class PhotoVoltaicPanel(Generator):
     
     def __init__(self,
         name:str,
@@ -4024,7 +4029,7 @@ class PhotoVoltaicPanel:
         return f"{self.area:.1f}m2 PhotovoltaicPanel {self.name} (tilt={self.tilt:.1f}°, azim.={self.azimuth:.1f}°, eff.={self.efficiency*Unit.NONE2PRC:.1f}%)" 
     
 
-class WindTurbine:
+class WindTurbine(Generator):
     """Capacity-normalized wind turbine preset.
 
     Capacity is the net electrical output in W. The geometry and aerodynamic
@@ -4238,10 +4243,116 @@ class WindTurbine:
             f"{self.name} ({self.type})"
         )
     
-    
-    
-    
-    
+class ElectricStorage(Generator):
+
+    ROUND_TRIP_EFFICIENCY = 0.90
+    MINIMUM_SOC = 0.10
+    MAXIMUM_SOC = 0.90
+    INITIAL_SOC = 0.10
+    DEFAULT_DISCHARGE_HOURS = 2.0
+
+    def __init__(self,
+        name:str,
+        energy_capacity:int|float,      # Wh
+        rated_power:int|float|None=None, # W
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.energy_capacity = energy_capacity
+        self.rated_power = rated_power
+
+    """ fundamental properties
+    """
+
+    @property
+    def energy_capacity(self) -> int|float:
+        return self.__energy_capacity
+
+    @energy_capacity.setter
+    @validate_range(min=math.nextafter(0, math.inf))
+    @validate_type(int, float)
+    def energy_capacity(self, value:int|float) -> None:
+        self.__energy_capacity = value
+
+    @property
+    def rated_power(self) -> int|float:
+
+        if self.__rated_power is None:
+            return self.default_rated_power(self.energy_capacity)
+
+        return self.__rated_power
+
+    @rated_power.setter
+    @validate_range(min=math.nextafter(0, math.inf))
+    @validate_type(int, float, allow_none=True)
+    def rated_power(self, value:int|float|None) -> None:
+        self.__rated_power = value
+
+    @classmethod
+    def default_rated_power(cls, energy_capacity:int|float) -> float:
+
+        return (
+            energy_capacity
+            * (cls.MAXIMUM_SOC - cls.MINIMUM_SOC)
+            * math.sqrt(cls.ROUND_TRIP_EFFICIENCY)
+            / cls.DEFAULT_DISCHARGE_HOURS
+        )
+
+    """ storage aggregation
+    """
+
+    @staticmethod
+    def combine(name:str, systems:list[ElectricStorage]) -> ElectricStorage:
+        """Represent installed systems as one equivalent storage bank."""
+
+        return ElectricStorage(
+            name,
+            sum(system.energy_capacity for system in systems),
+            sum(system.rated_power for system in systems),
+        )
+
+    """ idf-related
+    """
+
+    def to_idf_object(self) -> list[IdfObject]:
+
+        capacity = self.energy_capacity * Unit.HOUR2SEC
+        efficiency = math.sqrt(self.ROUND_TRIP_EFFICIENCY)
+
+        return [
+            IdfObject("ElectricLoadCenter:Storage:Simple", {
+                "Name": self.name,
+                "Availability Schedule Name": "ALLON",
+                "Nominal Energetic Efficiency for Charging": efficiency,
+                "Nominal Discharging Energetic Efficiency": efficiency,
+                "Maximum Storage Capacity": capacity,
+                "Maximum Power for Discharging": self.rated_power,
+                "Maximum Power for Charging": self.rated_power,
+                "Initial State of Charge": capacity * self.INITIAL_SOC,
+            }, ignore_default=True),
+
+            IdfObject("ElectricLoadCenter:Distribution", {
+                "Name": f"Distribution4ESS:{self.name}",
+                "Generator Operation Scheme Type": "Baseload",
+                "Electrical Buss Type": "AlternatingCurrentWithStorage",
+                "Electrical Storage Object Name": self.name,
+                "Storage Operation Scheme": "TrackFacilityElectricDemandStoreExcessOnSite",
+                "Maximum Storage State of Charge Fraction": self.MAXIMUM_SOC,
+                "Minimum Storage State of Charge Fraction": self.MINIMUM_SOC,
+            }, ignore_default=True),
+        ]
+
+    """ representation
+    """
+
+    def __str__(self) -> str:
+        return (
+            f"{self.energy_capacity:.1f}Wh {self.rated_power:.1f}W "
+            f"ElectricStorage {self.name}"
+        )
     
     
     

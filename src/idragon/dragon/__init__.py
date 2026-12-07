@@ -78,7 +78,9 @@ from .hvac import (
     DomesticHotWater,
     # other systems
     EnergyRecoveryVentilator,
+    Generator               ,
     PhotoVoltaicPanel       ,
     WindTurbine             ,
+    ElectricStorageSystem   ,
 )
     

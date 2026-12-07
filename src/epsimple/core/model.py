@@ -57,10 +57,8 @@ from . import (
     HeatStorageSystem    ,
     SupplySystem         ,
     VentilationSystem    ,
+    GeneratorSystem      ,
     PhotoVoltaicSystem   ,
-    WindTurbineSystem    ,
-    ElectricStorageSystem,
-    NoneSource           ,
     Loop                 ,
     # shape
     Surface                 ,
@@ -134,30 +132,26 @@ class GreenRetrofitModel:
         name      :str,
         address   :str,
         vintage   :list[int]|datetime,
-        is_multifamily_housing:bool  ,
-        north_axis:int|float         ,
+        is_multifamily_housing:bool,
+        north_axis:int|float,
         zone      :list[Zone]=None,
-        pv        :list[PhotoVoltaicSystem]=None,
-        windtb    :list[WindTurbineSystem] = None,
-        ess       :list[ElectricStorageSystem]=None,
+        generators:list[GeneratorSystem]=None,
         hotwater  :list[SourceSystem]=None,
         ) -> None:
-        
+
         # user properties
         self.name = name
-        
+
         # fundamental properties
-        self.vintage   =vintage
+        self.vintage = vintage
         self.is_multifamlily_housing = is_multifamily_housing
-        self.address   =address
-        self.north_axis=north_axis
-        
+        self.address = address
+        self.north_axis = north_axis
+
         # child objects
-        self.zone    =[] if zone     is None else zone
-        self.pv      =[] if pv       is None else pv
-        self.windtb  =[] if windtb   is None else windtb
-        self.hotwater=[] if hotwater is None else hotwater
-        self.ess     =[] if ess      is None else ess
+        self.zone = [] if zone is None else zone
+        self.generators = [] if generators is None else generators
+        self.hotwater = [] if hotwater is None else hotwater
 
         # initialization
         self.__source_system = []
@@ -550,14 +544,11 @@ class GreenRetrofitModel:
             ventilation_input.id: VentilationSystem.from_json(ventilation_input)
             for ventilation_input in input.resources.ventilation_systems.energy_recovery_ventilator
         }
-        photovoltaic_system_dict = {
-            photovoltaic_input.id: PhotoVoltaicSystem.from_json(photovoltaic_input)
-            for photovoltaic_input in input.resources.renewable_energy_systems.photovoltaic_panel
-        } if hasattr(input.resources.renewable_energy_systems, "photovoltaic_panel") else {}
-        windturbine_system_dict = {
-            wind_input.id: WindTurbineSystem.from_json(wind_input)
-            for wind_input in input.resources.renewable_energy_systems.wind_turbine
-        } if hasattr(input.resources.renewable_energy_systems, "wind_turbine") else {}
+        generator_system_dict = {
+            sys_item.id: GeneratorSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
+            for sys_type, sys_list in vars(input.resources.renewable_energy_systems).items()
+            for sys_item in sys_list
+        }
         
         # create a GreenRetrofitModel
         grm = cls(
@@ -582,17 +573,10 @@ class GreenRetrofitModel:
             for zone_input  in floor_input.zones
         ]
         
-        # pv panel
-        grm.pv = [
-            photovoltaic_system_dict[assignment.id]
+        # generators & hotwater system
+        grm.generators = [
+            generator_system_dict[assignment.id]
             for assignment in input.building.renewable_energy_system_assignments
-            if assignment.id in photovoltaic_system_dict.keys()
-            for _ in range(assignment.count)
-        ]
-        grm.windtb = [
-            windturbine_system_dict[assignment.id]
-            for assignment in input.building.renewable_energy_system_assignments
-            if assignment.id in windturbine_system_dict.keys()
             for _ in range(assignment.count)
         ]
         grm.hotwater = list(
@@ -867,42 +851,45 @@ class GreenRetrofitModel:
                 )            
         
         # photovoltaic system
+        # generators
+        generator_list = []
         pv_dict = {}
-        for pv in self.pv:
-            if pv.ID in pv_dict:
-                pv_dict[pv.ID].area += pv.area
+
+        for index, generator in enumerate(self.generators):
+
+            if isinstance(generator, PhotoVoltaicSystem) and generator.ID in pv_dict:
+                pv_dict[generator.ID].area += generator.area
+                continue
+
+            dragon_generator = generator.to_dragon()
+
+            if isinstance(generator, PhotoVoltaicSystem):
+                pv_dict[generator.ID] = dragon_generator
             else:
-                pv_dict[pv.ID] = pv.to_dragon()
-        pv_list = list(pv_dict.values())
-        
-        # windturbine system
-        wt_list = []
-        for index, windturbine_spec in enumerate(self.windtb):
-            each_turbine = windturbine_spec.to_dragon()
-            each_turbine.name += f":{index}"
-            wt_list.append(each_turbine)
+                dragon_generator.name += f":{index}"
+
+            generator_list.append(dragon_generator)
         
         # model
         em = idragon.EnergyModel(
-            self.name      ,
+            self.name,
             self.north_axis,
-            self.terrain   ,
+            self.terrain,
             [
                 dragon.Zone(
                     zone.ID,
                     dragonized_surfaces[zone.ID],
                     profile_dict[zone.profile.ID],
-                    zone.infiltration*Unit.ACH50_TO_ACH,
+                    zone.infiltration * Unit.ACH50_TO_ACH,
                     zone.light_density,
                     zone_supply_dict[zone.ID],
                     ventilator_dict[zone.ID],
                 )
                 for zone in self.zone
             ],
-            pv=pv_list,
-            wt=wt_list,        
+            generators=generator_list,
         )
-        
+
         return em
     
     def to_idf(self, mode: Literal["use","demand"]="use") -> idragon.IDF:
