@@ -626,11 +626,9 @@ class Chiller(SourceSystem):
 class AbsorptionChiller(SourceSystem):
     
     SUPPORTED_BOILER_FUELS = [
-        Fuel.ELECTRICITY,
         Fuel.NATURALGAS,
         Fuel.LPG       ,
         Fuel.OIL       ,
-        Fuel.BIOMASS   ,
     ]
     
     def __init__(self,
