@@ -65,7 +65,7 @@ class SourceSystem:
     TYPE_MAPPER={}
     
 
-class HeatPump(SourceSystem):
+class DXHeatPump(SourceSystem):
     
     SUPPORTED_FUELS = [
         Fuel.ELECTRICITY,
@@ -168,10 +168,10 @@ class HeatPump(SourceSystem):
     def __hash__(self) -> int:
         return hash(self.ID)
     
-    def __eq__(self, other:HeatPump) -> bool:
+    def __eq__(self, other:DXHeatPump) -> bool:
         
         # type validation
-        if not isinstance(other, HeatPump):
+        if not isinstance(other, DXHeatPump):
             raise TypeError(
                 f"Cannot compare {type(self)} instance with {type(other)} instance"
             )
@@ -189,9 +189,9 @@ class HeatPump(SourceSystem):
     @staticmethod
     def from_json(
         input:SimpleNamespace
-        ) -> HeatPump:
+        ) -> DXHeatPump:
         
-        return HeatPump(
+        return DXHeatPump(
             input.name,
             input.fuel_type,
             getattr(input, "cop_heating", None),
@@ -230,6 +230,174 @@ class HeatPump(SourceSystem):
     def __repr__(self) -> str:
         return f"<HeatPump {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
+
+class HydronicHeatPump(SourceSystem):
+    
+    def __init__(self,
+        name:str,
+        heating_cop     :int|float|None=None,
+        cooling_cop     :int|float|None=None,
+        heating_capacity:int|float|None=None,
+        cooling_capacity:int|float|None=None,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties (w/ default values)
+        self.heating_cop      = 3.5  if heating_cop      is None else heating_cop
+        self.cooling_cop      = 3.5  if cooling_cop      is None else cooling_cop
+        self.heating_capacity = None if heating_capacity is None else heating_capacity
+        self.cooling_capacity = None if cooling_capacity is None else cooling_capacity
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.SOURCE_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+    
+    """ fundamental properties
+    """
+    
+    @property
+    def heating_cop(self) -> int|float:
+        return self.__heating_cop
+    
+    @heating_cop.setter
+    @validate_range(min=math.nextafter(1,math.inf))
+    @validate_type(int, float)
+    def heating_cop(self, value:int|float) -> None:
+        self.__heating_cop = value
+    
+    @property
+    def cooling_cop(self) -> int|float:
+        return self.__cooling_cop
+    
+    @cooling_cop.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def cooling_cop(self, value:int|float) -> None:
+        self.__cooling_cop = value
+    
+    @property
+    def heating_capacity(self) -> int|float|None:
+        return self.__heating_capacity
+    
+    @heating_capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float, allow_none=True)
+    def heating_capacity(self, value:int|float|None) -> None:
+        self.__heating_capacity = value
+    
+    @property
+    def cooling_capacity(self) -> int|float|None:
+        return self.__cooling_capacity
+    
+    @cooling_capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float, allow_none=True)
+    def cooling_capacity(self, value:int|float|None) -> None:
+        self.__cooling_capacity = value
+    
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:HydronicHeatPump) -> bool:
+        
+        # type validation
+        if not isinstance(other, type(self)):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+        
+        return (self.heating_cop      == other.heating_cop     ) and\
+               (self.cooling_cop      == other.cooling_cop     ) and\
+               (self.heating_capacity == other.heating_capacity) and\
+               (self.cooling_capacity == other.cooling_capacity)
+    
+    """ in-out
+    """
+    
+    @classmethod
+    def from_json(cls,
+        input:SimpleNamespace,
+        ) -> HydronicHeatPump:
+        
+        return cls(
+            input.name,
+            input.cop_heating,
+            input.cop_cooling,
+            input.capacity_heating,
+            input.capacity_cooling,
+            ID=input.id,
+        )
+    
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        
+        # formatting capacity
+        default_cap_str = "autosize" if isinstance(self, AirSourceHeatPump) else "unspecified"
+        heating_cap_str = f"{self.heating_capacity*Unit.W_TO_KW:4,.1f}kW" if self.heating_capacity is not None else default_cap_str
+        cooling_cap_str = f"{self.cooling_capacity*Unit.W_TO_KW:4,.1f}kW" if self.cooling_capacity is not None else default_cap_str
+        
+        return (
+            f"{type(self).__name__} {self.name} (ID={self.ID})\n"
+            f"\t- heating capacity={heating_cap_str}, COP={self.heating_cop:4.2f}\n"
+            f"\t- cooling capacity={cooling_cap_str}, COP={self.cooling_cop:4.2f}"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
+class AirSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.AirSourceHeatPump:
+        
+        return dragon.AirSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
+
+class WaterSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.WaterSourceHeatPump:
+        
+        return dragon.WaterSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
+
+class GroundSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.GroundSourceHeatPump:
+        
+        return dragon.GroundSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
 
 class CompressorType(str, Enum):
     
@@ -458,11 +626,9 @@ class Chiller(SourceSystem):
 class AbsorptionChiller(SourceSystem):
     
     SUPPORTED_BOILER_FUELS = [
-        Fuel.ELECTRICITY,
         Fuel.NATURALGAS,
         Fuel.LPG       ,
         Fuel.OIL       ,
-        Fuel.BIOMASS   ,
     ]
     
     def __init__(self,
@@ -1045,7 +1211,493 @@ class NoneSource(SourceSystem):
     # none-source cannot be dragonized
     def to_dragon(self) -> None:
         return None
+
+
+# ---------------------------------------------------------------------------- #
+#                             HEAT STORAGE SYSTEMS                             #
+# ---------------------------------------------------------------------------- #
+
+class HeatStorageSystem:
     
+    TYPE_MAPPER = {}
+
+
+class IceStorage(HeatStorageSystem):
+    
+    def __init__(self,
+        name    :str,
+        capacity:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.capacity = capacity
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE}AUTOID{hex(id(self))}"
+        self.__ID = ID
+        
+    """ fundamental properties
+    """
+    
+    @property
+    def capacity(self) -> int|float:
+        return self.__capacity
+    
+    @capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def capacity(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError(
+                "capacity must be a positive finite number in kWh."
+            )
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "capacity must be a positive finite number in kWh."
+            )
+
+        self.__capacity = value
+        
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:IceStorage) -> bool:
+        
+        # type validation
+        if not isinstance(other, IceStorage):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        return self.capacity == other.capacity
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        ) -> IceStorage:
+        
+        return IceStorage(
+            input.name,
+            input.capacity,
+            ID=input.id,
+        )
+    
+    def to_dragon(self) -> dragon.IceStorage:
+        
+        return dragon.IceStorage(
+            self.ID,
+            self.capacity,
+        )
+
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return (
+            f"IceStorage {self.name} (ID={self.ID})\n"
+            f"\t- capacity={self.capacity:4,.1f}kWh"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<IceStorage {self.name} (ID={self.ID}) at {hex(id(self))}>"
+    
+
+class ChilledWaterStorage(HeatStorageSystem):
+    
+    def __init__(self,
+        name  :str,
+        volume:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.volume = volume
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.HEAT_STORAGE}AUTOID{hex(id(self))}"
+        self.__ID = ID
+        
+    """ fundamental properties
+    """
+    
+    @property
+    def volume(self) -> int|float:
+        return self.__volume
+    
+    @volume.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def volume(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError(
+                "volume must be a positive finite number in m3."
+            )
+
+        if not math.isfinite(value):
+            raise ValueError(
+                "volume must be a positive finite number in m3."
+            )
+
+        self.__volume = value
+        
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:ChilledWaterStorage) -> bool:
+        
+        # type validation
+        if not isinstance(other, ChilledWaterStorage):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        return self.volume == other.volume
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        ) -> ChilledWaterStorage:
+        
+        return ChilledWaterStorage(
+            input.name,
+            input.volume,
+            ID=input.id,
+        )
+    
+    def to_dragon(self) -> dragon.ChilledWaterStorage:
+        
+        return dragon.ChilledWaterStorage(
+            self.ID,
+            self.volume,
+        )
+        
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return (
+            f"ChilledWaterStorage {self.name} (ID={self.ID})\n"
+            f"\t- volume={self.volume:4,.1f}m3"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<ChilledWaterStorage {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
+# ---------------------------------------------------------------------------- #
+#                                     LOOPS                                    #
+# ---------------------------------------------------------------------------- #
+
+class Loop:
+
+    TYPE_MAPPER = {}
+    SUPPORTED_SOURCES = ()
+
+    def __init__(self,
+        name   :str,
+        systems:list[SourceSystem],
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        # repeated members share the same source specification
+        self.name = name
+        self.systems = systems
+
+        for system in self.systems:
+            if not isinstance(system, self.SUPPORTED_SOURCES):
+                raise TypeError(
+                    f"Unsupported source system for {type(self).__name__} {self.name}: {type(system).__name__}."
+                )
+
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.LOOP}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    """ representation
+    """
+
+    def __str__(self) -> str:
+        return (
+            f"{type(self).__name__} {self.name} (ID={self.ID}) with {len(self.systems)} source systems"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<{type(self).__name__} {self.name} (ID={self.ID}) at {hex(id(self))}>"
+        )
+
+
+class HotWaterLoop(Loop):
+
+    SUPPORTED_SOURCES = (
+        Boiler          ,
+        DistrictHeating ,
+        HydronicHeatPump,
+    )
+
+    def __init__(self,
+        name     :str,
+        systems  :list[SourceSystem],
+        pump_type:str,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        super().__init__(name, systems, ID=ID)
+        self.pump_type = pump_type
+
+    """ fundamental properties
+    """
+
+    @property
+    def pump_type(self) -> str:
+        return self.__pump_type
+
+    @pump_type.setter
+    @validate_type(str)
+    @validate_enum("variable", "constant")
+    def pump_type(self, value:str) -> None:
+        self.__pump_type = value
+
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return False
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input             :SimpleNamespace,
+        source_system_dict:dict[str, SourceSystem],
+        ) -> HotWaterLoop:
+
+        return HotWaterLoop(
+            input.name,
+            [
+                source_system_dict[assignment.id]
+                for assignment in input.source_system_assignments
+                for _ in range(assignment.count)
+            ],
+            pump_type=input.pump_type,
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        source_dict:dict[str, dragon.SourceSystem],
+        ) -> dragon.HotWaterSourceGroup:
+
+        return dragon.HotWaterSourceGroup(
+            self.ID,
+            [source_dict[system.ID] for system in self.systems],
+            pump_type=self.pump_type,
+        )
+
+
+class SteamLoop(Loop):
+
+    SUPPORTED_SOURCES = (SteamBoiler,)
+
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return False
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input             :SimpleNamespace,
+        source_system_dict:dict[str, SourceSystem],
+        ) -> SteamLoop:
+
+        return SteamLoop(
+            input.name,
+            [
+                source_system_dict[assignment.id]
+                for assignment in input.source_system_assignments
+                for _ in range(assignment.count)
+            ],
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        source_dict:dict[str, dragon.SourceSystem],
+        ) -> dragon.SteamSourceGroup:
+
+        return dragon.SteamSourceGroup(
+            self.ID,
+            [source_dict[system.ID] for system in self.systems],
+        )
+
+
+class ChilledWaterLoop(Loop):
+
+    SUPPORTED_SOURCES = (
+        Chiller          ,
+        AbsorptionChiller,
+        DistrictCooling  ,
+        HydronicHeatPump ,
+    )
+
+    def __init__(self,
+        name     :str,
+        systems  :list[SourceSystem],
+        storages :list[HeatStorageSystem],
+        pump_type:str,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        super().__init__(name, systems, ID=ID)
+        self.pump_type = pump_type
+        self.storages = storages
+
+    """ fundamental properties
+    """
+
+    @property
+    def pump_type(self) -> str:
+        return self.__pump_type
+
+    @pump_type.setter
+    @validate_type(str)
+    @validate_enum("variable", "constant")
+    def pump_type(self, value:str) -> None:
+        self.__pump_type = value
+
+    @property
+    def heatable(self) -> bool:
+        return False
+
+    @property
+    def coolable(self) -> bool:
+        return True
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input             :SimpleNamespace,
+        source_system_dict:dict[str, SourceSystem],
+        storage_type_dict :dict[str, HeatStorageSystem],
+        ) -> ChilledWaterLoop:
+
+        return ChilledWaterLoop(
+            input.name,
+            [
+                source_system_dict[assignment.id]
+                for assignment in input.source_system_assignments
+                for _ in range(assignment.count)
+            ],
+            storages=[
+                storage_type_dict[assignment.id]
+                for assignment in input.heat_storage_system_assignments
+                for _ in range(assignment.count)
+            ],
+            pump_type=input.pump_type,
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        source_dict:dict[str, dragon.SourceSystem],
+        ) -> dragon.ChilledWaterSourceGroup:
+
+        return dragon.ChilledWaterSourceGroup(
+            self.ID,
+            [source_dict[system.ID] for system in self.systems],
+            [storage.to_dragon() for storage in self.storages],
+            pump_type=self.pump_type,
+        )
+
+
+class RefrigerantLoop(Loop):
+
+    SUPPORTED_SOURCES = (DXHeatPump,)
+
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return True
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input             :SimpleNamespace,
+        source_system_dict:dict[str, SourceSystem],
+        ) -> RefrigerantLoop:
+
+        return RefrigerantLoop(
+            input.name,
+            [
+                source_system_dict[assignment.id]
+                for assignment in input.source_system_assignments
+                for _ in range(assignment.count)
+            ],
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        source_dict:dict[str, dragon.SourceSystem],
+        ) -> dragon.RefrigerantSourceGroup:
+
+        return dragon.RefrigerantSourceGroup(
+            self.ID,
+            [source_dict[system.ID] for system in self.systems],
+        )
 
 
 # ---------------------------------------------------------------------------- #
@@ -1053,32 +1705,25 @@ class NoneSource(SourceSystem):
 # ---------------------------------------------------------------------------- #
 
 class SupplySystem:
-    
+
     # map json input to corresponding subclasses
     # type_mapper class-variable will be defined at the end of the document
-    TYPE_MAPPER={}
+    TYPE_MAPPER = {}
 
-    # define heating/cooling capability by subclass and the connected source system
-    _heatable_sources = []
-    _coolable_sources = []
-    
     @property
     def heatable(self) -> bool:
-        return (type(self.source) in self._heatable_sources)
-    
+        return self.source.heatable
+
     @property
     def coolable(self) -> bool:
-        return (type(self.source) in self._coolable_sources)
+        return self.source.coolable
         
     
 class DXIndoorUnit(SupplySystem):
     
-    _heatable_sources = [HeatPump]
-    _coolable_sources = [HeatPump]
-    
     def __init__(self,
         name,
-        source:SourceSystem,
+        source:RefrigerantLoop,
         *,
         ID:str|None=None
         ) -> None:
@@ -1098,12 +1743,12 @@ class DXIndoorUnit(SupplySystem):
     """
     
     @property
-    def source(self) -> SourceSystem:
+    def source(self) -> RefrigerantLoop:
         return self.__source
-    
+
     @source.setter
-    @validate_type(*_heatable_sources, *_coolable_sources)
-    def source(self, value:SourceSystem) -> None:
+    @validate_type(RefrigerantLoop)
+    def source(self, value:RefrigerantLoop) -> None:
         self.__source = value
             
     """ identity and equality
@@ -1132,21 +1777,21 @@ class DXIndoorUnit(SupplySystem):
             
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
         ) -> DXIndoorUnit:
-        
+
         return DXIndoorUnit(
             input.name,
-            source_system_dict[input.source_system_id],
-            ID=input.id
+            loop_dict[input.source_system_id],
+            ID=input.id,
         )
     
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.DXIndoorUnit:
-        
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.DXIndoorUnit:
+
         return dragon.DXIndoorUnit(
             self.ID,
-            source_dict[self.source.ID],
+            loop_dict[self.source.ID],
         )
         
     """ representation
@@ -1159,14 +1804,11 @@ class DXIndoorUnit(SupplySystem):
         return f"<AirHandlingUnit {self.name} (ID={self.ID}) at {hex(id(self))}>"
 
 
-class FanCoilUnit(DXIndoorUnit):
-    
-    _heatable_sources = [Boiler, DistrictHeating]
-    _coolable_sources = [Chiller, AbsorptionChiller, DistrictCooling]
+class FanCoilUnit(SupplySystem):
     
     def __init__(self,
         name,
-        source:SourceSystem,
+        source:HotWaterLoop|ChilledWaterLoop,
         *,
         ID:str|None=None
         ) -> None:
@@ -1186,12 +1828,12 @@ class FanCoilUnit(DXIndoorUnit):
     """
     
     @property
-    def source(self) -> SourceSystem:
+    def source(self) -> HotWaterLoop|ChilledWaterLoop:
         return self.__source
-    
+
     @source.setter
-    @validate_type(*_heatable_sources, *_coolable_sources)
-    def source(self, value:SourceSystem) -> None:
+    @validate_type(HotWaterLoop, ChilledWaterLoop)
+    def source(self, value:HotWaterLoop|ChilledWaterLoop) -> None:
         self.__source = value
             
     """ identity and equality
@@ -1220,21 +1862,21 @@ class FanCoilUnit(DXIndoorUnit):
             
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
         ) -> FanCoilUnit:
-        
+
         return FanCoilUnit(
             input.name,
-            source_system_dict[input.source_system_id],
-            ID=input.id
+            loop_dict[input.source_system_id],
+            ID=input.id,
         )
     
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.FanCoilUnit:
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.FanCoilUnit:
         
         return dragon.FanCoilUnit(
             self.ID,
-            source_dict[self.source.ID],
+            loop_dict[self.source.ID],
         )
         
     """ representation
@@ -1246,15 +1888,208 @@ class FanCoilUnit(DXIndoorUnit):
     def __repr__(self) -> str:
         return f"<FanCoilUnit {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
-        
+class AirHandlingUnit(SupplySystem):
+
+    def __init__(self,
+        name:str,
+        source:HotWaterLoop|ChilledWaterLoop|RefrigerantLoop,
+        airflow_type:str,
+        heating_efficiency:int|float,
+        cooling_efficiency:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.source = source
+        self.airflow_type = airflow_type
+        self.heating_efficiency = heating_efficiency
+        self.cooling_efficiency = cooling_efficiency
+
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.SUPPLY_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    """ fundamental properties
+    """
+
+    @property
+    def source(self) -> HotWaterLoop|ChilledWaterLoop|RefrigerantLoop:
+        return self.__source
+
+    @source.setter
+    @validate_type(HotWaterLoop, ChilledWaterLoop, RefrigerantLoop)
+    def source(self, value:HotWaterLoop|ChilledWaterLoop|RefrigerantLoop) -> None:
+        self.__source = value
+
+    @property
+    def airflow_type(self) -> str:
+        return self.__airflow_type
+
+    @airflow_type.setter
+    @validate_type(str)
+    @validate_enum("constant", "variable")
+    def airflow_type(self, value:str) -> None:
+        self.__airflow_type = value
+
+    @property
+    def heating_efficiency(self) -> int|float:
+        return self.__heating_efficiency
+
+    @heating_efficiency.setter
+    @validate_type(int, float)
+    @validate_range(min=0, max=1)
+    def heating_efficiency(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("heating_efficiency must be a number, not bool.")
+
+        if not math.isfinite(value):
+            raise ValueError("heating_efficiency must be finite.")
+
+        self.__heating_efficiency = value
+
+    @property
+    def cooling_efficiency(self) -> int|float:
+        return self.__cooling_efficiency
+
+    @cooling_efficiency.setter
+    @validate_type(int, float)
+    @validate_range(min=0, max=1)
+    def cooling_efficiency(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("cooling_efficiency must be a number, not bool.")
+
+        if not math.isfinite(value):
+            raise ValueError("cooling_efficiency must be finite.")
+
+        self.__cooling_efficiency = value
+
+    """ identity and equality
+    """
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    def __hash__(self) -> int:
+        return hash(self.ID)
+
+    def __eq__(self, other:AirHandlingUnit) -> bool:
+
+        # type validation
+        if not isinstance(other, type(self)):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+
+        # equal operating properties and identical source systems
+        return (self.source             is other.source            ) and\
+               (self.airflow_type       == other.airflow_type      ) and\
+               (self.heating_efficiency == other.heating_efficiency) and\
+               (self.cooling_efficiency == other.cooling_efficiency)
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> AirHandlingUnit:
+
+        required_fields = ("fan_type", "heat_recovery")
+        missing_fields = [field for field in required_fields if not hasattr(input, field)]
+        if missing_fields:
+            raise ValueError(
+                f"AirHandlingUnit {input.id!r} requires {', '.join(missing_fields)}."
+            )
+
+        if hasattr(input, "airflow_type"):
+            raise ValueError(
+                f"AirHandlingUnit {input.id!r}: use fan_type in GRM; "
+                "airflow_type is the Python API property."
+            )
+
+        if not isinstance(input.heat_recovery, bool):
+            raise TypeError(
+                f"AirHandlingUnit {input.id!r}: heat_recovery must be bool."
+            )
+
+        efficiency_fields = ("efficiency_heating", "efficiency_cooling")
+        if input.heat_recovery:
+            missing_fields = [field for field in efficiency_fields if not hasattr(input, field)]
+            if missing_fields:
+                raise ValueError(
+                    f"AirHandlingUnit {input.id!r} requires "
+                    f"{', '.join(missing_fields)} when heat_recovery is true."
+                )
+            heating_efficiency = input.efficiency_heating
+            cooling_efficiency = input.efficiency_cooling
+
+        else:
+            supplied_fields = [field for field in efficiency_fields if hasattr(input, field)]
+            if supplied_fields:
+                raise ValueError(
+                    f"AirHandlingUnit {input.id!r}: "
+                    f"{', '.join(supplied_fields)} must be omitted "
+                    "when heat_recovery is false."
+                )
+            heating_efficiency = 0
+            cooling_efficiency = 0
+
+        return AirHandlingUnit(
+            input.name,
+            loop_dict[input.source_system_id],
+            input.fan_type,
+            heating_efficiency=heating_efficiency,
+            cooling_efficiency=cooling_efficiency,
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        loop_dict:dict[str, dragon.SourceGroup],
+        ) -> dragon.HydronicAirHandlingUnit|dragon.RefrigerantAirHandlingUnit:
+
+        if isinstance(self.source, RefrigerantLoop):
+            dragon_type = dragon.RefrigerantAirHandlingUnit
+        else:
+            dragon_type = dragon.HydronicAirHandlingUnit
+
+        return dragon_type(
+            name=self.ID,
+            source=loop_dict[self.source.ID],
+            airflow_type=self.airflow_type,
+            heating_efficiency=self.heating_efficiency,
+            cooling_efficiency=self.cooling_efficiency,
+        )
+
+    """ representation
+    """
+
+    def __str__(self) -> str:
+        return (
+            f"AirHandlingUnit {self.name} (ID={self.ID}) "
+            f"with {self.airflow_type} airflow using "
+            f"{type(self.source).__name__} {self.source.name}"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<AirHandlingUnit {self.name} "
+            f"(ID={self.ID}) at {hex(id(self))}>"
+        )
+
 class Radiator(SupplySystem):
-    
-    _heatable_sources = [Boiler, SteamBoiler, DistrictHeating]
-    _coolable_sources = []
     
     def __init__(self,
         name:str,
-        source  :SourceSystem,
+        source:HotWaterLoop|SteamLoop,
         capacity:int|float|None=None,
         *,
         ID:str|None=None
@@ -1286,12 +2121,12 @@ class Radiator(SupplySystem):
         self.__capacity = value
     
     @property
-    def source(self) -> SourceSystem:
+    def source(self) -> HotWaterLoop|SteamLoop:
         return self.__source
-    
+
     @source.setter
-    @validate_type(*_heatable_sources, *_coolable_sources)
-    def source(self, value:SourceSystem) -> None:
+    @validate_type(HotWaterLoop, SteamLoop)
+    def source(self, value:HotWaterLoop|SteamLoop) -> None:
         self.__source = value
     
     """ identity and equality
@@ -1321,23 +2156,23 @@ class Radiator(SupplySystem):
     
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
-    ) -> Radiator:
-        
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> Radiator:
+
         return Radiator(
             input.name,
-            source_system_dict[input.source_system_id],
-            getattr(input,"capacity_heating", None),
-            ID=input.id
+            loop_dict[input.source_system_id],
+            getattr(input, "capacity_heating", None),
+            ID=input.id,
         )
-    
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.Radiator:
-        
+
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.Radiator:
+
         return dragon.Radiator(
             self.ID,
             self.capacity,
-            source_dict[self.source.ID],
+            loop_dict[self.source.ID],
         )
         
     """ representation
@@ -1351,9 +2186,6 @@ class Radiator(SupplySystem):
     
     
 class ElectricRadiator(SupplySystem):
-    
-    _heatable_sources = [NoneSource]
-    _coolable_sources = []
     
     def __init__(self,
         name:str,
@@ -1392,6 +2224,14 @@ class ElectricRadiator(SupplySystem):
     @property
     def source(self) -> NoneSource:
         return self.__source
+
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return False
     
     """ identity and equality
     """
@@ -1419,18 +2259,18 @@ class ElectricRadiator(SupplySystem):
     
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
-    ) -> ElectricRadiator:
-        
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> ElectricRadiator:
+
         return ElectricRadiator(
             input.name,
-            getattr(input,"capacity_heating", None),
+            getattr(input, "capacity_heating", None),
             ID=input.id,
         )
-        
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.ElectricRadiator:
-        
+
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.ElectricRadiator:
+
         return dragon.ElectricRadiator(
             self.ID,
             self.capacity,
@@ -1452,12 +2292,9 @@ class ElectricRadiator(SupplySystem):
         
 class RadiantFloor(SupplySystem):
     
-    _heatable_sources = [Boiler, DistrictHeating]
-    _coolable_sources = []
-    
     def __init__(self,
         name,
-        source:SourceSystem,
+        source:HotWaterLoop,
         *,
         ID:str|None=None
         ) -> None:
@@ -1477,14 +2314,14 @@ class RadiantFloor(SupplySystem):
     """
     
     @property
-    def source(self) -> SourceSystem:
+    def source(self) -> HotWaterLoop:
         return self.__source
-    
+
     @source.setter
-    @validate_type(*_heatable_sources, *_coolable_sources)
-    def source(self, value:SourceSystem) -> None:
+    @validate_type(HotWaterLoop)
+    def source(self, value:HotWaterLoop) -> None:
         self.__source = value
-    
+        
     @property
     def heatable(self) -> bool:
         return True
@@ -1519,21 +2356,21 @@ class RadiantFloor(SupplySystem):
     
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
-        ) -> RadiantFloor:   
-        
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> RadiantFloor:
+
         return RadiantFloor(
             input.name,
-            source_system_dict[input.source_system_id],
-            ID=input.id
+            loop_dict[input.source_system_id],
+            ID=input.id,
         )
-        
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.RadiantFloor:
-        
+
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.RadiantFloor:
+
         return dragon.RadiantFloor(
             self.ID,
-            source_dict[self.source.ID]
+            loop_dict[self.source.ID],
         )
         
     """ representation
@@ -1547,9 +2384,6 @@ class RadiantFloor(SupplySystem):
             
 
 class ElectricRadiantFloor(SupplySystem):
-    
-    _heatable_sources = [NoneSource]
-    _coolable_sources = []
     
     def __init__(self,
         name:str,
@@ -1574,6 +2408,14 @@ class ElectricRadiantFloor(SupplySystem):
     @property
     def source(self) -> NoneSource:
         return self.__source
+    
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return False
     
     """ identity and equality
     """
@@ -1601,17 +2443,17 @@ class ElectricRadiantFloor(SupplySystem):
     
     @staticmethod
     def from_json(
-        input             :SimpleNamespace        ,
-        source_system_dict:dict[str, SourceSystem],
-    ) -> ElectricRadiantFloor:
-        
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> ElectricRadiantFloor:
+
         return ElectricRadiantFloor(
             input.name,
             ID=input.id,
         )
-        
-    def to_dragon(self, source_dict:dict[str, dragon.SourceSystem]) -> dragon.ElectricRadiantFloor:
-        
+
+    def to_dragon(self, loop_dict:dict[str, dragon.SourceGroup]) -> dragon.ElectricRadiantFloor:
+
         return dragon.ElectricRadiantFloor(
             self.ID,
         )
@@ -1744,8 +2586,13 @@ class VentilationSystem:
     def __repr__(self) -> str:
         return f"<VentilationSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
-    
-class PhotoVoltaicSystem:
+
+class GeneratorSystem:
+
+    TYPE_MAPPER = {}
+
+
+class PhotoVoltaicSystem(GeneratorSystem):
     
     def __init__(self,
         name:str,
@@ -1875,7 +2722,7 @@ class PhotoVoltaicSystem:
         return f"<PhotoVoltaicSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
 
-class WindTurbineSystem:
+class WindTurbineSystem(GeneratorSystem):
     """Wind turbine product with net rated electrical capacity in W."""
 
     def __init__(
@@ -1959,33 +2806,249 @@ class WindTurbineSystem:
             f"<WindTurbineSystem {self.name} "
             f"(ID={self.ID}) at {hex(id(self))}>"
         )
+        
+
+class FuelCellSystem(GeneratorSystem):
+    
+    def __init__(self,
+        name:str,
+        capacity                :int|float,
+        electric_efficiency     :int|float,
+        heat_recovery_efficiency:int|float,
+        *,
+        ID:str|None=None
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.capacity                 = capacity
+        self.electric_efficiency      = electric_efficiency
+        self.heat_recovery_efficiency = heat_recovery_efficiency
+
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.FUEL_CELL}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    """ fundamental properties
+    """
+    
+    @property
+    def capacity(self) -> int|float:
+        return self.__capacity
+    
+    @capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def capacity(self, value:int|float) -> None:
+        self.__capacity = value
+        
+    @property
+    def electric_efficiency(self) -> int|float:
+        return self.__electric_efficiency
+    
+    @electric_efficiency.setter
+    @validate_range(min=math.nextafter(0,math.inf), max=1)
+    @validate_type(int, float)
+    def electric_efficiency(self, value:int|float) -> None:
+        self.__electric_efficiency = value
+        
+    @property
+    def heat_recovery_efficiency(self) -> int|float:
+        return self.__heat_recovery_efficiency
+    
+    @heat_recovery_efficiency.setter
+    @validate_range(min=0, max=1)
+    @validate_type(int, float)
+    def heat_recovery_efficiency(self, value:int|float) -> None:
+        self.__heat_recovery_efficiency = value
+
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:FuelCellSystem) -> bool:
+        
+        # type validation
+        if not isinstance(other, FuelCellSystem):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        # two fuel cells are equal if all fundamental properties are equal
+        return (self.capacity                 == other.capacity                ) and\
+               (self.electric_efficiency      == other.electric_efficiency     ) and\
+               (self.heat_recovery_efficiency == other.heat_recovery_efficiency)
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace
+        ) -> FuelCellSystem:
+        
+        return FuelCellSystem(
+            input.name,
+            input.capacity,
+            input.electric_efficiency,
+            input.heat_recovery_efficiency,
+            ID=input.id
+        )
+    
+    def to_dragon(self) -> dragon.FuelCell:
+        
+        return dragon.FuelCell(
+            self.ID,
+            self.capacity,
+            self.electric_efficiency,
+            self.heat_recovery_efficiency,
+        )
+        
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return f"{self.capacity:.1f}W fuel cell {self.name}: electric_eff={self.electric_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%, heat_eff={self.heat_recovery_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%"
+    
+    def __repr__(self) -> str:
+        return f"<FuelCellSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
+class ElectricStorageSystem(GeneratorSystem):
+    """Electrical storage product with energy in Wh and rated power in W."""
+
+    def __init__(self,
+        name:str,
+        energy_capacity:int|float,
+        rated_power:int|float|None=None,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        self.name = name
+        self.energy_capacity = energy_capacity
+        self.rated_power = rated_power
+
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.ELECTRIC_STORAGE}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    @property
+    def energy_capacity(self) -> int|float:
+        return self.__energy_capacity
+
+    @energy_capacity.setter
+    @validate_range(min=math.nextafter(0, math.inf))
+    @validate_type(int, float)
+    def energy_capacity(self, value:int|float) -> None:
+        self.__energy_capacity = value
+
+    @property
+    def rated_power(self) -> int|float:
+
+        if self.__rated_power is None:
+            return dragon.ElectricStorage.default_rated_power(
+                self.energy_capacity
+            )
+
+        return self.__rated_power
+
+    @rated_power.setter
+    @validate_range(min=math.nextafter(0, math.inf))
+    @validate_type(int, float, allow_none=True)
+    def rated_power(self, value:int|float|None) -> None:
+        self.__rated_power = value
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        ) -> ElectricStorageSystem:
+
+        return ElectricStorageSystem(
+            input.name,
+            input.energy_capacity,
+            input.rated_power,
+            ID=input.id,
+        )
+
+    def to_dragon(self) -> dragon.ElectricStorage:
+
+        return dragon.ElectricStorage(
+            self.ID,
+            self.energy_capacity,
+            self.rated_power,
+        )
+
+    def __str__(self) -> str:
+        return (
+            f"{self.energy_capacity:.1f}Wh {self.rated_power:.1f}W "
+            f"ESS {self.name} (ID={self.ID})"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ElectricStorageSystem {self.name} "
+            f"(ID={self.ID}) at {hex(id(self))}>"
+        )
     
 # ---------------------------------------------------------------------------- #
 #                                 CHILD CLASSES                                #
 # ---------------------------------------------------------------------------- #
 
 SupplySystem.TYPE_MAPPER = {
-    "dx_indoor_unit"          : DXIndoorUnit       ,
-    "fan_coil_unit"           : FanCoilUnit           ,
-    "radiator"                : Radiator              ,
-    "electric_radiator"       : ElectricRadiator      ,
-    "radiant_floor"           : RadiantFloor          ,
-    "electric_radiant_floor"  : ElectricRadiantFloor  ,
+    "dx_indoor_unit"          : DXIndoorUnit        ,
+    "fan_coil_unit"           : FanCoilUnit         ,
+    "air_handling_unit"       : AirHandlingUnit     ,
+    "radiator"                : Radiator            ,
+    "electric_radiator"       : ElectricRadiator    ,
+    "radiant_floor"           : RadiantFloor        ,
+    "electric_radiant_floor"  : ElectricRadiantFloor,
+}
+
+Loop.TYPE_MAPPER = {
+    "hot_water"    : HotWaterLoop,
+    "steam"        : SteamLoop,
+    "chilled_water": ChilledWaterLoop,
+    "refrigerant"  : RefrigerantLoop,
 }
 
 SourceSystem.TYPE_MAPPER = {
-    "heatpump"           : HeatPump          ,
-    "chiller"            : Chiller           ,
-    "absorption_chiller" : AbsorptionChiller ,
-    "district_cooling"   : DistrictCooling   ,
-    "boiler"             : Boiler            ,
-    "steam_boiler"       : SteamBoiler       ,
-    "district_heating"   : DistrictHeating   ,
+    "dx_heatpump"            : DXHeatPump          ,
+    "air_source_heatpump"    : AirSourceHeatPump   ,
+    "water_source_heatpump"  : WaterSourceHeatPump ,
+    "ground_source_heatpump" : GroundSourceHeatPump,
+    "chiller"                : Chiller             ,
+    "absorption_chiller"     : AbsorptionChiller   ,
+    "district_cooling"       : DistrictCooling     ,
+    "boiler"                 : Boiler              ,
+    "steam_boiler"           : SteamBoiler         ,
+    "district_heating"       : DistrictHeating     ,
 }
 
+HeatStorageSystem.TYPE_MAPPER = {
+    "ice"          : IceStorage        ,
+    "chilled_water": ChilledWaterStorage,
+}
 
-
-
+GeneratorSystem.TYPE_MAPPER = {
+    "photovoltaic_panel"     : PhotoVoltaicSystem   ,
+    "wind_turbine"           : WindTurbineSystem    ,
+    "fuel_cell"              : FuelCellSystem       ,
+    "electric_storage_system": ElectricStorageSystem,
+}
 
 
 

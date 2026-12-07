@@ -50,6 +50,9 @@ class Unit(float, Enum):
     NONE2PRC = 100
     PRC2NONE = 1/100
     
+    # time
+    HOUR2SEC = 3600
+    
     # power
     W2KW = 1/1000
     
@@ -59,6 +62,8 @@ class Unit(float, Enum):
 class THERMAL(float, Enum):
     
     PEOPLE_ACTIVITY_LEVEL = 107 # W/m2K
+    WATER_DENSITY         = 1000 # kg/m3
+    WATER_SPECIFIC_HEAT   = 4186 # J/kgK
     
 # ---------------------------------------------------------------------------- #
 #                                  CONVENTIONS                                 #

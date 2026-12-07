@@ -42,9 +42,17 @@ from .model import (
 )
 from .hvac import (
     Fuel,
+    # heat storage systems
+    HeatStorageSystem  ,
+    IceStorage         ,
+    ChilledWaterStorage,
     # source systems
     SourceSystem,
     HeatPump,
+    HydronicHeatPump   ,
+    AirSourceHeatPump  ,
+    WaterSourceHeatPump,
+    GroundSourceHeatPump,
     CompressorType,
     Chiller,
     AbsorptionChiller,
@@ -56,11 +64,18 @@ from .hvac import (
     SteamBoiler,
     DistrictHeating,
     DistrictCooling,
+    SourceGroup,
+    HotWaterSourceGroup,
+    SteamSourceGroup,
+    ChilledWaterSourceGroup,
+    RefrigerantSourceGroup,
     # supply systems
     SupplySystem,
     SupplyGroup,
     DXIndoorUnit,
     FanCoilUnit,
+    HydronicAirHandlingUnit,
+    RefrigerantAirHandlingUnit,
     Radiator,
     ElectricRadiator,
     RadiantFloor,
@@ -69,7 +84,10 @@ from .hvac import (
     DomesticHotWater,
     # other systems
     EnergyRecoveryVentilator,
+    Generator               ,
     PhotoVoltaicPanel       ,
     WindTurbine             ,
+    FuelCell                ,
+    ElectricStorage         ,
 )
     

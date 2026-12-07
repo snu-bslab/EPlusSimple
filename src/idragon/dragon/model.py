@@ -34,8 +34,9 @@ from .shape import (
 from .hvac import (   
     SupplySystem     ,
     SupplyGroup      ,
-    PhotoVoltaicPanel,
-    WindTurbine      ,
+    Generator        ,
+    FuelCell         ,
+    ElectricStorage  ,
 )
 from .profile import (
     Schedule    ,
@@ -69,16 +70,14 @@ class EnergyModel:
         terrain   :str=Terrain.SUBURBS,
         zone      :list[Zone]=None,
         *,
-        pv        :list[PhotoVoltaicPanel]=None,
-        wt        :list[WindTurbine] = None
+        generators:list[Generator]=None,
         ):
-        
-        self.name       = name
+
+        self.name = name
         self.north_axis = north_axis
-        self.terrain    = terrain
-        self.zone       = zone if zone is not None else []
-        self.pv         = pv   if pv   is not None else []
-        self.wt         = wt   if wt   is not None else []
+        self.terrain = terrain
+        self.zone = zone if zone is not None else []
+        self.generators = generators if generators is not None else []
     
     @property
     def surfaces(self) -> list[Surface]:
@@ -291,6 +290,26 @@ class EnergyModel:
         idf["Output:Table:Monthly"].append(table)
     
     @staticmethod
+    def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
+        
+        if not systems:
+            return
+        
+        table = ["EPS_FUEL_CELL_MONTHLY", 6]
+        
+        for output in ("electricity", "naturalgas", "heat_recovery"):
+            meter = f"EPS_FUEL_CELL_{output.upper()}"
+            fields = [meter, "Generic"]
+            
+            for system in systems:
+                fields.extend(system.idf_outputvariables[output])
+            
+            idf["Meter:Custom"].append(fields)
+            table.extend([meter, "SumOrAverage"])
+        
+        idf["Output:Table:Monthly"].append(table)
+    
+    @staticmethod
     def add_supply_system(
         idf   :IDF,
         zone  :Zone,
@@ -400,11 +419,36 @@ class EnergyModel:
                 )           
         
         # generators
-        for pv in self.pv:
-            idf.append(*pv.to_idf_object())
-        for wt in self.wt:
-            idf.append(*wt.to_idf_object())
-        
+        for generator in self.generators:
+            if not isinstance(generator, (FuelCell, ElectricStorage)):
+                idf.append(*generator.to_idf_object())
+
+        if mode == "use":
+            fuel_cells = [
+                generator
+                for generator in self.generators
+                if isinstance(generator, FuelCell)
+            ]
+
+            for fuel_cell in fuel_cells:
+                idf.append(*fuel_cell.to_idf_object())
+
+            EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
+
+            # storage follows all generators
+            storage_systems = [
+                generator
+                for generator in self.generators
+                if isinstance(generator, ElectricStorage)
+            ]
+
+            if storage_systems:
+                storage = ElectricStorage.combine(
+                    "ESS_for_Building",
+                    storage_systems,
+                )
+                idf.append(*storage.to_idf_object())
+
         check_idf(idf)
         return idf
     
