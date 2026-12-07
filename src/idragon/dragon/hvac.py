@@ -940,7 +940,7 @@ class Chiller(SourceSystem):
         charging_temperature = -5
         capacity_ratio = 0.75
         cop_ratio = 0.70
-        condenser_temperature = 29.4
+        condenser_temperature = 35 if self.condensor_type == "air" else 29.4
 
         temperature_difference = group.setpoint_temperature - charging_temperature
         if temperature_difference <= 0:
@@ -978,8 +978,6 @@ class Chiller(SourceSystem):
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in group.storages)
-        if ice_storage and self.condensor_type == "air":
-            raise ValueError("Air-cooled Chiller does not support IceStorage with the current performance curves.")
 
         if ice_storage:
             curve_obj = self.to_idf_ice_curve_object(group, index)
@@ -990,7 +988,7 @@ class Chiller(SourceSystem):
 
         ice_properties = {
             "Reference Leaving Chilled Water Temperature": group.setpoint_temperature,
-            "Reference Entering Condenser Fluid Temperature": 29.4,
+            "Reference Entering Condenser Fluid Temperature": 35 if self.condensor_type == "air" else 29.4,
             "Leaving Chilled Water Lower Temperature Limit": -6,
         } if ice_storage else {}
 
