@@ -238,6 +238,9 @@
             "fan_coil_unit": [
 
             ],
+            "air_handling_unit": [
+
+            ],
             "radiator": [
 
             ],
@@ -289,7 +292,7 @@
             ]
         },
         "source_systems": {
-            "heatpump": [
+            "dx_heatpump": [
                 {
                     "id": "SRCE-0x000000",
                     "name": "실외기",
@@ -299,6 +302,15 @@
                     "cop_heating": 3.0,
                     "fuel_type": "electricity"
                 }
+            ],
+            "air_source_heatpump": [
+                
+            ],
+            "water_source_heatpump": [
+
+            ],
+            "ground_source_heatpump": [
+                
             ],
             "chiller": [
 
