@@ -166,13 +166,14 @@ class AUTOID_PREFIX(str, Enum):
     FENESTRATION_CONSTRUCTION = "CTFN"
     
     # hvac
-    SOURCE_SYSTEM  = "SRCE"
-    LOOP           = "LOOP"
-    SUPPLY_SYSTEM  = "SUPL"
-    HEAT_STORAGE   = "HSTG"   
-    HEAT_EXCHANGER = "ERVT"
-    PV_PANEL       = "PVPN"
-    WIND_TURBINE   = "WDTB"
+    SOURCE_SYSTEM    = "SRCE"
+    LOOP             = "LOOP"
+    SUPPLY_SYSTEM    = "SUPL"
+    HEAT_STORAGE     = "HSTG"   
+    HEAT_EXCHANGER   = "ERVT"
+    PV_PANEL         = "PVPN"
+    WIND_TURBINE     = "WDTB"
+    ELECTRIC_STORAGE = "ESTR"
     
     # shape
     SURFACE      = "SURF"

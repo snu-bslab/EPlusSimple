@@ -2434,6 +2434,119 @@ class WindTurbineSystem:
             f"<WindTurbineSystem {self.name} "
             f"(ID={self.ID}) at {hex(id(self))}>"
         )
+        
+class ElectricStorageSystem:
+    """Electrical storage product with energy in Wh and rated power in W."""
+
+    def __init__(self,
+        name:str,
+        energy_capacity:int|float,
+        rated_power:int|float|None=None,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        self.name = name
+        self.energy_capacity = energy_capacity
+        self.rated_power = rated_power
+
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.ELECTRIC_STORAGE}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    @property
+    def energy_capacity(self) -> int|float:
+        return self.__energy_capacity
+
+    @energy_capacity.setter
+    @validate_type(int, float)
+    def energy_capacity(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("energy_capacity must be a number, not bool.")
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(
+                "energy_capacity must be finite and greater than zero."
+            )
+
+        self.__energy_capacity = value
+
+    @property
+    def rated_power(self) -> int|float:
+
+        if self.__rated_power is None:
+            return dragon.ElectricStorage.default_rated_power(
+                self.energy_capacity
+            )
+
+        return self.__rated_power
+
+    @rated_power.setter
+    @validate_type(int, float, allow_none=True)
+    def rated_power(self, value:int|float|None) -> None:
+
+        if value is not None:
+            if isinstance(value, bool):
+                raise TypeError("rated_power must be a number, not bool.")
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(
+                    "rated_power must be finite and greater than zero."
+                )
+
+        self.__rated_power = value
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace,
+        *,
+        ID:str|None=None,
+        ) -> ElectricStorageSystem:
+
+        required_fields = {
+            "id",
+            "name",
+            "energy_capacity",
+            "rated_power",
+        }
+        fields = set(vars(input))
+
+        if fields != required_fields:
+            raise ValueError(
+                "Invalid ESS properties: "
+                f"missing={sorted(required_fields-fields)}, "
+                f"unknown={sorted(fields-required_fields)}."
+            )
+
+        return ElectricStorageSystem(
+            input.name,
+            input.energy_capacity,
+            input.rated_power,
+            ID=input.id if ID is None else ID,
+        )
+
+    def to_dragon(self) -> dragon.ElectricStorage:
+
+        return dragon.ElectricStorage(
+            self.ID,
+            self.energy_capacity,
+            self.rated_power,
+        )
+
+    def __str__(self) -> str:
+        return (
+            f"{self.energy_capacity:.1f}Wh {self.rated_power:.1f}W "
+            f"ESS {self.name} (ID={self.ID})"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<ElectricStorageSystem {self.name} "
+            f"(ID={self.ID}) at {hex(id(self))}>"
+        )
     
 # ---------------------------------------------------------------------------- #
 #                                 CHILD CLASSES                                #

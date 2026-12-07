@@ -339,6 +339,9 @@
             ],
             "wind_turbine": [
 
+            ],
+            "electric_storage_system": [
+                
             ]
         }
     }

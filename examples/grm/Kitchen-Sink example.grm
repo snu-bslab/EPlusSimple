@@ -219,6 +219,10 @@
             {
                 "id"   : "WDTB-0x000001",
                 "count": 2
+            },
+            {
+                "id": "ESTR-0x000000",
+                "count": 2
             }
         ],
         "hotwater_loop_ids":[
@@ -611,6 +615,14 @@
                     "name": "풍력발전",
                     "capacity": 600,
                     "type": "vertical"
+                }
+            ],
+            "electric_storage_system": [
+                {
+                    "id": "ESTR-0x000000",
+                    "name": "ESS",
+                    "energy_capacity": 100000.0,
+                    "rated_power": null
                 }
             ]
         }

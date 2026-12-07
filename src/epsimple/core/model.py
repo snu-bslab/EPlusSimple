@@ -44,23 +44,24 @@ from . import (
     CurrentConstruction     ,
     FenestrationConstruction,
     # profile
-    Profile,
+    Profile           ,
     KoreanUsageProfile,
     # hvac
-    Fuel,
-    RadiantFloor      ,
-    ElectricRadiantFloor,
-    SourceSystem      ,
-    Boiler            ,
-    DistrictHeating   ,
-    DistrictCooling   ,
-    HeatStorageSystem ,
-    SupplySystem      ,
-    VentilationSystem ,
-    PhotoVoltaicSystem,
-    WindTurbineSystem ,
-    NoneSource        ,
-    Loop              ,
+    Fuel                 ,
+    RadiantFloor         ,
+    ElectricRadiantFloor ,
+    SourceSystem         ,
+    Boiler               ,
+    DistrictHeating      ,
+    DistrictCooling      ,
+    HeatStorageSystem    ,
+    SupplySystem         ,
+    VentilationSystem    ,
+    PhotoVoltaicSystem   ,
+    WindTurbineSystem    ,
+    ElectricStorageSystem,
+    NoneSource           ,
+    Loop                 ,
     # shape
     Surface                 ,
     Window                  ,
@@ -138,6 +139,7 @@ class GreenRetrofitModel:
         zone      :list[Zone]=None,
         pv        :list[PhotoVoltaicSystem]=None,
         windtb    :list[WindTurbineSystem] = None,
+        ess       :list[ElectricStorageSystem]=None,
         hotwater  :list[SourceSystem]=None,
         ) -> None:
         
@@ -155,7 +157,8 @@ class GreenRetrofitModel:
         self.pv      =[] if pv       is None else pv
         self.windtb  =[] if windtb   is None else windtb
         self.hotwater=[] if hotwater is None else hotwater
-        
+        self.ess     =[] if ess      is None else ess
+
         # initialization
         self.__source_system = []
     
