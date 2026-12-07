@@ -303,8 +303,14 @@
                     "fuel_type": "electricity"
                 }
             ],
-            "hydronic_heatpump": [
+            "air_source_heatpump": [
+                
+            ],
+            "water_source_heatpump": [
 
+            ],
+            "ground_source_heatpump": [
+                
             ],
             "chiller": [
 

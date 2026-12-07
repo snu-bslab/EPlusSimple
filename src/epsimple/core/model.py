@@ -52,6 +52,7 @@ from . import (
     ElectricRadiantFloor,
     SourceSystem      ,
     Boiler            ,
+    HydronicHeatPump  ,
     DistrictHeating   ,
     DistrictCooling   ,
     HeatStorageSystem ,
@@ -1007,6 +1008,10 @@ class GreenRetrofitResult:
                     fuel = Fuel(server.fuel).name
                     efficiency = server.efficiency
 
+                elif isinstance(server, HydronicHeatPump):
+                    fuel = Fuel.ELECTRICITY.name
+                    efficiency = server.heating_cop
+
                 else:
                     raise RuntimeError(
                         f"Unsupported DHW server: {type(server).__name__}"
@@ -1016,7 +1021,7 @@ class GreenRetrofitResult:
                     round(v_org + v_add / efficiency, GreenRetrofitResult.VALID_DIGITS)
                     for v_org, v_add in zip(hotwater_energy[fuel], demand_per_server)
                 ]
-
+        
         return hotwater_energy
     
     def to_demands(self) -> pd.DataFrame | None:

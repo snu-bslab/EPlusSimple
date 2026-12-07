@@ -65,7 +65,7 @@ class SourceSystem:
     TYPE_MAPPER={}
     
 
-class HeatPump(SourceSystem):
+class DXHeatPump(SourceSystem):
     
     SUPPORTED_FUELS = [
         Fuel.ELECTRICITY,
@@ -168,10 +168,10 @@ class HeatPump(SourceSystem):
     def __hash__(self) -> int:
         return hash(self.ID)
     
-    def __eq__(self, other:HeatPump) -> bool:
+    def __eq__(self, other:DXHeatPump) -> bool:
         
         # type validation
-        if not isinstance(other, HeatPump):
+        if not isinstance(other, DXHeatPump):
             raise TypeError(
                 f"Cannot compare {type(self)} instance with {type(other)} instance"
             )
@@ -189,9 +189,9 @@ class HeatPump(SourceSystem):
     @staticmethod
     def from_json(
         input:SimpleNamespace
-        ) -> HeatPump:
+        ) -> DXHeatPump:
         
-        return HeatPump(
+        return DXHeatPump(
             input.name,
             input.fuel_type,
             getattr(input, "cop_heating", None),
@@ -230,6 +230,174 @@ class HeatPump(SourceSystem):
     def __repr__(self) -> str:
         return f"<HeatPump {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
+
+class HydronicHeatPump(SourceSystem):
+    
+    def __init__(self,
+        name:str,
+        heating_cop     :int|float|None=None,
+        cooling_cop     :int|float|None=None,
+        heating_capacity:int|float|None=None,
+        cooling_capacity:int|float|None=None,
+        *,
+        ID:str|None=None,
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties (w/ default values)
+        self.heating_cop      = 3.5  if heating_cop      is None else heating_cop
+        self.cooling_cop      = 3.5  if cooling_cop      is None else cooling_cop
+        self.heating_capacity = None if heating_capacity is None else heating_capacity
+        self.cooling_capacity = None if cooling_capacity is None else cooling_capacity
+        
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.SOURCE_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+    
+    """ fundamental properties
+    """
+    
+    @property
+    def heating_cop(self) -> int|float:
+        return self.__heating_cop
+    
+    @heating_cop.setter
+    @validate_range(min=math.nextafter(1,math.inf))
+    @validate_type(int, float)
+    def heating_cop(self, value:int|float) -> None:
+        self.__heating_cop = value
+    
+    @property
+    def cooling_cop(self) -> int|float:
+        return self.__cooling_cop
+    
+    @cooling_cop.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def cooling_cop(self, value:int|float) -> None:
+        self.__cooling_cop = value
+    
+    @property
+    def heating_capacity(self) -> int|float|None:
+        return self.__heating_capacity
+    
+    @heating_capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float, allow_none=True)
+    def heating_capacity(self, value:int|float|None) -> None:
+        self.__heating_capacity = value
+    
+    @property
+    def cooling_capacity(self) -> int|float|None:
+        return self.__cooling_capacity
+    
+    @cooling_capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float, allow_none=True)
+    def cooling_capacity(self, value:int|float|None) -> None:
+        self.__cooling_capacity = value
+    
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:HydronicHeatPump) -> bool:
+        
+        # type validation
+        if not isinstance(other, type(self)):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+        
+        return (self.heating_cop      == other.heating_cop     ) and\
+               (self.cooling_cop      == other.cooling_cop     ) and\
+               (self.heating_capacity == other.heating_capacity) and\
+               (self.cooling_capacity == other.cooling_capacity)
+    
+    """ in-out
+    """
+    
+    @classmethod
+    def from_json(cls,
+        input:SimpleNamespace,
+        ) -> HydronicHeatPump:
+        
+        return cls(
+            input.name,
+            input.cop_heating,
+            input.cop_cooling,
+            input.capacity_heating,
+            input.capacity_cooling,
+            ID=input.id,
+        )
+    
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        
+        # formatting capacity
+        default_cap_str = "autosize" if isinstance(self, AirSourceHeatPump) else "unspecified"
+        heating_cap_str = f"{self.heating_capacity*Unit.W_TO_KW:4,.1f}kW" if self.heating_capacity is not None else default_cap_str
+        cooling_cap_str = f"{self.cooling_capacity*Unit.W_TO_KW:4,.1f}kW" if self.cooling_capacity is not None else default_cap_str
+        
+        return (
+            f"{type(self).__name__} {self.name} (ID={self.ID})\n"
+            f"\t- heating capacity={heating_cap_str}, COP={self.heating_cop:4.2f}\n"
+            f"\t- cooling capacity={cooling_cap_str}, COP={self.cooling_cop:4.2f}"
+        )
+    
+    def __repr__(self) -> str:
+        return f"<{type(self).__name__} {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
+class AirSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.AirSourceHeatPump:
+        
+        return dragon.AirSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
+
+class WaterSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.WaterSourceHeatPump:
+        
+        return dragon.WaterSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
+
+class GroundSourceHeatPump(HydronicHeatPump):
+    
+    def to_dragon(self) -> dragon.GroundSourceHeatPump:
+        
+        return dragon.GroundSourceHeatPump(
+            self.ID,
+            self.heating_cop,
+            self.cooling_cop,
+            self.heating_capacity,
+            self.cooling_capacity,
+        )
+
 
 class CompressorType(str, Enum):
     
@@ -1302,7 +1470,11 @@ class Loop:
 
 class HotWaterLoop(Loop):
 
-    SUPPORTED_SOURCES = (Boiler, DistrictHeating)
+    SUPPORTED_SOURCES = (
+        Boiler          ,
+        DistrictHeating ,
+        HydronicHeatPump,
+    )
 
     def __init__(self,
         name     :str,
@@ -1411,9 +1583,10 @@ class SteamLoop(Loop):
 class ChilledWaterLoop(Loop):
 
     SUPPORTED_SOURCES = (
-        Chiller,
+        Chiller          ,
         AbsorptionChiller,
-        DistrictCooling,
+        DistrictCooling  ,
+        HydronicHeatPump ,
     )
 
     def __init__(self,
@@ -1490,7 +1663,7 @@ class ChilledWaterLoop(Loop):
 
 class RefrigerantLoop(Loop):
 
-    SUPPORTED_SOURCES = (HeatPump,)
+    SUPPORTED_SOURCES = (DXHeatPump,)
 
     @property
     def heatable(self) -> bool:
@@ -2449,13 +2622,16 @@ SupplySystem.TYPE_MAPPER = {
 }
 
 SourceSystem.TYPE_MAPPER = {
-    "heatpump"           : HeatPump          ,
-    "chiller"            : Chiller           ,
-    "absorption_chiller" : AbsorptionChiller ,
-    "district_cooling"   : DistrictCooling   ,
-    "boiler"             : Boiler            ,
-    "steam_boiler"       : SteamBoiler       ,
-    "district_heating"   : DistrictHeating   ,
+    "dx_heatpump"            : DXHeatPump          ,
+    "air_source_heatpump"    : AirSourceHeatPump   ,
+    "water_source_heatpump"  : WaterSourceHeatPump ,
+    "ground_source_heatpump" : GroundSourceHeatPump,
+    "chiller"                : Chiller             ,
+    "absorption_chiller"     : AbsorptionChiller   ,
+    "district_cooling"       : DistrictCooling     ,
+    "boiler"                 : Boiler              ,
+    "steam_boiler"           : SteamBoiler         ,
+    "district_heating"       : DistrictHeating     ,
 }
 
 HeatStorageSystem.TYPE_MAPPER = {

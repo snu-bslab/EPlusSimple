@@ -93,6 +93,7 @@ class SourceSystem(ABC):
                     group = group_type(self.name, [self])
                 group._direct_source = self
                 return group.to_idf_object()
+            
     """ idf-related naming rules
     """
     
@@ -110,7 +111,13 @@ class SourceSystem(ABC):
             return self.idf_objname
 
         return f"{self.idf_objname}_in_{group.name}_{index+1}"
-    
+
+    def idf_get_objtypename(self, group:SourceGroup) -> str:
+        return self.idf_objtypename
+
+    def idf_get_capacity(self, group:SourceGroup) -> int|float|None:
+        return self.capacity
+
     @property
     def idf_fluidname(self) -> str:
 
@@ -355,6 +362,473 @@ class HeatPump(SourceSystem):
         
         return curve_obj + outdoor_obj
 
+class HydronicHeatPump(SourceSystem):
+
+    def __init__(self,
+        name:str,
+        heating_cop     :int|float,
+        cooling_cop     :int|float,
+        heating_capacity:int|float|None=None,
+        cooling_capacity:int|float|None=None,
+        *,
+        pump_efficiency:int|float=0.9,
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.heating_cop = heating_cop
+        self.cooling_cop = cooling_cop
+        self.heating_capacity = heating_capacity
+        self.cooling_capacity = cooling_capacity
+
+        # additional properties
+        self.pump_efficiency = pump_efficiency
+
+    @property
+    def idf_fluidname(self) -> str:
+        return "Water"
+
+    def idf_get_mode(self, group:SourceGroup) -> str:
+
+        if isinstance(group, HotWaterSourceGroup):
+            return "Heating"
+        if isinstance(group, ChilledWaterSourceGroup):
+            return "Cooling"
+        raise TypeError(
+            "A hydronic heat pump requires a hot water or chilled water source group."
+        )
+
+    def idf_get_objtypename(self, group:SourceGroup) -> str:
+
+        return f"{self.idf_objtypename}:{self.idf_get_mode(group)}"
+
+    def idf_get_capacity(self, group:SourceGroup) -> int|float|None:
+
+        if self.idf_get_mode(group) == "Heating":
+            return self.heating_capacity
+        return self.cooling_capacity
+
+    def idf_get_cop(self, group:SourceGroup) -> int|float:
+
+        if self.idf_get_mode(group) == "Heating":
+            return self.heating_cop
+        return self.cooling_cop
+
+    def idf_get_load_flow_rate(self, group:SourceGroup) -> int|float|str:
+
+        capacity = self.idf_get_capacity(group)
+        if capacity is None:
+            return "autosize"
+        temperature_difference = 10 if self.idf_get_mode(group) == "Heating" else 4
+        return capacity / (1000 * 4180 * temperature_difference)
+
+    def to_idf_object(self) -> list[IdfObject]:
+
+        raise TypeError(
+            "Connect a hydronic heat pump through HotWaterSourceGroup or ChilledWaterSourceGroup."
+        )
+
+
+class AirSourceHeatPump(HydronicHeatPump):
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "HeatPump:PlantLoop:EIR"
+
+    def to_idf_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        curve_name = f"Curve_for_{self.idf_get_objname(group, index)}"
+
+        # EnergyPlus 26.2: PlantLoopHeatPump_EIR_LargeOffice-2-AWHP-AuxBoiler-Pri-Sec-4PipeBeam.idf
+        # x: leaving water temperature; y: outdoor dry-bulb temperature.
+        if self.idf_get_mode(group) == "Heating":
+            reference_x, reference_y = 45, 7
+            limits = [15, 70, -17, 37.22]
+            coefficients = [
+                (0.794900878202383, 0.00388524034840032, -0.0000575169230965453,
+                 0.0278109488428528, 0.000318168, -0.000130572089253355),
+                (0.530730392560108, 0.00655164780603528, 0.000263599226028026,
+                 -0.03620668194737, 0.00126617163409192, -0.000791224057761721),
+            ]
+        else:
+            reference_x, reference_y = 7, 35
+            limits = [2, 20, 4.2, 37]
+            coefficients = [
+                (1.06722728893252, 0.0460678063570057, 0.00034604993757372,
+                 -0.0069704934525177, -0.0000288618548923695, -0.000475762640861958),
+                (0.440305821838175, -0.0241323110030793, 0.000537914626055751,
+                 0.0118716162533228, 0.000305785618883187, -0.000617329632749052),
+            ]
+
+        reference = (1, reference_x, reference_x ** 2,
+                     reference_y, reference_y ** 2, reference_x * reference_y)
+        curves = []
+        for suffix, values, minimum, maximum in zip(
+            ("CapacityTemp", "EIRTemp"), coefficients, (0, 0.4), (1.55, 1.48),
+            ):
+            normalization = sum(value * term for value, term in zip(values, reference))
+            curves.append(
+                IdfObject("Curve:Biquadratic", [
+                    f"{curve_name}:{suffix}",
+                    *(value / normalization for value in values),
+                    *limits,
+                    minimum / normalization, maximum / normalization,
+                    "Temperature", "Temperature", "Dimensionless",
+                ]),
+            )
+
+        curves.append(
+            IdfObject("Curve:Quadratic", [
+                f"{curve_name}:EIRPLR", 1, 0, 0, 0, 1,
+            ]),
+        )
+
+        if self.idf_get_mode(group) == "Heating":
+            for suffix, values in (
+                ("DefrostFrequency", (0.71582, -0.024822, 0)),
+                ("DefrostLoad", (0.08286, -0.007812, 0)),
+                ("DefrostEnergy", (0.03423, -0.00072, 0)),
+                ):
+                curves.append(
+                    IdfObject("Curve:Quadratic", [
+                        f"{curve_name}:{suffix}", *values, -30, 10.60675883,
+                    ]),
+                )
+
+        return curves
+
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        objname = self.idf_get_objname(group, index)
+        curve_name = f"Curve_for_{objname}"
+        capacity = self.idf_get_capacity(group)
+
+        component = IdfObject(self.idf_get_objtypename(group), {
+            "Name": objname,
+            "Load Side Inlet Node Name": self.idf_get_inletnodename(group, index),
+            "Load Side Outlet Node Name": self.idf_get_outletnodename(group, index),
+            "Condenser Type": "AirSource",
+            "Source Side Inlet Node Name": f"{objname} Source InletNode",
+            "Source Side Outlet Node Name": f"{objname} Source OutletNode",
+            "Load Side Reference Flow Rate": self.idf_get_load_flow_rate(group),
+            "Source Side Reference Flow Rate": "autosize",
+            "Reference Capacity": capacity if capacity is not None else "autosize",
+            "Reference Coefficient of Performance": self.idf_get_cop(group),
+            "Sizing Factor": group.sizing_factor(index),
+            "Capacity Modifier Function of Temperature Curve Name": f"{curve_name}:CapacityTemp",
+            "Electric Input to Output Ratio Modifier Function of Temperature Curve Name": f"{curve_name}:EIRTemp",
+            "Electric Input to Output Ratio Modifier Function of Part Load Ratio Curve Name": f"{curve_name}:EIRPLR",
+            "Control Type": "Load",
+            "Flow Mode": "ConstantFlow",
+            "Minimum Part Load Ratio": 0.2,
+        }, ignore_default=False)
+
+        if self.idf_get_mode(group) == "Heating":
+            component.update({
+                "Heat Pump Sizing Method": "HeatingCapacity",
+                "Minimum Source Inlet Temperature": -25,
+                "Maximum Source Inlet Temperature": 35,
+                "Maximum Outdoor Dry Bulb Temperature For Defrost Operation": 10.60675883,
+                "Heat Pump Defrost Control": "TimedEmpirical",
+                "Heat Pump Defrost Time Period Fraction": 0.1166667,
+                "Timed Empirical Defrost Frequency Curve Name": f"{curve_name}:DefrostFrequency",
+                "Timed Empirical Defrost Heat Load Penalty Curve Name": f"{curve_name}:DefrostLoad",
+                "Timed Empirical Defrost Heat Input Energy Fraction Curve Name": f"{curve_name}:DefrostEnergy",
+            })
+
+        return self.to_idf_curve_object(group, index) + [
+            IdfObject("OutdoorAir:Node", {
+                "Name": f"{objname} Source InletNode",
+                "Height Above Ground": -1,
+            }, ignore_default=False),
+            component,
+        ]
+
+class WaterSourceHeatPump(HydronicHeatPump):
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "HeatPump:WaterToWater:EquationFit"
+
+    def to_idf_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        curve_name = f"Curve_for_{self.idf_get_objname(group, index)}"
+
+        # EnergyPlus 26.2: WWHPSimpleAuto.idf.
+        # w/x: entering load/source temperature in K divided by 283.15.
+        # y/z: load/source flow ratio.
+        if self.idf_get_mode(group) == "Heating":
+            reference = (1, (40 + 273.15) / 283.15, (10 + 273.15) / 283.15, 1, 1)
+            coefficients = [
+                (-3.33491153, -0.51451946, 4.51592706, 0.01797107, 0.155797661),
+                (-8.93121751, 8.57035762, 1.29660976, -0.21629222, 0.033862378),
+            ]
+        else:
+            reference = (1, (12 + 273.15) / 283.15, (30 + 273.15) / 283.15, 1, 1)
+            coefficients = [
+                (-1.52030596, 3.46625667, -1.32267797, 0.09395678, 0.038975504),
+                (-8.59564386, 0.96265085, 8.69489229, 0.02501669, -0.20132665),
+            ]
+
+        curves = []
+        for suffix, values in zip(("Capacity", "Power"), coefficients):
+            normalization = sum(value * term for value, term in zip(values, reference))
+            curves.append(
+                IdfObject("Curve:QuadLinear", [
+                    f"{curve_name}:{suffix}",
+                    *(value / normalization for value in values),
+                    -100, 100, -100, 100, 0, 100, 0, 100,
+                    0, 38 / normalization,
+                ]),
+            )
+
+        return curves
+
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        objname = self.idf_get_objname(group, index)
+        mode = self.idf_get_mode(group)
+        capacity = self.idf_get_capacity(group)
+        cop = self.idf_get_cop(group)
+        source_flow_rate = self.idf_get_source_flow_rate(group)
+
+        return self.to_idf_curve_object(group, index) + self.to_idf_source_loop_object(group, index) + [
+            IdfObject(self.idf_get_objtypename(group), {
+                "Name": objname,
+                "Source Side Inlet Node Name": f"{objname} Source InletNode",
+                "Source Side Outlet Node Name": f"{objname} Source OutletNode",
+                "Load Side Inlet Node Name": self.idf_get_inletnodename(group, index),
+                "Load Side Outlet Node Name": self.idf_get_outletnodename(group, index),
+                "Reference Load Side Flow Rate": self.idf_get_load_flow_rate(group),
+                "Reference Source Side Flow Rate": source_flow_rate,
+                f"Reference {mode} Capacity": capacity,
+                f"Reference {mode} Power Consumption": capacity / cop,
+                f"{mode} Capacity Curve Name": f"Curve_for_{objname}:Capacity",
+                f"{mode} Compressor Power Curve Name": f"Curve_for_{objname}:Power",
+                "Reference Coefficient of Performance": cop,
+                "Sizing Factor": group.sizing_factor(index),
+            }, ignore_default=False),
+        ]
+
+    def idf_get_source_capacity(self, group:SourceGroup) -> int|float:
+
+        capacity = self.idf_get_capacity(group)
+        if capacity is None:
+            mode = "heating" if isinstance(group, HotWaterSourceGroup) else "cooling"
+            raise ValueError(
+                f"{type(self).__name__} '{self.name}': capacity_{mode} is required "
+                f"when connected to {type(group).__name__} '{group.name}'."
+            )
+
+        if isinstance(group, HotWaterSourceGroup):
+            if self.heating_cop <= 1:
+                raise ValueError(
+                    f"{type(self).__name__} '{self.name}': cop_heating must be greater than 1."
+                )
+            return capacity * (1 - 1 / self.heating_cop)
+
+        return capacity * (1 + 1 / self.cooling_cop)
+
+    def idf_get_source_flow_rate(self, group:SourceGroup) -> int|float:
+
+        return self.idf_get_source_capacity(group) / (1000 * 4180 * 5)
+
+    def to_idf_source_loop_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        objname = self.idf_get_objname(group, index)
+        loopname = f"SourceLoop_for_{objname}"
+        exchanger_name = f"HeatExchanger_for_{objname}"
+        pump_name = f"VSDPump_for_{loopname}"
+        flow_rate = self.idf_get_source_flow_rate(group)
+
+        components = self.to_idf_heat_exchanger_object(group, index) + [
+            IdfObject("Pump:VariableSpeed", {
+                "Name": pump_name,
+                "Inlet Node Name": f"{loopname} Supply InletNode",
+                "Outlet Node Name": f"{exchanger_name} InletNode",
+                "Design Maximum Flow Rate": flow_rate,
+                "Design Pump Head": 30000,
+                "Design Power Consumption": "autosize",
+                "Motor Efficiency": self.pump_efficiency,
+                "Design Minimum Flow Rate": 0,
+                "Pump Control Type": "Intermittent",
+            }, ignore_default=False),
+        ]
+
+        branches = [
+            IdfObject("Branch", {
+                "Name": f"{loopname} Supply MainComponent",
+                "Component 1 Object Type": "Pump:VariableSpeed",
+                "Component 1 Name": pump_name,
+                "Component 1 Inlet Node Name": f"{loopname} Supply InletNode",
+                "Component 1 Outlet Node Name": f"{exchanger_name} InletNode",
+                "Component 2 Object Type": self.idf_heat_exchanger_objtypename,
+                "Component 2 Name": exchanger_name,
+                "Component 2 Inlet Node Name": f"{exchanger_name} InletNode",
+                "Component 2 Outlet Node Name": f"{exchanger_name} OutletNode",
+            }, ignore_default=False),
+            IdfObject("BranchList", {
+                "Name": f"{loopname} Supply BranchList",
+                "Branch 1 Name": f"{loopname} Supply MainComponent",
+            }, ignore_default=False),
+            IdfObject("Branch", {
+                "Name": f"{loopname} Demand MainComponent",
+                "Component 1 Object Type": self.idf_get_objtypename(group),
+                "Component 1 Name": objname,
+                "Component 1 Inlet Node Name": f"{objname} Source InletNode",
+                "Component 1 Outlet Node Name": f"{objname} Source OutletNode",
+            }, ignore_default=False),
+            IdfObject("BranchList", {
+                "Name": f"{loopname} Demand BranchList",
+                "Branch 1 Name": f"{loopname} Demand MainComponent",
+            }, ignore_default=False),
+        ]
+
+        loop_controls = [
+            IdfObject("PlantEquipmentList", {
+                "Name": f"{loopname} EquipmentList",
+                "Equipment 1 Object Type": self.idf_heat_exchanger_objtypename,
+                "Equipment 1 Name": exchanger_name,
+            }, ignore_default=False),
+            IdfObject("PlantEquipmentOperation:Uncontrolled", {
+                "Name": f"{loopname} Operation",
+                "Equipment List Name": f"{loopname} EquipmentList",
+            }, ignore_default=False),
+            IdfObject("PlantEquipmentOperationSchemes", {
+                "Name": f"{loopname} OperationScheme",
+                "Control Scheme 1 Object Type": "PlantEquipmentOperation:Uncontrolled",
+                "Control Scheme 1 Name": f"{loopname} Operation",
+                "Control Scheme 1 Schedule Name": "ALLON",
+            }, ignore_default=False),
+            IdfObject("Schedule:Constant", {
+                "Name": f"{loopname} SetpointTemperature",
+                "Hourly Value": 20,
+            }, ignore_default=False),
+            IdfObject("SetpointManager:Scheduled", {
+                "Name": f"{loopname} SetpointManager",
+                "Control Variable": "Temperature",
+                "Schedule Name": f"{loopname} SetpointTemperature",
+                "Setpoint Node or NodeList Name": f"{exchanger_name} OutletNode",
+            }, ignore_default=False),
+        ]
+
+        loop = [
+            IdfObject("PlantLoop", {
+                "Name": loopname,
+                "Fluid Type": "Water",
+                "Plant Equipment Operation Scheme Name": f"{loopname} OperationScheme",
+                "Loop Temperature Setpoint Node Name": f"{exchanger_name} OutletNode",
+                "Maximum Loop Temperature": 60,
+                "Minimum Loop Temperature": 0.1,
+                "Maximum Loop Flow Rate": flow_rate,
+                "Minimum Loop Flow Rate": 0,
+                "Plant Loop Volume": "autocalculate",
+                "Plant Side Inlet Node Name": f"{loopname} Supply InletNode",
+                "Plant Side Outlet Node Name": f"{exchanger_name} OutletNode",
+                "Plant Side Branch List Name": f"{loopname} Supply BranchList",
+                "Demand Side Inlet Node Name": f"{objname} Source InletNode",
+                "Demand Side Outlet Node Name": f"{objname} Source OutletNode",
+                "Demand Side Branch List Name": f"{loopname} Demand BranchList",
+                "Load Distribution Scheme": "UniformLoad",
+            }, ignore_default=False),
+            IdfObject("Sizing:Plant", {
+                "Plant or Condenser Loop Name": loopname,
+                "Loop Type": "Condenser",
+                "Design Loop Exit Temperature": 20,
+                "Loop Design Temperature Difference": 5,
+            }, ignore_default=False),
+        ]
+
+        return components + branches + loop_controls + loop
+
+    @property
+    def idf_heat_exchanger_objtypename(self) -> str:
+
+        return "GroundHeatExchanger:Pond"
+
+    def to_idf_heat_exchanger_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        exchanger_name = f"HeatExchanger_for_{self.idf_get_objname(group, index)}"
+        flow_rate = self.idf_get_source_flow_rate(group)
+        circuit_count = max(1, math.ceil(flow_rate / (math.pi / 4 * 0.02 ** 2 * 0.5)))
+
+        return [
+            IdfObject(self.idf_heat_exchanger_objtypename, {
+                "Name": exchanger_name,
+                "Fluid Inlet Node Name": f"{exchanger_name} InletNode",
+                "Fluid Outlet Node Name": f"{exchanger_name} OutletNode",
+                "Pond Depth": 2,
+                "Pond Area": 100 * circuit_count,
+                "Hydronic Tubing Inside Diameter": 0.02,
+                "Hydronic Tubing Outside Diameter": 0.025,
+                "Hydronic Tubing Thermal Conductivity": 0.4,
+                "Ground Thermal Conductivity": 1,
+                "Number of Tubing Circuits": circuit_count,
+                "Length of Each Tubing Circuit": 50,
+            }, ignore_default=False),
+        ]
+
+
+class GroundSourceHeatPump(WaterSourceHeatPump):
+
+    @property
+    def idf_heat_exchanger_objtypename(self) -> str:
+
+        return "GroundHeatExchanger:System"
+
+    def to_idf_heat_exchanger_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        exchanger_name = f"HeatExchanger_for_{self.idf_get_objname(group, index)}"
+        source_capacity = self.idf_get_source_capacity(group)
+        borehole_count = max(1, math.ceil(source_capacity / (50 * 100)))
+        borehole_count_x = math.ceil(math.sqrt(borehole_count))
+        borehole_count_y = math.ceil(borehole_count / borehole_count_x)
+
+        return [
+            IdfObject("Site:GroundTemperature:Undisturbed:FiniteDifference", {
+                "Name": f"{exchanger_name} GroundTemperature",
+                "Soil Thermal Conductivity": 2.5,
+                "Soil Density": 2500,
+                "Soil Specific Heat": 1000,
+                "Soil Moisture Content Volume Fraction": 30,
+                "Soil Moisture Content Volume Fraction at Saturation": 50,
+                "Evapotranspiration Ground Cover Parameter": 0.4,
+            }, ignore_default=False),
+            IdfObject("GroundHeatExchanger:Vertical:Properties", {
+                "Name": f"{exchanger_name} Properties",
+                "Depth of Top of Borehole": 1,
+                "Borehole Length": 100,
+                "Borehole Diameter": 0.114,
+                "Grout Thermal Conductivity": 0.7443,
+                "Grout Thermal Heat Capacity": 3.90E6,
+                "Pipe Thermal Conductivity": 0.3895,
+                "Pipe Thermal Heat Capacity": 1.77E6,
+                "Pipe Outer Diameter": 0.03341,
+                "Pipe Thickness": 0.002984,
+                "U-Tube Distance": 0.04913,
+            }, ignore_default=False),
+            IdfObject("GroundHeatExchanger:Vertical:Array", {
+                "Name": f"{exchanger_name} Array",
+                "GHE:Vertical:Properties Object Name": f"{exchanger_name} Properties",
+                "Number of Boreholes in X-Direction": borehole_count_x,
+                "Number of Boreholes in Y-Direction": borehole_count_y,
+                "Borehole Spacing": 5,
+            }, ignore_default=False),
+            IdfObject(self.idf_heat_exchanger_objtypename, {
+                "Name": exchanger_name,
+                "Inlet Node Name": f"{exchanger_name} InletNode",
+                "Outlet Node Name": f"{exchanger_name} OutletNode",
+                "Design Flow Rate": self.idf_get_source_flow_rate(group),
+                "Undisturbed Ground Temperature Model Type": "Site:GroundTemperature:Undisturbed:FiniteDifference",
+                "Undisturbed Ground Temperature Model Name": f"{exchanger_name} GroundTemperature",
+                "Ground Thermal Conductivity": 2.5,
+                "Ground Thermal Heat Capacity": 2.5E6,
+                "g-Function Calculation Method": "UHFcalc",
+                "GHE:Vertical:Array Object Name": f"{exchanger_name} Array",
+            }, ignore_default=False),
+        ]
 
 class CompressorType(str, Enum):
     
@@ -1339,9 +1813,10 @@ class SourceGroup:
 
         if len(self.systems) == 1:
             return 1
-        if any(system.capacity is None for system in self.systems):
+        capacities = [system.idf_get_capacity(self) for system in self.systems]
+        if any(capacity is None for capacity in capacities):
             return 1 / len(self.systems)
-        return self.systems[index].capacity / sum(system.capacity for system in self.systems)
+        return capacities[index] / sum(capacities)
 
     """ idf-related naming rules
     """
@@ -1501,7 +1976,7 @@ class SourceGroup:
             branches.append(
                 IdfObject("Branch",{
                     "Name": branch_name,
-                    "Component 1 Object Type": system.idf_objtypename,
+                    "Component 1 Object Type": system.idf_get_objtypename(self),
                     "Component 1 Name": system.idf_get_objname(self, index),
                     "Component 1 Inlet Node Name" : system.idf_get_inletnodename(self, index),
                     "Component 1 Outlet Node Name": system.idf_get_outletnodename(self, index),
@@ -1641,7 +2116,7 @@ class SourceGroup:
         ]
         
         for index, system in enumerate(self.systems):
-            loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_objtypename
+            loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_get_objtypename(self)
             loop_controls[0][f"Equipment {index+1} Name"] = system.idf_get_objname(self, index)
 
         if isinstance(self, SteamSourceGroup):
@@ -1687,7 +2162,11 @@ class SourceGroup:
 
 class HotWaterSourceGroup(SourceGroup):
 
-    supported_sources = (Boiler, DistrictHeating)
+    supported_sources = (
+        Boiler          ,
+        DistrictHeating ,
+        HydronicHeatPump,
+        )
 
     def __init__(self,
         name   :str,
@@ -1736,7 +2215,12 @@ class SteamSourceGroup(SourceGroup):
 
 class ChilledWaterSourceGroup(SourceGroup):
 
-    supported_sources = (Chiller, AbsorptionChiller, DistrictCooling)
+    supported_sources = (
+        Chiller          ,
+        AbsorptionChiller,
+        DistrictCooling  ,
+        HydronicHeatPump ,
+    )
 
     def __init__(self,
         name     :str,

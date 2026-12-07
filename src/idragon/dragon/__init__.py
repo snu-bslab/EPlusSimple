@@ -49,6 +49,10 @@ from .hvac import (
     # source systems
     SourceSystem,
     HeatPump,
+    HydronicHeatPump   ,
+    AirSourceHeatPump  ,
+    WaterSourceHeatPump,
+    GroundSourceHeatPump,
     CompressorType,
     Chiller,
     AbsorptionChiller,
