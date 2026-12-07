@@ -872,21 +872,30 @@ class Chiller(SourceSystem):
     def __init__(self,
         name        :str               ,
         cop         :int|float         ,
-        capacity    :int|float|None    ,
-        compressor  :str|CompressorType,
-        coolingtower:CoolingTower      ,
+        capacity    :int|float|None     ,
+        compressor  :str|CompressorType ,
+        coolingtower:CoolingTower|None=None,
         *,
+        condensor_type:str="water",
         pump_efficiency:int|float=0.9,
         setpoint_temperature:int|float=6,
         ) -> None:
         
+        if condensor_type not in ("air", "water"):
+            raise ValueError("The condensor_type property must be 'air' or 'water' in Chiller.")
+        if condensor_type == "air" and coolingtower is not None:
+            raise ValueError("CoolingTower is not required for air-cooled Chiller.")
+        if condensor_type == "water" and not isinstance(coolingtower, CoolingTower):
+            raise ValueError("CoolingTower is required for water-cooled Chiller.")
+
         # user properties
         self.name = name
         
         # fundamental properties
-        self.cop        = cop
-        self.capacity   = capacity
-        self.compressor = CompressorType(compressor)
+        self.cop            = cop
+        self.capacity       = capacity
+        self.compressor     = CompressorType(compressor)
+        self.condensor_type = condensor_type
         
         # connected source
         self.coolingtower = coolingtower
@@ -899,6 +908,32 @@ class Chiller(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "Chiller:Electric:EIR"
     
+    def to_idf_air_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        name = self.idf_get_objname(group, index)
+
+        return [
+            IdfObject("Curve:Biquadratic", [
+                f"Curve_for_{name}:CoolingCapaTemp",
+                1.0580308705, 0.0386840989, 0.0002236087,
+                -0.0040725421, -0.0000915179, -0.0002962367,
+                5.56, 10, 4.44, 46.11, 0.8269, 1.4205,
+                "Temperature", "Temperature", "Dimensionless",
+            ], ignore_default=True),
+            IdfObject("Curve:Biquadratic", [
+                f"Curve_for_{name}:CoolingCOPTemp",
+                0.5249620434, -0.0115859498, 0.0004930722,
+                0.0056510934, 0.0003923831, -0.0005911768,
+                5.56, 10, 4.44, 46.11, 0.4558, 1.4432,
+                "Temperature", "Temperature", "Dimensionless",
+            ], ignore_default=True),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:CoolingCOPPLR",
+                0.0396, 0.7354, 0.2308,
+                0.25, 1,
+            ], ignore_default=True),
+        ]
+
     def to_idf_ice_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         # Representative low-temperature assumptions, not manufacturer curves.
@@ -943,32 +978,61 @@ class Chiller(SourceSystem):
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in group.storages)
-        curve_obj = self.to_idf_ice_curve_object(group, index) if ice_storage else self.compressor.to_idf_curve_object(self, group, index)
+        if ice_storage and self.condensor_type == "air":
+            raise ValueError("Air-cooled Chiller does not support IceStorage with the current performance curves.")
+
+        if ice_storage:
+            curve_obj = self.to_idf_ice_curve_object(group, index)
+        elif self.condensor_type == "air":
+            curve_obj = self.to_idf_air_curve_object(group, index)
+        else:
+            curve_obj = self.compressor.to_idf_curve_object(self, group, index)
+
         ice_properties = {
             "Reference Leaving Chilled Water Temperature": group.setpoint_temperature,
             "Reference Entering Condenser Fluid Temperature": 29.4,
             "Leaving Chilled Water Lower Temperature Limit": -6,
         } if ice_storage else {}
 
-        component_obj = self.coolingtower.to_idf_object(self, group, index) + [
-            IdfObject(self.idf_objtypename, {
-                "Name": self.idf_get_objname(group, index),
-                "Sizing Factor": group.sizing_factor(index),
-                "Reference Capacity": self.capacity if self.capacity is not None else "autosize",
-                "Reference COP"     : self.cop,
-                "Reference Chilled Water Flow Rate"  : "autosize",
-                "Reference Condenser Fluid Flow Rate": "autosize",
-                "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaTemp",
-                "Electric Input to Cooling Output Ratio Function of Temperature Curve Name"    : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPTemp",
-                "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPPLR",
-                "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
-                "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
+        if self.condensor_type == "air":
+            component_obj = []
+            condensor_properties = {
+                "Reference Leaving Chilled Water Temperature": 6.67,
+                "Reference Entering Condenser Fluid Temperature": 35,
+                "Minimum Part Load Ratio": 0.15,
+                "Maximum Part Load Ratio": 1,
+                "Optimum Part Load Ratio": 1,
+                "Minimum Unloading Ratio": 0.25,
+                "Condenser Type": "AirCooled",
+                "Condenser Fan Power Ratio": 0,
+                "Fraction of Compressor Electric Consumption Rejected by Condenser": 1,
+                "Leaving Chilled Water Lower Temperature Limit": 2,
+                "Chiller Flow Mode": "NotModulated",
+                "Design Heat Recovery Water Flow Rate": 0,
+            }
+        else:
+            component_obj = self.coolingtower.to_idf_object(self, group, index)
+            condensor_properties = {
                 "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
                 "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
-                **ice_properties,
-            }, ignore_default=True),
-        ]
+            }
+
+        component_obj.append(IdfObject(self.idf_objtypename, {
+            "Name": self.idf_get_objname(group, index),
+            "Sizing Factor": group.sizing_factor(index),
+            "Reference Capacity": self.capacity if self.capacity is not None else "autosize",
+            "Reference COP"     : self.cop,
+            "Reference Chilled Water Flow Rate"  : "autosize",
+            "Reference Condenser Fluid Flow Rate": "autosize",
+            "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaTemp",
+            "Electric Input to Cooling Output Ratio Function of Temperature Curve Name"    : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPTemp",
+            "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPPLR",
+            "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
+            "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
+            **condensor_properties,
+            **ice_properties,
+        }, ignore_default=True))
 
         return curve_obj + component_obj
 

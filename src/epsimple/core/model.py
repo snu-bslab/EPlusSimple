@@ -1132,7 +1132,7 @@ class GreenRetrofitResult:
             "cooling"    : ["COOLING"],
             "lighting"   : ["INTERIORLIGHTS","EXTERIORLIGHTS"],
             "equipment"  : ["INTERIOREQUIPMENT"],
-            "circulation": ["FANS","PUMPS","HEATRECOVERY"],
+            "circulation": ["FANS","PUMPS","HEATRECOVERY","HEATREJECTION"],
             "hotwater"   : ["WATERSYSTEMS"],
             "generators" : []
         }

@@ -435,12 +435,13 @@ class Chiller(SourceSystem):
     def __init__(self,
         name:str     ,
         compressor_type      :str|CompressorType,
-        coolingtower_type    :str|CoolingTowerType,
-        coolingtower_control :str|CoolingTowerControl,
+        coolingtower_type    :str|CoolingTowerType|None=None,
+        coolingtower_control :str|CoolingTowerControl|None=None,
         cop     :int|float|None=None,
         capacity:int|float|None=None,
         coolingtower_capacity:int|float|None=None,
         *,
+        condensor_type:str="water",
         ID:str|None=None,
         ) -> None:
         
@@ -448,7 +449,9 @@ class Chiller(SourceSystem):
         self.name = name
         
         # fundamental properties
-        self.cop             = 3.0  if cop      is None else cop
+        self.condensor_type = condensor_type
+        default_cop = 3.02 if self.condensor_type == "air" else 3.0
+        self.cop             = default_cop if cop is None else cop
         self.capacity        = None if capacity is None else capacity
         self.compressor_type = compressor_type
         
@@ -472,17 +475,17 @@ class Chiller(SourceSystem):
     @cop.setter
     @validate_range(min=math.nextafter(0,math.inf))
     @validate_type(int, float)
-    def cop(self, value: int|float) -> None:
+    def cop(self, value:int|float) -> None:
         self.__cop = value
     
     @property
-    def capacity(self) -> int|float:
+    def capacity(self) -> int|float|None:
         return self.__capacity
     
     @capacity.setter
     @validate_range(min=math.nextafter(0,math.inf))
     @validate_type(int, float, allow_none=True)
-    def capacity(self, value: int|float) -> None:
+    def capacity(self, value:int|float|None) -> None:
         self.__capacity = value
         
     @property
@@ -491,36 +494,83 @@ class Chiller(SourceSystem):
     
     @compressor_type.setter
     @validate_enum(CompressorType)
-    def compressor_type(self, value: str) -> None:
+    def compressor_type(self, value:str|CompressorType) -> None:
         self.__compressor_type = CompressorType(value)
     
     @property
-    def coolingtower_type(self) -> str:
-        return str(self.__coolingtower_type)
+    def condensor_type(self) -> str:
+        return self.__condensor_type
+    
+    @condensor_type.setter
+    @validate_enum("air", "water")
+    def condensor_type(self, value:str) -> None:
+        
+        if value == "air":
+            self.__coolingtower_type     = None
+            self.__coolingtower_control  = None
+            self.__coolingtower_capacity = None
+        
+        self.__condensor_type = value
+    
+    @property
+    def coolingtower_type(self) -> str|None:
+        return str(self.__coolingtower_type) if self.__coolingtower_type is not None else None
     
     @coolingtower_type.setter
-    @validate_enum(CoolingTowerType)
-    def coolingtower_type(self, value: str) -> None:
-        self.__coolingtower_type = CoolingTowerType(value)
+    @validate_enum(CoolingTowerType, None)
+    def coolingtower_type(self, value:str|CoolingTowerType|None) -> None:
+        
+        is_required = self.condensor_type == "water"
+        
+        if not is_required and (value is not None):
+            raise ValueError(
+                "The coolingtower_type property is not required for an air-cooled chiller"
+            )
+        
+        if is_required and (value is None):
+            raise ValueError(
+                "The coolingtower_type property is required for a water-cooled chiller"
+            )
+        
+        self.__coolingtower_type = CoolingTowerType(value) if value is not None else None
         
     @property
-    def coolingtower_capacity(self) -> int|float:
+    def coolingtower_capacity(self) -> int|float|None:
         return self.__coolingtower_capacity
     
     @coolingtower_capacity.setter
     @validate_range(min=math.nextafter(0,math.inf))
     @validate_type(int, float, allow_none=True)
-    def coolingtower_capacity(self, value: int|float) -> None:
+    def coolingtower_capacity(self, value:int|float|None) -> None:
+        
+        if (self.condensor_type == "air") and (value is not None):
+            raise ValueError(
+                "The coolingtower_capacity property is not required for an air-cooled chiller"
+            )
+        
         self.__coolingtower_capacity = value
         
     @property
-    def coolingtower_control(self) -> str:
-        return str(self.__coolingtower_control)
+    def coolingtower_control(self) -> str|None:
+        return str(self.__coolingtower_control) if self.__coolingtower_control is not None else None
     
     @coolingtower_control.setter
-    @validate_enum(CoolingTowerControl)
-    def coolingtower_control(self, value: str) -> None:
-        self.__coolingtower_control = CoolingTowerControl(value)
+    @validate_enum(CoolingTowerControl, None)
+    def coolingtower_control(self, value:str|CoolingTowerControl|None) -> None:
+        
+        is_required = self.condensor_type == "water"
+        
+        if not is_required and (value is not None):
+            raise ValueError(
+                "The coolingtower_control property is not required for an air-cooled chiller"
+            )
+        
+        if is_required and (value is None):
+            raise ValueError(
+                "The coolingtower_control property is required for a water-cooled chiller"
+            )
+        
+        self.__coolingtower_control = CoolingTowerControl(value) if value is not None else None
     
     """ identity and equality
     """
@@ -544,6 +594,7 @@ class Chiller(SourceSystem):
         return (self.cop             == other.cop            ) and\
                (self.capacity        == other.capacity       ) and\
                (self.compressor_type == other.compressor_type) and\
+               (self.condensor_type  == other.condensor_type ) and\
                (self.coolingtower_type     == other.coolingtower_type    ) and\
                (self.coolingtower_capacity == other.coolingtower_capacity) and\
                (self.coolingtower_control  == other.coolingtower_control )
@@ -556,43 +607,84 @@ class Chiller(SourceSystem):
         input:SimpleNamespace
     ) -> Chiller:
         
+        required_fields = (
+            "id", "name", "compressor_type", "condensor_type",
+            "cop_cooling", "capacity_cooling",
+        )
+        missing_fields = [field for field in required_fields if not hasattr(input, field)]
+        if missing_fields:
+            raise ValueError(
+                f"Chiller requires {', '.join(missing_fields)}."
+            )
+        
+        coolingtower_fields = (
+            "coolingtower_type", "coolingtower_control", "coolingtower_capacity",
+        )
+        if input.condensor_type == "water":
+            missing_fields = [field for field in coolingtower_fields if not hasattr(input, field)]
+            if missing_fields:
+                raise ValueError(
+                    f"Chiller {input.id!r} requires "
+                    f"{', '.join(missing_fields)} when condensor_type is water."
+                )
+        
+        elif input.condensor_type == "air":
+            supplied_fields = [field for field in coolingtower_fields if hasattr(input, field)]
+            if supplied_fields:
+                raise ValueError(
+                    f"Chiller {input.id!r}: {', '.join(supplied_fields)} must be omitted "
+                    "when condensor_type is air."
+                )
+        
+        else:
+            raise ValueError(
+                f"Invalid value {input.condensor_type!r} for condensor_type. Allowed values: air,water"
+            )
+        
         return Chiller(
             input.name,
-            input.compressor_type ,
-            input.coolingtower_type    ,
-            input.coolingtower_control ,
-            getattr(input, "cop_cooling", None)     ,
-            getattr(input, "capacity_cooling", None),
+            input.compressor_type,
+            getattr(input, "coolingtower_type", None),
+            getattr(input, "coolingtower_control", None),
+            input.cop_cooling,
+            input.capacity_cooling,
             getattr(input, "coolingtower_capacity", None),
+            condensor_type=input.condensor_type,
             ID=input.id,
         )
     
     def to_dragon(self) -> dragon.Chiller:
         
+        coolingtower = None
         
-        coolingtower_name = f"CoolingTower_for_{self.ID}"
-        
-        match (self.coolingtower_type, self.coolingtower_control):
-            case (CoolingTowerType.OPEN, CoolingTowerControl.SINGLESPEED):
-                coolingtower = dragon.OpenSingleSpeedCoolingTower(
-                    coolingtower_name,
-                    self.coolingtower_capacity,
-                )
-            case (CoolingTowerType.OPEN, CoolingTowerControl.TWOSPEED):
-                coolingtower = dragon.OpenTwoSpeedCoolingTower(
-                    coolingtower_name,
-                    self.coolingtower_capacity
-                )
-            case (CoolingTowerType.CLOSED, CoolingTowerControl.SINGLESPEED):
-                coolingtower = dragon.ClosedSingleSpeedCoolingTower(
-                    coolingtower_name,
-                    self.coolingtower_capacity
-                )
-            case (CoolingTowerType.CLOSED, CoolingTowerControl.TWOSPEED):
-                coolingtower = dragon.ClosedTwoSpeedCoolingTower(
-                    coolingtower_name,
-                    self.coolingtower_capacity
-                )
+        if self.condensor_type == "water":
+            coolingtower_name = f"CoolingTower_for_{self.ID}"
+            
+            match (self.coolingtower_type, self.coolingtower_control):
+                case (CoolingTowerType.OPEN, CoolingTowerControl.SINGLESPEED):
+                    coolingtower = dragon.OpenSingleSpeedCoolingTower(
+                        coolingtower_name,
+                        self.coolingtower_capacity,
+                    )
+                case (CoolingTowerType.OPEN, CoolingTowerControl.TWOSPEED):
+                    coolingtower = dragon.OpenTwoSpeedCoolingTower(
+                        coolingtower_name,
+                        self.coolingtower_capacity,
+                    )
+                case (CoolingTowerType.CLOSED, CoolingTowerControl.SINGLESPEED):
+                    coolingtower = dragon.ClosedSingleSpeedCoolingTower(
+                        coolingtower_name,
+                        self.coolingtower_capacity,
+                    )
+                case (CoolingTowerType.CLOSED, CoolingTowerControl.TWOSPEED):
+                    coolingtower = dragon.ClosedTwoSpeedCoolingTower(
+                        coolingtower_name,
+                        self.coolingtower_capacity,
+                    )
+                case _:
+                    raise ValueError(
+                        "Cooling tower type and control are required for a water-cooled chiller"
+                    )
         
         dragonized_chiller = dragon.Chiller(
             self.ID,
@@ -600,6 +692,7 @@ class Chiller(SourceSystem):
             self.capacity,
             CompressorType(self.compressor_type).to_dragon(),
             coolingtower,
+            condensor_type=self.condensor_type,
         )
         
         return dragonized_chiller
@@ -611,13 +704,20 @@ class Chiller(SourceSystem):
         
         # formatting capacity
         chiller_cap_str = f"{self.capacity*Unit.W_TO_KW:4,.1f}kW" if self.capacity is not None else "autosize"
-        coolingtower_cap_str = f"{self.coolingtower_capacity*Unit.W_TO_KW:4,.1f}kW" if self.coolingtower_capacity is not None else "autosize"
         
-        return (
+        text = (
             f"Electric Chiller {self.name} (ID={self.ID})\n"
-            f"\t- capacity={chiller_cap_str}, COP={self.cop:4.2f}\n"
-            f"\t- connected cooling tower ({coolingtower_cap_str}): {self.coolingtower_type} type, {self.coolingtower_control} controlled"
+            f"\t- capacity={chiller_cap_str}, COP={self.cop:4.2f}, condensor={self.condensor_type}"
         )
+        
+        if self.condensor_type == "water":
+            coolingtower_cap_str = f"{self.coolingtower_capacity*Unit.W_TO_KW:4,.1f}kW" if self.coolingtower_capacity is not None else "autosize"
+            text += (
+                f"\n\t- connected cooling tower ({coolingtower_cap_str}): "
+                f"{self.coolingtower_type} type, {self.coolingtower_control} controlled"
+            )
+        
+        return text
     
     def __repr__(self) -> str:
         return f"<Chiller {self.name} (ID={self.ID}) at {hex(id(self))}>"

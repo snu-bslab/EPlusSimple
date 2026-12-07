@@ -1108,6 +1108,10 @@
                         {
                             "id": "SRCE-0x000005",
                             "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x00000A",
+                            "count": 2
                         }
                     ],
                     "heat_storage_system_assignments": [
@@ -1229,13 +1233,22 @@
             ],
             "chiller": [
                 {
+                    "id": "SRCE-0x00000A",
+                    "name": "공랭식 냉동기",
+                    "compressor_type": "screw",
+                    "condensor_type": "air",
+                    "cop_cooling": null,
+                    "capacity_cooling": null
+                },
+                {
                     "id": "SRCE-0x000005",
-                    "name": "축열용 전기냉동기",
+                    "name": "수랭식 냉동기",
                     "compressor_type": "turbo",
-                    "coolingtower_type": "open",
-                    "coolingtower_control": "single-speed",
+                    "condensor_type": "water",
                     "cop_cooling": null,
                     "capacity_cooling": null,
+                    "coolingtower_type": "open",
+                    "coolingtower_control": "single-speed",
                     "coolingtower_capacity": null
                 }
             ],
