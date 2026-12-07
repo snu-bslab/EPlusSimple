@@ -729,6 +729,7 @@ class AbsorptionChiller(SourceSystem):
         Fuel.NATURALGAS,
         Fuel.LPG       ,
         Fuel.OIL       ,
+        Fuel.DISTRICTHEATING,
     ]
     
     def __init__(self,
@@ -740,19 +741,23 @@ class AbsorptionChiller(SourceSystem):
         *,
         ID:str|None=None
         ) -> None:
-        
+
         # user properties
         self.name = name
-        
+
         # fundamental properties
         self.cop      = 0.9  if cop      is None else cop
         self.capacity = None if capacity is None else capacity
-        
-        # secondary source system (boiler) properties
+
+        # heat source properties
         if boiler_fuel is None:
             boiler_fuel = "natural_gas"
-        self.boiler_fuel       = Fuel(boiler_fuel)
-        self.boiler_efficiency = 0.85 if boiler_efficiency is None else boiler_efficiency
+        self.boiler_fuel = Fuel(boiler_fuel)
+
+        if self.boiler_fuel == Fuel.DISTRICTHEATING:
+            self.boiler_efficiency = None
+        else:
+            self.boiler_efficiency = 0.85 if boiler_efficiency is None else boiler_efficiency
 
         # set default ID if not specified
         if ID is None:
@@ -783,13 +788,13 @@ class AbsorptionChiller(SourceSystem):
         self.__capacity = value
     
     @property
-    def boiler_efficiency(self) -> int|float:
+    def boiler_efficiency(self) -> int|float|None:
         return self.__boiler_efficiency
-    
+
     @boiler_efficiency.setter
     @validate_range(min=math.nextafter(0,math.inf), max=1)
     @validate_type(int, float, allow_none=True)
-    def boiler_efficiency(self, value: int|float) -> None:
+    def boiler_efficiency(self, value: int|float|None) -> None:
         self.__boiler_efficiency = value
         
     @property
@@ -818,16 +823,17 @@ class AbsorptionChiller(SourceSystem):
         return hash(self.ID)
     
     def __eq__(self, other:AbsorptionChiller) -> bool:
-        
+
         # type validation
         if not isinstance(other, AbsorptionChiller):
             raise TypeError(
                 f"Cannot compare {type(self)} instance with {type(other)} instance"
             )
-            
+
         # two chillers are equal if all fundamental properties are equal
         return (self.cop               == other.cop              ) and\
                (self.capacity          == other.capacity         ) and\
+               (self.boiler_fuel        == other.boiler_fuel     ) and\
                (self.boiler_efficiency == other.boiler_efficiency)
     
     """ in-out
@@ -837,7 +843,7 @@ class AbsorptionChiller(SourceSystem):
     def from_json(
         input:SimpleNamespace
     ) -> AbsorptionChiller:
-        
+
         return AbsorptionChiller(
             input.name,
             getattr(input,"cop_cooling", None),
@@ -848,19 +854,33 @@ class AbsorptionChiller(SourceSystem):
         )
         
     def to_dragon(self) -> dragon.AbsorptionChiller:
-        
+
+        coolingtower = dragon.OpenSingleSpeedCoolingTower(
+            f"CoolingTower_for_{self.ID}",
+            self.capacity,
+        )
+
+        if self.boiler_fuel == Fuel.DISTRICTHEATING:
+
+            heatsource = dragon.DistrictHeating(
+                f"DistrictHeating_for_{self.ID}",
+            )
+
+            return dragon.HotWaterAbsorptionChiller(
+                self.ID,
+                self.cop     ,
+                self.capacity,
+                heatsource   ,
+                coolingtower ,
+            )
+
         boiler = dragon.Boiler(
             f"Boiler_for_{self.ID}",
             self.boiler_fuel.to_dragon(),
             self.boiler_efficiency
         )
-        
-        coolingtower = dragon.OpenSingleSpeedCoolingTower(
-            f"CoolingTower_for_{self.ID}",
-            self.capacity,
-        )
-        
-        return dragon.AbsorptionChiller(
+
+        return dragon.DirectFiredAbsorptionChiller(
             self.ID,
             self.cop     ,
             self.capacity,
@@ -872,14 +892,22 @@ class AbsorptionChiller(SourceSystem):
     """
     
     def __str__(self) -> str:
-        
+
         # formatting capacity
         cap_str = f"{self.capacity*Unit.W_TO_KW:4,.1f}kW" if self.capacity is not None else "autosize"
-        
+
+        if self.boiler_fuel == Fuel.DISTRICTHEATING:
+            heat_str = f"\t- heat source={self.boiler_fuel}"
+        else:
+            heat_str = (
+                f"\t- fuel={self.boiler_fuel}, "
+                f"combustion efficiency={self.boiler_efficiency}"
+            )
+
         return (
             f"AbsorptionChiller {self.name} (ID={self.ID})\n"
             f"\t- capacity={cap_str}, COP={self.cop:4.2f}\n"
-            f"\t- connected boiler efficiency={self.boiler_efficiency}"
+            f"{heat_str}"
         )
     
     def __repr__(self) -> str:

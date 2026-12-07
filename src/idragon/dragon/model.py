@@ -310,6 +310,33 @@ class EnergyModel:
         idf["Output:Table:Monthly"].append(table)
     
     @staticmethod
+    def add_absorption_chiller_outputs(idf:IDF) -> None:
+
+        names = [
+            obj["Name"]
+            for obj in idf["DistrictHeating:Water"]
+            if "_in_Generator_for_HotWaterAbsorptionChiller_named_" in obj["Name"]
+        ]
+
+        if not names:
+            return
+
+        meter = "EPS_DISTRICT_ABSORPTION_COOLING"
+        fields = [meter, "DistrictHeatingWater"]
+
+        for name in names:
+            fields.extend([name, "District Heating Water Energy"])
+
+        idf["Meter:Custom"].append(fields)
+
+        idf["Output:Table:Monthly"].append([
+            "EPS_ABSORPTION_DISTRICT_MONTHLY",
+            3,
+            meter,
+            "SumOrAverage",
+        ])
+    
+    @staticmethod
     def add_supply_system(
         idf   :IDF,
         zone  :Zone,
@@ -380,7 +407,9 @@ class EnergyModel:
 
                     idf.append(*source.to_idf_object())
                     created_sources.add(source)
-                    
+            
+            EnergyModel.add_absorption_chiller_outputs(idf)
+            
             # HVAC: Supply 
             # This must run after supply systems and zones have been added to the IDF
             for zone in self.conditioned_zones:

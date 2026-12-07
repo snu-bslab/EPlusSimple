@@ -1166,10 +1166,30 @@ class GreenRetrofitResult:
             df_site.loc[fuel, "hotwater"] = energy
             
         # district heating and cooling
-        if len([sys for sys in self.model.source_system if isinstance(sys, DistrictHeating)]) > 0:
-            df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
-        if len([sys for sys in self.model.source_system if isinstance(sys, DistrictCooling)]) > 0:
-            df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+        table = self.result_use.tbl.get("EPS_DISTRICT_MONTHLY")
+        if table is not None:
+
+            column = "DISTRICTHEATINGWATER:PLANT [kWh]"
+            if column in table.columns:
+                total = table[column].iloc[:12].astype(float)
+                cooling = pd.Series(0.0, index=total.index)
+
+                absorption_table = self.result_use.tbl.get("EPS_ABSORPTION_DISTRICT_MONTHLY")
+                if absorption_table is not None:
+                    cooling = absorption_table["EPS_DISTRICT_ABSORPTION_COOLING [kWh]"].iloc[:12].astype(float)
+
+                df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(
+                    (total - cooling).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
+                )
+                df_site.loc[Fuel.DISTRICTHEATING.name, "cooling"] = list(
+                    cooling.map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
+                )
+
+            column = "DISTRICTCOOLING:PLANT [kWh]"
+            if column in table.columns:
+                df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(
+                    table[column].iloc[:12].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
+                )
 
         # fuel consumed by fuel cells
         if any(isinstance(system, FuelCellSystem) for system in self.model.generators):

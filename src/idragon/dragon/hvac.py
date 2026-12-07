@@ -127,7 +127,7 @@ class SourceSystem(ABC):
         elif isinstance(self, SteamBoiler):
             return "Steam"
 
-        elif isinstance(self, (Chiller, AbsorptionChiller)):
+        elif isinstance(self, (Chiller, DirectFiredAbsorptionChiller)):
             return "ChilledWater"
     
     def idf_get_inletnodename(
@@ -1412,7 +1412,7 @@ class ClosedTwoSpeedCoolingTower(CoolingTower):
             })
         ]
 
-class AbsorptionChiller(SourceSystem):
+class DirectFiredAbsorptionChiller(SourceSystem):
     
     def __init__(self,
         name:str,
@@ -1577,6 +1577,113 @@ class AbsorptionChiller(SourceSystem):
 
         return curve_obj+component_obj+control_obj+subloop_obj
 
+class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
+
+    def __init__(self,
+        name:str,
+        cop         :int|float,
+        capacity    :int|float|None,
+        heatsource  :Boiler|DistrictHeating,
+        coolingtower:CoolingTower,
+        *,
+        pump_efficiency:int|float=0.9,
+        setpoint_temperature:int|float=6,
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.cop          = cop
+        self.capacity     = capacity
+        self.heatsource   = heatsource
+        self.coolingtower = coolingtower
+
+        # additional properties
+        self.pump_efficiency = pump_efficiency
+        self.setpoint_temperature = setpoint_temperature
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "Chiller:Absorption"
+
+    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        component_obj = [
+            IdfObject(self.idf_objtypename, {
+                "Name": self.idf_get_objname(group, index),
+                "Sizing Factor": group.sizing_factor(index),
+                "Nominal Capacity": self.capacity if self.capacity is not None else "autosize",
+                "Nominal Pumping Power": "autosize",
+                "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
+                "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
+                "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
+                "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
+                "Minimum Part Load Ratio": 0.15,
+                "Maximum Part Load Ratio": 1,
+                "Optimum Part Load Ratio": 0.65,
+                "Design Condenser Inlet Temperature": 35,
+                "Design Chilled Water Flow Rate"  : "autosize",
+                "Design Condenser Water Flow Rate": "autosize",
+                "Coefficient 1 of the Hot Water or Steam Use Part Load Ratio Curve": 0.03303 / self.cop,
+                "Coefficient 2 of the Hot Water or Steam Use Part Load Ratio Curve": 0.6852  / self.cop,
+                "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0.2818  / self.cop,
+                "Coefficient 1 of the Pump Electric Use Part Load Ratio Curve": 1,
+                "Coefficient 2 of the Pump Electric Use Part Load Ratio Curve": 0,
+                "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0,
+                "Chilled Water Outlet Temperature Lower Limit": 5,
+                "Generator Inlet Node Name" : f"{self.idf_get_objname(group, index)} Generator InletNode",
+                "Generator Outlet Node Name": f"{self.idf_get_objname(group, index)} Generator OutletNode",
+                "Generator Heat Source Type": "HotWater",
+                "Design Generator Fluid Flow Rate": "autosize",
+            }),
+        ]
+
+        subloop_obj = self.to_idf_generator_object(group, index) + self.coolingtower.to_idf_object(self, group, index)
+
+        return component_obj+subloop_obj
+
+    def to_idf_generator_object(self,
+        group:SourceGroup|None=None,
+        index:int=0,
+        ) -> list[IdfObject]:
+
+        subloop = HotWaterSourceGroup(
+            f"Generator_for_{self.idf_get_objname(group, index)}",
+            [self.heatsource],
+        )
+        subloop_obj = subloop.to_idf_object()
+
+        generatorbranch_name = f"{subloop.idf_loopname} Demand MainGenerator"
+        generatorbranch_obj = [
+            IdfObject("Branch", {
+                    "Name": generatorbranch_name,
+                    "Component 1 Object Type": self.idf_objtypename,
+                    "Component 1 Name": self.idf_get_objname(group, index),
+                    "Component 1 Inlet Node Name" : f"{self.idf_get_objname(group, index)} Generator InletNode",
+                    "Component 1 Outlet Node Name": f"{self.idf_get_objname(group, index)} Generator OutletNode",
+                }),
+        ]
+
+        # splitter
+        subloop_demandspliter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == subloop.idf_demandsplittername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandspliter_obj)
+        subloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = generatorbranch_name
+
+        # mixer
+        subloop_demandmixer_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == subloop.idf_demandmixername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandmixer_obj)
+        subloop_demandmixer_obj[f"Inlet Branch {num_current_branches+1} Name"] = generatorbranch_name
+
+        # branchlist
+        subloop_demandbranchlist_obj = [obj for obj in subloop_obj if (obj.idd.name == "BranchList") and obj["Name"] == subloop.idf_demandbranchlistname][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_branchlist(subloop_demandbranchlist_obj)
+        lastbranch = subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"]
+        subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"] = generatorbranch_name
+        subloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
+
+        return subloop_obj + generatorbranch_obj
+
 class Boiler(SourceSystem):
     
     def __init__(self,
@@ -1622,7 +1729,7 @@ class Boiler(SourceSystem):
         return components
 
     def to_idf_object_as_generator(self,
-        target:AbsorptionChiller,
+        target:DirectFiredAbsorptionChiller,
         group:SourceGroup|None=None,
         index:int=0,
         ):
@@ -2510,7 +2617,7 @@ class ChilledWaterSourceGroup(SourceGroup):
 
     supported_sources = (
         Chiller          ,
-        AbsorptionChiller,
+        DirectFiredAbsorptionChiller,
         DistrictCooling  ,
         HydronicHeatPump ,
     )
@@ -2531,7 +2638,7 @@ class ChilledWaterSourceGroup(SourceGroup):
         setting_source = self._direct_source
         if setting_source is None and len(self.systems) == 1:
             setting_source = self.systems[0]
-        if isinstance(setting_source, (Chiller, AbsorptionChiller)):
+        if isinstance(setting_source, (Chiller, DirectFiredAbsorptionChiller)):
             return setting_source.setpoint_temperature
         if all(isinstance(system, DistrictCooling) for system in self.systems):
             return DistrictCooling.SETPOINT_TEMPERATURE_DEFAULT
@@ -3698,7 +3805,7 @@ class FanCoilUnit(SupplySystem):
         
     @property
     def coolable(self) -> bool:
-        return isinstance(self.source, Chiller|AbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
+        return isinstance(self.source, Chiller|DirectFiredAbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
     
     """ idf-related
     """
@@ -4088,7 +4195,7 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
 
     @property
     def coolable(self) -> bool:
-        return isinstance(self.source, Chiller|AbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
+        return isinstance(self.source, Chiller|DirectFiredAbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
 
     """ idf-related
     """

@@ -1157,6 +1157,10 @@
                         {
                             "id": "SRCE-0x000006",
                             "count": 1
+                        },
+                        {
+                            "id": "SRCE-0x00000B",
+                            "count": 1
                         }
                     ],
                     "heat_storage_system_assignments": [
@@ -1252,7 +1256,15 @@
                     "coolingtower_capacity": null
                 }
             ],
-            "absorption_chiller": [],
+            "absorption_chiller": [
+                {
+                    "id": "SRCE-0x00000B",
+                    "name": "지역난방 흡수식냉동기",
+                    "fuel_type": "district_heating",
+                    "capacity_cooling": null,
+                    "cop_cooling": null
+                }
+            ],
             "district_cooling": [
                 {
                     "id": "SRCE-0x000006",
