@@ -547,6 +547,11 @@ class AirSourceHeatPump(HydronicHeatPump):
         ]
 
 class WaterSourceHeatPump(HydronicHeatPump):
+    
+    SOURCE_TEMPERATURE_HEATING = 10
+    SOURCE_TEMPERATURE_COOLING = 15
+    SOURCE_TEMPERATURE_DIFFERENCE_HEATING = 5
+    SOURCE_TEMPERATURE_DIFFERENCE_COOLING = 5
 
     @property
     def idf_objtypename(self) -> str:
@@ -560,13 +565,21 @@ class WaterSourceHeatPump(HydronicHeatPump):
         # w/x: entering load/source temperature in K divided by 283.15.
         # y/z: load/source flow ratio.
         if self.idf_get_mode(group) == "Heating":
-            reference = (1, (40 + 273.15) / 283.15, (10 + 273.15) / 283.15, 1, 1)
+            reference = (
+                1, (40 + 273.15) / 283.15,
+                (self.SOURCE_TEMPERATURE_HEATING + 273.15) / 283.15,
+                1, 1,
+            )
             coefficients = [
                 (-3.33491153, -0.51451946, 4.51592706, 0.01797107, 0.155797661),
                 (-8.93121751, 8.57035762, 1.29660976, -0.21629222, 0.033862378),
             ]
         else:
-            reference = (1, (12 + 273.15) / 283.15, (30 + 273.15) / 283.15, 1, 1)
+            reference = (
+                1, (12 + 273.15) / 283.15,
+                (self.SOURCE_TEMPERATURE_COOLING + 273.15) / 283.15,
+                1, 1,
+            )
             coefficients = [
                 (-1.52030596, 3.46625667, -1.32267797, 0.09395678, 0.038975504),
                 (-8.59564386, 0.96265085, 8.69489229, 0.02501669, -0.20132665),
@@ -633,7 +646,14 @@ class WaterSourceHeatPump(HydronicHeatPump):
 
     def idf_get_source_flow_rate(self, group:SourceGroup) -> int|float:
 
-        return self.idf_get_source_capacity(group) / (1000 * 4180 * 5)
+        temperature_difference = (
+            self.SOURCE_TEMPERATURE_DIFFERENCE_HEATING
+            if isinstance(group, HotWaterSourceGroup)
+            else self.SOURCE_TEMPERATURE_DIFFERENCE_COOLING
+        )
+        return self.idf_get_source_capacity(group) / (
+            1000 * 4180 * temperature_difference
+        )
 
     def to_idf_source_loop_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
@@ -737,7 +757,11 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Plant or Condenser Loop Name": loopname,
                 "Loop Type": "Condenser",
                 "Design Loop Exit Temperature": 20,
-                "Loop Design Temperature Difference": 5,
+                "Loop Design Temperature Difference": (
+                    self.SOURCE_TEMPERATURE_DIFFERENCE_HEATING
+                    if isinstance(group, HotWaterSourceGroup)
+                    else self.SOURCE_TEMPERATURE_DIFFERENCE_COOLING
+                ),
             }, ignore_default=False),
         ]
 
@@ -758,69 +782,20 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Outlet Node": f"{exchanger_name} OutletNode",
                 "Design Volume Flow Rate": self.idf_get_source_flow_rate(group),
                 "Temperature Specification Type": "Constant",
-                "Source Temperature": 14,
+                "Source Temperature": (
+                    self.SOURCE_TEMPERATURE_HEATING
+                    if isinstance(group, HotWaterSourceGroup)
+                    else self.SOURCE_TEMPERATURE_COOLING
+                ),
             }, ignore_default=False),
         ]
 
 
 class GroundSourceHeatPump(WaterSourceHeatPump):
 
-    @property
-    def idf_heat_exchanger_objtypename(self) -> str:
-
-        return "GroundHeatExchanger:System"
-
-    def to_idf_heat_exchanger_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
-
-        exchanger_name = f"HeatExchanger_for_{self.idf_get_objname(group, index)}"
-        source_capacity = self.idf_get_source_capacity(group)
-        borehole_count = max(1, math.ceil(source_capacity / (50 * 100)))
-        borehole_count_x = math.ceil(math.sqrt(borehole_count))
-        borehole_count_y = math.ceil(borehole_count / borehole_count_x)
-
-        return [
-            IdfObject("Site:GroundTemperature:Undisturbed:FiniteDifference", {
-                "Name": f"{exchanger_name} GroundTemperature",
-                "Soil Thermal Conductivity": 2.5,
-                "Soil Density": 2500,
-                "Soil Specific Heat": 1000,
-                "Soil Moisture Content Volume Fraction": 30,
-                "Soil Moisture Content Volume Fraction at Saturation": 50,
-                "Evapotranspiration Ground Cover Parameter": 0.4,
-            }, ignore_default=False),
-            IdfObject("GroundHeatExchanger:Vertical:Properties", {
-                "Name": f"{exchanger_name} Properties",
-                "Depth of Top of Borehole": 1,
-                "Borehole Length": 100,
-                "Borehole Diameter": 0.114,
-                "Grout Thermal Conductivity": 0.7443,
-                "Grout Thermal Heat Capacity": 3.90E6,
-                "Pipe Thermal Conductivity": 0.3895,
-                "Pipe Thermal Heat Capacity": 1.77E6,
-                "Pipe Outer Diameter": 0.03341,
-                "Pipe Thickness": 0.002984,
-                "U-Tube Distance": 0.04913,
-            }, ignore_default=False),
-            IdfObject("GroundHeatExchanger:Vertical:Array", {
-                "Name": f"{exchanger_name} Array",
-                "GHE:Vertical:Properties Object Name": f"{exchanger_name} Properties",
-                "Number of Boreholes in X-Direction": borehole_count_x,
-                "Number of Boreholes in Y-Direction": borehole_count_y,
-                "Borehole Spacing": 5,
-            }, ignore_default=False),
-            IdfObject(self.idf_heat_exchanger_objtypename, {
-                "Name": exchanger_name,
-                "Inlet Node Name": f"{exchanger_name} InletNode",
-                "Outlet Node Name": f"{exchanger_name} OutletNode",
-                "Design Flow Rate": self.idf_get_source_flow_rate(group),
-                "Undisturbed Ground Temperature Model Type": "Site:GroundTemperature:Undisturbed:FiniteDifference",
-                "Undisturbed Ground Temperature Model Name": f"{exchanger_name} GroundTemperature",
-                "Ground Thermal Conductivity": 2.5,
-                "Ground Thermal Heat Capacity": 2.5E6,
-                "g-Function Calculation Method": "UHFcalc",
-                "GHE:Vertical:Array Object Name": f"{exchanger_name} Array",
-            }, ignore_default=False),
-        ]
+    SOURCE_TEMPERATURE_HEATING = 5
+    SOURCE_TEMPERATURE_COOLING = 25
+    SOURCE_TEMPERATURE_DIFFERENCE_HEATING = 3
 
 class CompressorType(str, Enum):
     
@@ -1722,7 +1697,7 @@ class ChilledWaterStorage(HeatStorageSystem):
     
     @property
     def idf_objtypename(self) -> str:
-        return "ThermalStorage:ChilledWater:Stratified"
+        return "ThermalStorage:ChilledWater:Mixed"
     
     def idf_get_sourceinletnodename(self, group:SourceGroup, index:int) -> str:
         return f"{self.idf_get_objname(group, index)} SourceWater InletNode"
@@ -1730,61 +1705,43 @@ class ChilledWaterStorage(HeatStorageSystem):
     def idf_get_sourceoutletnodename(self, group:SourceGroup, index:int) -> str:
         return f"{self.idf_get_objname(group, index)} SourceWater OutletNode"
     
-    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def to_idf_main_object(
+        self, group:SourceGroup, index:int
+        ) -> list[IdfObject]:
 
-        # tank geometry
-        HEIGHT_TO_DIAMETER_RATIO = 2
-        SENSOR_HEIGHT_FRACTION  = 0.95
-        TANK_BOTTOM_HEIGHT      = 0    # m
-        NUMBER_OF_NODES         = 10
-
-        # operating assumptions
-        DEADBAND_TEMPERATURE_DIFFERENCE = 1  # K
-        MINIMUM_TEMPERATURE             = 1  # C
-        NOMINAL_TEMPERATURE_DIFFERENCE  = 4  # K
-        RECOVERY_TIME_HOURS             = 10 # h
-
-        # heat transfer assumptions
-        TANK_U_VALUE                          = 0.3 # W/m2K
-        USE_SIDE_EFFECTIVENESS                = 1
-        SOURCE_SIDE_EFFECTIVENESS             = 1
-        ADDITIONAL_DESTRATIFICATION_CONDUCTIVITY = 0 # W/mK
-
-        height = (4 * self.volume * HEIGHT_TO_DIAMETER_RATIO ** 2 / math.pi) ** (1 / 3)
-        nominal_cooling_capacity = (self.volume * THERMAL.WATER_DENSITY * THERMAL.WATER_SPECIFIC_HEAT * NOMINAL_TEMPERATURE_DIFFERENCE / (RECOVERY_TIME_HOURS * Unit.HOUR2SEC))
+        height = (16 * self.volume / math.pi) ** (1 / 3)
+        diameter = height / 2
+        surface_area = (
+            math.pi * diameter * height
+            + math.pi * diameter ** 2 / 2
+        )
+        nominal_cooling_capacity = (
+            self.volume
+            * THERMAL.WATER_DENSITY
+            * THERMAL.WATER_SPECIFIC_HEAT
+            * 4 / (10 * Unit.HOUR2SEC)
+        )
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(group, index),
                 "Tank Volume": self.volume,
-                "Tank Height": height,
-                "Tank Shape": "VerticalCylinder",
                 "Setpoint Temperature Schedule Name": f"{group.idf_loopname} StorageSetpointTemperature",
-                "Deadband Temperature Difference": DEADBAND_TEMPERATURE_DIFFERENCE,
-                "Temperature Sensor Height": SENSOR_HEIGHT_FRACTION * height,
-                "Minimum Temperature Limit": MINIMUM_TEMPERATURE,
+                "Deadband Temperature Difference": 1,
+                "Minimum Temperature Limit": 1,
                 "Nominal Cooling Capacity": nominal_cooling_capacity,
                 "Ambient Temperature Indicator": "Schedule",
                 "Ambient Temperature Schedule Name": f"{group.idf_loopname} StorageAmbientTemperature",
-                "Uniform Skin Loss Coefficient per Unit Area to Ambient Temperature": TANK_U_VALUE,
-                "Use Side Inlet Node Name" : self.idf_get_inletnodename (group, index),
+                "Heat Gain Coefficient from Ambient Temperature": 0.3 * surface_area,
+                "Use Side Inlet Node Name": self.idf_get_inletnodename(group, index),
                 "Use Side Outlet Node Name": self.idf_get_outletnodename(group, index),
-                "Use Side Heat Transfer Effectiveness": USE_SIDE_EFFECTIVENESS,
                 "Use Side Availability Schedule Name": "ALLON",
-                "Use Side Inlet Height" : height,
-                "Use Side Outlet Height": TANK_BOTTOM_HEIGHT,
                 "Use Side Design Flow Rate": "autosize",
-                "Source Side Inlet Node Name" : self.idf_get_sourceinletnodename (group, index),
+                "Source Side Inlet Node Name": self.idf_get_sourceinletnodename(group, index),
                 "Source Side Outlet Node Name": self.idf_get_sourceoutletnodename(group, index),
-                "Source Side Heat Transfer Effectiveness": SOURCE_SIDE_EFFECTIVENESS,
                 "Source Side Availability Schedule Name": f"{group.idf_loopname} StorageCharging",
-                "Source Side Inlet Height" : TANK_BOTTOM_HEIGHT,
-                "Source Side Outlet Height": height,
                 "Source Side Design Flow Rate": "autosize",
-                "Tank Recovery Time": RECOVERY_TIME_HOURS,
-                "Inlet Mode": "Fixed",
-                "Number of Nodes": NUMBER_OF_NODES,
-                "Additional Destratification Conductivity": ADDITIONAL_DESTRATIFICATION_CONDUCTIVITY,
+                "Tank Recovery Time": 10,
             }, ignore_default=True),
         ]
 
@@ -1848,7 +1805,7 @@ class SourceGroup:
         return f"{self.idf_loopname} Supply Mixer"
 
     
-    def to_idf_object(self) -> list[IdfObject]:
+    def to_idf_object(self, *, constant_pump:bool=False) -> list[IdfObject]:
         
         if isinstance(self, HotWaterSourceGroup):
             fluid_name = "Water"
@@ -1882,7 +1839,7 @@ class SourceGroup:
             pump_type = "Pump:VariableSpeed:Condensate"
             pump_flow_field = "Design Steam Volume Flow Rate"
             pump_name = f"VSDPump_for_{self.idf_objname}"
-        elif self.pump_type == "constant":
+        elif constant_pump or self.pump_type == "constant":
             pump_type = "Pump:ConstantSpeed"
             pump_flow_field = "Design Flow Rate"
             pump_name = f"ConstantPump_for_{self.idf_objname}"
@@ -2264,22 +2221,6 @@ class ChilledWaterSourceGroup(SourceGroup):
         components:list[tuple[IdfObject, str, str]],
         ) -> None:
 
-        storage_components = [
-            component for component in components[1:-1]
-            if component[0].idd.name == "ThermalStorage:Ice:Simple"
-        ]
-        if storage_components:
-            branch = idf["Branch"][f"{self.idf_loopname} Supply Inlet"]
-            previous_node = components[0][0][components[0][2]]
-            for index, (component, inlet_field, outlet_field) in enumerate(storage_components):
-                component[inlet_field] = previous_node
-                previous_node = component[outlet_field]
-                branch[f"Component {index+2} Object Type"] = component.idd.name
-                branch[f"Component {index+2} Name"] = component["Name"]
-                branch[f"Component {index+2} Inlet Node Name"] = component[inlet_field]
-                branch[f"Component {index+2} Outlet Node Name"] = component[outlet_field]
-            return
-
         branch_name = f"{self.idf_loopname} Supply MainComponent"
         branch = IdfObject("Branch", {
             "Name": branch_name,
@@ -2334,7 +2275,7 @@ class ChilledWaterSourceGroup(SourceGroup):
             operation[f"Component {index+1} Flow Rate"] = flow_rate
             operation[f"Operation {index+1} Type"] = operation_type
 
-            if component.idd.name == "ThermalStorage:ChilledWater:Stratified":
+            if component.idd.name == "ThermalStorage:ChilledWater:Mixed":
                 operation[f"Setpoint {index+1} Node Name"] = idf["PlantLoop"][self.idf_loopname]["Loop Temperature Setpoint Node Name"]
                 continue
 
@@ -2392,31 +2333,13 @@ class ChilledWaterSourceGroup(SourceGroup):
             setpoint_temperature = self.setpoint_temperature
 
         idf = IDF(ensure_validity=False, create_required=False)
-        idf.append(*super().to_idf_object())
+        idf.append(*super().to_idf_object(constant_pump=True))
         idf.append(*self.to_idf_storage_schedule_object(setpoint_temperature))
 
-        inlet_branch = idf["Branch"][f"{self.idf_loopname} Supply Inlet"]
-        pump_type = inlet_branch["Component 1 Object Type"]
-        pump = idf[pump_type].pop(idf[pump_type].names.index(inlet_branch["Component 1 Name"]))
-        pump_name = f"{self.idf_loopname} Primary Pump"
-        idf.append(
-            IdfObject("Pump:ConstantSpeed", {
-                "Name": pump_name,
-                "Inlet Node Name" : f"{pump_name} Water InletNode",
-                "Outlet Node Name": f"{pump_name} Water OutletNode",
-                "Design Flow Rate": "autosize",
-                "Design Power Consumption": "autosize",
-                "Motor Efficiency": pump["Motor Efficiency"],
-                "Pump Control Type": "Intermittent",
-            }, ignore_default=False),
-        )
-        pump = idf["Pump:ConstantSpeed"][pump_name]
-        inlet_branch["Component 1 Object Type"] = "Pump:ConstantSpeed"
-        inlet_branch["Component 1 Name"] = pump_name
-        inlet_branch["Component 1 Inlet Node Name"] = pump["Inlet Node Name"]
-        inlet_branch["Component 1 Outlet Node Name"] = pump["Outlet Node Name"]
-        idf["PlantLoop"][self.idf_loopname]["Plant Side Inlet Node Name"] = pump["Inlet Node Name"]
-        components = [(pump, "Inlet Node Name", "Outlet Node Name")]
+        branch = idf["Branch"][f"{self.idf_loopname} Supply Inlet"]
+        pump = idf[branch["Component 1 Object Type"]][branch["Component 1 Name"]]
+        pump["Pump Control Type"] = "Intermittent"
+        previous_node = pump["Outlet Node Name"]
         operation_components = []
 
         # This flow only sets the dispatch request. Actual ice flow follows the loop.
@@ -2430,17 +2353,27 @@ class ChilledWaterSourceGroup(SourceGroup):
         for index, system in enumerate(self.storages):
             idf.append(*system.to_idf_main_object(self, index))
             component = idf[system.idf_objtypename][system.idf_get_objname(self, index)]
-            components.append((component, "Inlet Node Name", "Outlet Node Name"))
-            operation_components.append((component, "Inlet Node Name", "Outlet Node Name", storage_flow_rate, "Dual"))
+
+            component["Inlet Node Name"] = previous_node
+            previous_node = component["Outlet Node Name"]
+
+            branch[f"Component {index+2} Object Type"] = system.idf_objtypename
+            branch[f"Component {index+2} Name"] = component["Name"]
+            branch[f"Component {index+2} Inlet Node Name"] = component["Inlet Node Name"]
+            branch[f"Component {index+2} Outlet Node Name"] = previous_node
+
+            operation_components.append((
+                component, "Inlet Node Name", "Outlet Node Name",
+                storage_flow_rate, "Dual"
+            ))
 
         for index, system in enumerate(self.systems):
             component = idf[system.idf_objtypename][system.idf_get_objname(self, index)]
-            components.append((component, "Chilled Water Inlet Node Name", "Chilled Water Outlet Node Name"))
-            operation_components.append((component, "Chilled Water Inlet Node Name", "Chilled Water Outlet Node Name", "autosize", "Cooling"))
+            operation_components.append((
+                component, "Chilled Water Inlet Node Name",
+                "Chilled Water Outlet Node Name", "autosize", "Cooling"
+            ))
 
-        outlet_pipe = idf["Pipe:Adiabatic"][f"{self.idf_loopname} Supply Outlet Pipe"]
-        components.append((outlet_pipe, "Inlet Node Name", "Outlet Node Name"))
-        self.replace_idf_storage_supply(idf, components)
         self.replace_idf_storage_operation(idf, operation_components)
 
         idf["Schedule:Constant"].pop(idf["Schedule:Constant"].names.index(f"{self.idf_loopname} SetpointTemperature"))
