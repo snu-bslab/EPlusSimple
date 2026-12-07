@@ -750,6 +750,10 @@
             {
                 "id": "ESTR-0x000000",
                 "count": 2
+            },
+            {
+                "id": "FLCL-0x000000",
+                "count": 2
             }
         ],
         "hotwater_loop_ids": [
@@ -1343,6 +1347,15 @@
                     "name": "ESS",
                     "energy_capacity": 100000.0,
                     "rated_power": null
+                }
+            ],
+            "fuel_cell": [
+                {
+                    "id": "FLCL-0x000000",
+                    "name": "연료전지",
+                    "capacity": 5000,
+                    "electric_efficiency": 0.45,
+                    "heat_recovery_efficiency": 0.35
                 }
             ]
         }

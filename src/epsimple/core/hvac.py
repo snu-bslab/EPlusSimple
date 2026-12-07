@@ -2809,6 +2809,122 @@ class WindTurbineSystem(GeneratorSystem):
             f"(ID={self.ID}) at {hex(id(self))}>"
         )
         
+
+class FuelCellSystem(GeneratorSystem):
+    
+    def __init__(self,
+        name:str,
+        capacity                :int|float,
+        electric_efficiency     :int|float,
+        heat_recovery_efficiency:int|float,
+        *,
+        ID:str|None=None
+        ) -> None:
+        
+        # user properties
+        self.name = name
+        
+        # fundamental properties
+        self.capacity                 = capacity
+        self.electric_efficiency      = electric_efficiency
+        self.heat_recovery_efficiency = heat_recovery_efficiency
+
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.FUEL_CELL}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    """ fundamental properties
+    """
+    
+    @property
+    def capacity(self) -> int|float:
+        return self.__capacity
+    
+    @capacity.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def capacity(self, value:int|float) -> None:
+        self.__capacity = value
+        
+    @property
+    def electric_efficiency(self) -> int|float:
+        return self.__electric_efficiency
+    
+    @electric_efficiency.setter
+    @validate_range(min=math.nextafter(0,math.inf), max=1)
+    @validate_type(int, float)
+    def electric_efficiency(self, value:int|float) -> None:
+        self.__electric_efficiency = value
+        
+    @property
+    def heat_recovery_efficiency(self) -> int|float:
+        return self.__heat_recovery_efficiency
+    
+    @heat_recovery_efficiency.setter
+    @validate_range(min=0, max=1)
+    @validate_type(int, float)
+    def heat_recovery_efficiency(self, value:int|float) -> None:
+        self.__heat_recovery_efficiency = value
+
+    """ identity and equality
+    """
+    
+    @property
+    def ID(self) -> str:
+        return self.__ID
+    
+    def __hash__(self) -> int:
+        return hash(self.ID)
+    
+    def __eq__(self, other:FuelCellSystem) -> bool:
+        
+        # type validation
+        if not isinstance(other, FuelCellSystem):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+            
+        # two fuel cells are equal if all fundamental properties are equal
+        return (self.capacity                 == other.capacity                ) and\
+               (self.electric_efficiency      == other.electric_efficiency     ) and\
+               (self.heat_recovery_efficiency == other.heat_recovery_efficiency)
+    
+    """ in-out
+    """
+    
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace
+        ) -> FuelCellSystem:
+        
+        return FuelCellSystem(
+            input.name,
+            input.capacity,
+            input.electric_efficiency,
+            input.heat_recovery_efficiency,
+            ID=input.id
+        )
+    
+    def to_dragon(self) -> dragon.FuelCell:
+        
+        return dragon.FuelCell(
+            self.ID,
+            self.capacity,
+            self.electric_efficiency,
+            self.heat_recovery_efficiency,
+        )
+        
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return f"{self.capacity:.1f}W fuel cell {self.name}: electric_eff={self.electric_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%, heat_eff={self.heat_recovery_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%"
+    
+    def __repr__(self) -> str:
+        return f"<FuelCellSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
+
 class ElectricStorageSystem(GeneratorSystem):
     """Electrical storage product with energy in Wh and rated power in W."""
 
@@ -2932,6 +3048,7 @@ HeatStorageSystem.TYPE_MAPPER = {
 GeneratorSystem.TYPE_MAPPER = {
     "photovoltaic_panel"     : PhotoVoltaicSystem   ,
     "wind_turbine"           : WindTurbineSystem    ,
+    "fuel_cell"              : FuelCellSystem       ,
     "electric_storage_system": ElectricStorageSystem,
 }
 

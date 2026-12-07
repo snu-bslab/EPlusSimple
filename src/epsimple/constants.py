@@ -174,6 +174,7 @@ class AUTOID_PREFIX(str, Enum):
     PV_PANEL         = "PVPN"
     WIND_TURBINE     = "WDTB"
     ELECTRIC_STORAGE = "ESTR"
+    FUEL_CELL        = "FLCL"
     
     # shape
     SURFACE      = "SURF"

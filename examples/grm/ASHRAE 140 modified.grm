@@ -354,6 +354,9 @@
             ],
             "electric_storage_system": [
                 
+            ],
+            "fuel_cell": [
+
             ]
         }
     }

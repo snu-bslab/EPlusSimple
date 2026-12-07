@@ -5453,6 +5453,222 @@ class WindTurbine(Generator):
             f"{self.capacity:.1f}W WindTurbine "
             f"{self.name} ({self.type})"
         )
+        
+
+class FuelCell(Generator):
+    
+    def __init__(self,
+        name:str,
+        capacity                :int|float, # W, net AC
+        electric_efficiency     :int|float, # -, LHV
+        heat_recovery_efficiency:int|float, # -, LHV
+        ) -> None:
+        
+        self.name = name
+        self.capacity = capacity
+        self.electric_efficiency = electric_efficiency
+        self.heat_recovery_efficiency = heat_recovery_efficiency
+        
+    """ fundamental properties
+    """
+    
+    @property
+    def capacity(self) -> int|float:
+        return self.__capacity
+    
+    @capacity.setter
+    @validate_range(min=math.nextafter(0, math.inf))
+    @validate_type(int, float)
+    def capacity(self, value:int|float) -> None:
+        self.__capacity = value
+        
+    @property
+    def electric_efficiency(self) -> int|float:
+        return self.__electric_efficiency
+    
+    @electric_efficiency.setter
+    @validate_range(min=math.nextafter(0, math.inf), max=1)
+    @validate_type(int, float)
+    def electric_efficiency(self, value:int|float) -> None:
+        self.__electric_efficiency = value
+        
+    @property
+    def heat_recovery_efficiency(self) -> int|float:
+        return self.__heat_recovery_efficiency
+    
+    @heat_recovery_efficiency.setter
+    @validate_range(min=0, max=1)
+    @validate_type(int, float)
+    def heat_recovery_efficiency(self, value:int|float) -> None:
+        self.__heat_recovery_efficiency = value
+        
+    """ idf-related
+    """
+    
+    @property
+    def idf_objtypename(self) -> str:
+        return "Generator:MicroTurbine"
+    
+    @property
+    def idf_objname(self) -> str:
+        return f"FuelCell:{self.name}"
+    
+    @property
+    def idf_outputvariables(self) -> dict[str, tuple[str, str]]:
+        return {
+            "electricity": (
+                self.idf_objname,
+                "Generator Produced AC Electricity Energy",
+            ),
+            "naturalgas": (
+                self.idf_objname,
+                "Generator NaturalGas HHV Basis Energy",
+            ),
+            "heat_recovery": (
+                "EMS",
+                f"Fuel Cell Heat Recovery Energy:{self.name}",
+            ),
+        }
+    
+    @staticmethod
+    def idf_get_emsname(name:str) -> str:
+        
+        name = name.replace("_", "__")
+        return "".join(
+            character
+            if character.isascii() and (character.isalnum() or character == "_")
+            else f"_{ord(character):x}_"
+            for character in name
+        )
+    
+    def to_idf_curve_object(self) -> list[IdfObject]:
+        
+        return [
+            IdfObject("Curve:Biquadratic", {
+                "Name": f"PowerCurve4{self.idf_objname}",
+                "Coefficient1 Constant": 1,
+                "Coefficient2 x": 0,
+                "Coefficient3 x**2": 0,
+                "Coefficient4 y": 0,
+                "Coefficient5 y**2": 0,
+                "Coefficient6 x*y": 0,
+                "Minimum Value of x": -100,
+                "Maximum Value of x": 100,
+                "Minimum Value of y": -500,
+                "Maximum Value of y": 10000,
+                "Input Unit Type for X": "Temperature",
+                "Input Unit Type for Y": "Distance",
+                "Output Unit Type": "Dimensionless",
+            }, ignore_default=True),
+            IdfObject("Curve:Quadratic", {
+                "Name": f"EfficiencyTemperatureCurve4{self.idf_objname}",
+                "Coefficient1 Constant": 1,
+                "Coefficient2 x": 0,
+                "Coefficient3 x**2": 0,
+                "Minimum Value of x": -100,
+                "Maximum Value of x": 100,
+                "Input Unit Type for X": "Temperature",
+                "Output Unit Type": "Dimensionless",
+            }, ignore_default=True),
+            IdfObject("Curve:Quadratic", {
+                "Name": f"EfficiencyPLRCurve4{self.idf_objname}",
+                "Coefficient1 Constant": 1,
+                "Coefficient2 x": 0,
+                "Coefficient3 x**2": 0,
+                "Minimum Value of x": 0,
+                "Maximum Value of x": 1,
+                "Input Unit Type for X": "Dimensionless",
+                "Output Unit Type": "Dimensionless",
+            }, ignore_default=True),
+        ]
+    
+    def to_idf_main_object(self) -> list[IdfObject]:
+        
+        return [
+            IdfObject(self.idf_objtypename, {
+                "Name": self.idf_objname,
+                "Reference Electrical Power Output": self.capacity,
+                "Minimum Full Load Electrical Power Output": 0,
+                "Maximum Full Load Electrical Power Output": self.capacity,
+                "Reference Electrical Efficiency Using Lower Heating Value": self.electric_efficiency,
+                "Reference Combustion Air Inlet Temperature": 15,
+                "Reference Combustion Air Inlet Humidity Ratio": 0.00638,
+                "Reference Elevation": 0,
+                "Electrical Power Function of Temperature and Elevation Curve Name": f"PowerCurve4{self.idf_objname}",
+                "Electrical Efficiency Function of Temperature Curve Name": f"EfficiencyTemperatureCurve4{self.idf_objname}",
+                "Electrical Efficiency Function of Part Load Ratio Curve Name": f"EfficiencyPLRCurve4{self.idf_objname}",
+                "Fuel Type": "NaturalGas",
+                "Fuel Higher Heating Value": 50000,
+                "Fuel Lower Heating Value": 45450,
+                "Standby Power": 0,
+                "Ancillary Power": 0,
+            }, ignore_default=True),
+        ]
+    
+    def to_idf_output_object(self) -> list[IdfObject]:
+        
+        ems_name = self.idf_get_emsname(self.idf_objname)
+        sensor_name = f"Electricity4{ems_name}"
+        program_name = f"HeatRecovery4{ems_name}"
+        electricity_key, electricity_variable = self.idf_outputvariables["electricity"]
+        heat_variable = self.idf_outputvariables["heat_recovery"][1]
+        
+        return [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                sensor_name,
+                electricity_key,
+                electricity_variable,
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [
+                program_name,
+                f"SET HeatRecovery = {sensor_name} * {self.heat_recovery_efficiency} / {self.electric_efficiency}",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"Report4{ems_name}",
+                "EndOfSystemTimestepBeforeHVACReporting",
+                program_name,
+            ]),
+            IdfObject("EnergyManagementSystem:OutputVariable", [
+                heat_variable,
+                "HeatRecovery",
+                "Summed",
+                "SystemTimestep",
+                program_name,
+                "J",
+            ]),
+        ]
+    
+    def to_idf_object(self) -> list[IdfObject]:
+        
+        demand_objs = [
+            IdfObject("ElectricLoadCenter:Generators", [
+                f"Generator4{self.idf_objname}",
+                self.idf_objname,
+                self.idf_objtypename,
+                self.capacity,
+                "ALLON",
+            ], ignore_default=True),
+            IdfObject("ElectricLoadCenter:Distribution", {
+                "Name": f"Distribution4{self.idf_objname}",
+                "Generator List Name": f"Generator4{self.idf_objname}",
+                "Generator Operation Scheme Type": "TrackElectrical",
+                "Electrical Buss Type": "AlternatingCurrent",
+            }, ignore_default=True),
+        ]
+        
+        return (
+            self.to_idf_curve_object()
+            + self.to_idf_main_object()
+            + demand_objs
+            + self.to_idf_output_object()
+        )
+    
+    """ representation
+    """
+    
+    def __str__(self) -> str:
+        return f"{self.capacity:.1f}W FuelCell {self.name} (electric eff.={self.electric_efficiency*Unit.NONE2PRC:.1f}%, heat recovery eff.={self.heat_recovery_efficiency*Unit.NONE2PRC:.1f}%)"
+
     
 class ElectricStorage(Generator):
 

@@ -35,6 +35,7 @@ from .hvac import (
     SupplySystem     ,
     SupplyGroup      ,
     Generator        ,
+    FuelCell         ,
     ElectricStorage  ,
 )
 from .profile import (
@@ -289,6 +290,26 @@ class EnergyModel:
         idf["Output:Table:Monthly"].append(table)
     
     @staticmethod
+    def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
+        
+        if not systems:
+            return
+        
+        table = ["EPS_FUEL_CELL_MONTHLY", 6]
+        
+        for output in ("electricity", "naturalgas", "heat_recovery"):
+            meter = f"EPS_FUEL_CELL_{output.upper()}"
+            fields = [meter, "Generic"]
+            
+            for system in systems:
+                fields.extend(system.idf_outputvariables[output])
+            
+            idf["Meter:Custom"].append(fields)
+            table.extend([meter, "SumOrAverage"])
+        
+        idf["Output:Table:Monthly"].append(table)
+    
+    @staticmethod
     def add_supply_system(
         idf   :IDF,
         zone  :Zone,
@@ -399,11 +420,22 @@ class EnergyModel:
         
         # generators
         for generator in self.generators:
-            if not isinstance(generator, ElectricStorage):
+            if not isinstance(generator, (FuelCell, ElectricStorage)):
                 idf.append(*generator.to_idf_object())
 
-        # storage follows all generators and shares the remaining facility demand
         if mode == "use":
+            fuel_cells = [
+                generator
+                for generator in self.generators
+                if isinstance(generator, FuelCell)
+            ]
+
+            for fuel_cell in fuel_cells:
+                idf.append(*fuel_cell.to_idf_object())
+
+            EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
+
+            # storage follows all generators
             storage_systems = [
                 generator
                 for generator in self.generators

@@ -60,6 +60,7 @@ from . import (
     VentilationSystem ,
     GeneratorSystem   ,
     PhotoVoltaicSystem,
+    FuelCellSystem    ,
     Loop              ,
     # shape
     Surface                 ,
@@ -971,6 +972,30 @@ class GreenRetrofitResult:
                     energy[date.month-1] += zone.profile.domestic_hotwater * zone_area * 1E-3
         
         return energy
+    
+    def get_fuel_cell_energy(self) -> dict[str, list[float]]:
+        
+        if not any(isinstance(system, FuelCellSystem) for system in self.model.generators):
+            return {
+                key: [0.0] * 12
+                for key in ("electricity", "naturalgas", "hotwater")
+            }
+        
+        energy = self.result_use.get_monthly_table(
+            "EPS_FUEL_CELL_MONTHLY",
+            {
+                "electricity": "EPS_FUEL_CELL_ELECTRICITY [kWh]",
+                "naturalgas" : "EPS_FUEL_CELL_NATURALGAS [kWh]",
+                "hotwater"   : "EPS_FUEL_CELL_HEAT_RECOVERY [kWh]",
+            },
+        ).to_dict(orient="list")
+        
+        energy["hotwater"] = [
+            min(heat, demand)
+            for heat, demand in zip(energy["hotwater"], self.get_domestic_hotwater_energy())
+        ]
+        
+        return energy
         
     def calc_domestic_hotwater_site_energy(self) -> dict[str, list[float]]:
         
@@ -984,9 +1009,10 @@ class GreenRetrofitResult:
         if len(dhw_servers) > 0:
             
             demand = self.get_domestic_hotwater_energy()
+            fuel_cell_energy = self.get_fuel_cell_energy()
             demand_per_server = [
-                v / self.area / len(dhw_servers)
-                for v in demand
+                (v - heat) / self.area / len(dhw_servers)
+                for v, heat in zip(demand, fuel_cell_energy["hotwater"])
             ]
 
             for server in dhw_servers:
@@ -1144,6 +1170,14 @@ class GreenRetrofitResult:
             df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTHEATINGWATER:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
         if len([sys for sys in self.model.source_system if isinstance(sys, DistrictCooling)]) > 0:
             df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(self.result_use.tbl["EPS_DISTRICT_MONTHLY"].iloc[:12]["DISTRICTCOOLING:PLANT [kWh]"].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
+
+        # fuel consumed by fuel cells
+        if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
+            fuel_cell_energy = self.get_fuel_cell_energy()
+            df_site.loc[Fuel.NATURALGAS.name, "generators"] = [
+                round(-value / self.area, GreenRetrofitResult.VALID_DIGITS)
+                for value in fuel_cell_energy["naturalgas"]
+            ]
 
         # On-site PV generation used within the facility
         table_name = "ELECTRICITYBALANCEMONTHLY"

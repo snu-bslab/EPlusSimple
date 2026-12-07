@@ -56,6 +56,7 @@ from .hvac import (
     VentilationSystem    ,
     PhotoVoltaicSystem   ,
     WindTurbineSystem    ,
+    FuelCellSystem       ,
     ElectricStorageSystem,
 )
 from .shape import (
