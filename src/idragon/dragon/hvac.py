@@ -3008,7 +3008,69 @@ class ZoneAirNodeAppender(SupplySystemToIdfPostProcessor):
         target_nodelist[f"Node {num_current_inletnodes+1} Name"] = self.supply.idf_get_airinletnodename(self.zone) 
         
         return
-    
+
+class PrimaryAirSystemAppender(SupplySystemToIdfPostProcessor):
+    """Connect the primary air system before registering the zone terminal."""
+
+    @staticmethod
+    def append_node(
+        idf:IDF,
+        connection:IdfObject,
+        field:str,
+        default_list_name:str,
+        node_name:str,
+        ) -> None:
+
+        old_name = connection[field]
+        if old_name and old_name in idf["NodeList"].names:
+            nodes = idf["NodeList"][old_name]
+        else:
+            if default_list_name not in idf["NodeList"].names:
+                idf["NodeList"].append([default_list_name])
+            nodes = idf["NodeList"][default_list_name]
+            if old_name:
+                nodes["Node 1 Name"] = old_name
+            connection[field] = default_list_name
+        names = [value for key, value in nodes.items() if key != "Name" and value]
+        if node_name.casefold() not in {str(name).casefold() for name in names}:
+            nodes[f"Node {len(names) + 1} Name"] = node_name
+
+    def run(self, idf:IDF) -> None:
+
+        objname = self.supply.idf_get_primaryairobjname(self.zone)
+        connection = idf["ZoneHVAC:EquipmentConnections"][
+            lambda obj: obj["Zone Name"] == self.zone.name
+        ][0]
+        # Connect the terminal outlet and the mixer secondary inlet to the zone.
+        self.append_node(
+            idf, connection, "Zone Air Inlet Node or NodeList Name",
+            self.zone.idf_airinletnodelistname,
+            self.supply.idf_get_airoutletnodename(self.zone),
+        )
+        self.append_node(
+            idf, connection, "Zone Air Exhaust Node or NodeList Name",
+            self.zone.idf_airexhaustnodelistname, f"{objname} SecondaryInlet",
+        )
+        self.append_node(
+            idf, connection, "Zone Return Air Node or NodeList Name",
+            f"{self.zone.name} Air ReturnNode List", f"{objname} ZoneReturn",
+        )
+
+        equipment = idf["ZoneHVAC:EquipmentList"][self.zone.idf_equipmentlistname]
+        count = EquipmentListAppender.count_current_equipments(equipment)
+        equipment_names = [
+            equipment[f"Zone Equipment {i} Name"]
+            for i in range(1, count + 1)
+        ]
+        if f"{objname} ADU" not in equipment_names:
+            index = count + 1
+            equipment.update({
+                f"Zone Equipment {index} Object Type": "ZoneHVAC:AirDistributionUnit",
+                f"Zone Equipment {index} Name": f"{objname} ADU",
+                f"Zone Equipment {index} Cooling Sequence": index,
+                f"Zone Equipment {index} Heating or No-Load Sequence": index,
+            })
+
 class ZoneTerminalUnitAppender(SupplySystemToIdfPostProcessor):
     
     @staticmethod
@@ -3283,7 +3345,11 @@ class RadiantFloorConstructionAppender(SupplySystemToIdfPostProcessor):
         return
 
 class SupplySystem(ABC):
-    
+
+    @property
+    def provides_outdoor_air(self) -> bool:
+        return False
+
     @abstractmethod
     def to_idf_object(self,
         zone       :Zone,
@@ -3391,6 +3457,10 @@ class SupplyGroup:
         return bool(self.cooling_systems)
     
     @property
+    def has_air_handling_unit(self) -> bool:
+        return any(system.provides_outdoor_air for system in self.systems)
+
+    @property
     def sources(
         self,
         ) -> tuple[SourceSystem|SourceGroup, ...]:
@@ -3408,35 +3478,92 @@ class SupplyGroup:
 
         return tuple(unique_sources)
     
+    """ idf-related
+    """
+
+    def idf_get_ventilation_schedules(self, zone:Zone) -> tuple[Schedule, Schedule]:
+
+        prefix = f"AHUVent_for_{zone.name}"
+        occupant = zone.profile.occupant
+        if occupant is None:
+            maximum_density = 0
+        else:
+            if not isinstance(occupant, Schedule):
+                raise TypeError("AHU occupant profile must be a Schedule or None.")
+            maximum_density = occupant.max
+            minimum_density = occupant.min
+            if (
+                not math.isfinite(maximum_density)
+                or not math.isfinite(minimum_density)
+                or minimum_density < 0
+            ):
+                raise ValueError("AHU occupant schedule must be finite and nonnegative.")
+
+        if maximum_density == 0:
+            fan_availability = Schedule.from_constant(
+                f"{prefix}_FanAvailability", 0, type=ScheduleType.ONOFF,
+            )
+            outdoor_air_fraction = Schedule.from_constant(
+                f"{prefix}_OutdoorAirFraction", 0, type=ScheduleType.FRACTION,
+            )
+        else:
+            fan_availability = occupant > 0
+            fan_availability.name = f"{prefix}_FanAvailability"
+            outdoor_air_fraction = (occupant / maximum_density).astype(ScheduleType.FRACTION)
+            outdoor_air_fraction.name = f"{prefix}_OutdoorAirFraction"
+            
+        return fan_availability, outdoor_air_fraction
+
     def to_idf_object(
         self,
-        zone: Zone,
-        ) -> tuple[list[IdfObject],list[SupplySystemToIdfPostProcessor]]:
+        zone:Zone,
+        ) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
 
         idf_objects = []
         postprocessors = []
         idf_systems = []
         idf_availabilities = []
-
+        ahu_count = sum(
+            system.provides_outdoor_air
+            for system in self.systems
+        )
+        if ahu_count:
+            fan_availability, outdoor_air_fraction = self.idf_get_ventilation_schedules(zone)
+            idf_objects.extend([
+                fan_availability.to_idf_object(),
+                outdoor_air_fraction.to_idf_object(),
+            ])
         for system, availability in zip(self.systems, self.availabilities):
-
-            if isinstance(system, DXIndoorUnit):
-                units = system.idf_get_units()
-            else:
-                units = [system]
-
+            units = (
+                system.idf_get_units()
+                if isinstance(system, (DXIndoorUnit, RefrigerantAirHandlingUnit))
+                else [system]
+            )
             for unit in units:
+                kwargs = {}
+                if system.provides_outdoor_air:
+                    # Share ventilation among original AHUs, then among any
+                    # fuel-specific terminals of that AHU. Each original AHU
+                    # retains its own supply airflow and its own fan.
+                    kwargs = {
+                        "outdoor_airflow_rate": (
+                            zone.design_ventilation_flow / ahu_count / len(units)
+                        ),
+                        "fan_availability": fan_availability,
+                        "outdoor_air_fraction": outdoor_air_fraction,
+                        "airflow_fraction": 1.0 / len(units),
+                    }
                 objects, processors = unit.to_idf_object(
                     zone,
                     for_heating=unit.heatable,
                     for_cooling=unit.coolable,
                     availability=availability,
+                    **kwargs,
                 )
                 idf_objects.extend(objects)
                 postprocessors.extend(processors)
                 idf_systems.append(unit)
                 idf_availabilities.append(availability)
-
             if availability is not None:
                 idf_objects.append(availability.to_idf_object())
 
@@ -3444,9 +3571,9 @@ class SupplyGroup:
         if len(idf_systems) > len(self.systems):
             idf_supply = SupplyGroup(idf_systems, availabilities=idf_availabilities)
         postprocessors.append(SequentialLoadFractionController(idf_supply, zone))
-
-        return idf_objects, postprocessors
         
+        return idf_objects, postprocessors
+    
     
 class DXIndoorUnit(SupplySystem):
     
@@ -3843,8 +3970,872 @@ class FanCoilUnit(SupplySystem):
         ]
         
         return curve_obj + component_obj + fcu_obj + branch_obj + nonusedloop_obj, postprocessors
-
     
+    
+class AirHandlingUnit(SupplySystem):
+
+    def __init__(self,
+        name:str,
+        source:SourceSystem|SourceGroup,
+        airflow_type:str,
+        airflow_rate:int|float|None=None,
+        heating_efficiency:int|float=0,
+        cooling_efficiency:int|float=0,
+        *,
+        fan_efficiency:int|float=0.7,
+        fan_pressure:int|float=1000,
+        motor_efficiency:int|float=0.9,
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.source             = source
+        self.airflow_type       = airflow_type
+        self.airflow_rate       = airflow_rate
+        self.heating_efficiency = heating_efficiency
+        self.cooling_efficiency = cooling_efficiency
+
+        # additional properties
+        self.fan_efficiency   = fan_efficiency
+        self.fan_pressure     = fan_pressure
+        self.motor_efficiency = motor_efficiency
+
+        self.validate_properties()
+
+    @property
+    def provides_outdoor_air(self) -> bool:
+        return True
+
+    def validate_properties(self) -> None:
+
+        if self.airflow_type not in ("constant", "variable"):
+            raise ValueError("airflow_type must be 'constant' or 'variable'.")
+
+        for name, minimum, maximum, allow_none in (
+            ("airflow_rate", math.nextafter(0, math.inf), math.inf, True),
+            ("heating_efficiency", 0, 1, False),
+            ("cooling_efficiency", 0, 1, False),
+            ("fan_pressure", 0, math.inf, False),
+            ("fan_efficiency", math.nextafter(0, math.inf), 1, False),
+            ("motor_efficiency", math.nextafter(0, math.inf), 1, False),
+        ):
+            value = getattr(self, name)
+            if value is None and allow_none:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be numeric.")
+            if not math.isfinite(value) or not minimum <= value <= maximum:
+                raise ValueError(f"Invalid {name}: {value!r}.")
+
+    """ idf-related
+    """
+
+    @staticmethod
+    def idf_get_emsname(name:str) -> str:
+
+        name = name.replace("_", "__")
+        return "".join(
+            character
+            if character.isascii() and (character.isalnum() or character == "_")
+            else f"_{ord(character):x}_"
+            for character in name
+        )
+
+    def idf_get_airflow_rate(self,
+        zone:Zone,
+        outdoor_airflow_rate:int|float,
+        airflow_fraction:float=1.0,
+        ) -> float:
+
+        self.validate_properties()
+        outdoor_flow = outdoor_airflow_rate
+
+        if (
+            isinstance(outdoor_flow, bool)
+            or not isinstance(outdoor_flow, (int, float))
+            or not math.isfinite(outdoor_flow)
+            or outdoor_flow < 0
+        ):
+            raise ValueError("Resolved outdoor airflow must be finite and nonnegative.")
+
+        if not 0 < airflow_fraction <= 1:
+            raise ValueError("airflow_fraction must be in (0, 1].")
+        supply_flow = self.airflow_rate
+        if supply_flow is None:
+            # Existing DX indoor-unit area assumption, raised for ventilation.
+            supply_flow = max(0.01 * zone.floor_area * airflow_fraction, 2 * outdoor_flow, 1E-6)
+        else:
+            supply_flow *= airflow_fraction
+        if outdoor_flow > supply_flow:
+            raise ValueError(
+                f"Outdoor airflow for {self.name!r} in {zone.name!r} "
+                f"({outdoor_flow}) exceeds supply airflow ({supply_flow})."
+            )
+        return float(supply_flow)
+
+    def to_idf_heatrecovery_object(self,
+        zone:Zone,
+        outdoor_airflow_rate:int|float,
+        availability:Schedule,
+        ) -> list[IdfObject]:
+
+        name = self.idf_get_objname(zone)
+        zone_name = zone.name
+        outdoor_air_node_name = self.idf_get_outdoorairnodename(zone)
+        availability_schedule_name = availability.name
+        heating_efficiency = self.heating_efficiency
+        cooling_efficiency = self.cooling_efficiency
+
+        if outdoor_airflow_rate == 0 or (heating_efficiency == 0 and cooling_efficiency == 0):
+            return []
+
+        prefix = f"AHUHX_{self.idf_get_emsname(name)}"
+        sensor_specs = (
+            ("To", "Environment", "Site Outdoor Air Drybulb Temperature"),
+            ("Wo", "Environment", "Site Outdoor Air Humidity Ratio"),
+            ("Pb", "Environment", "Site Outdoor Air Barometric Pressure"),
+            ("Tr", zone_name, "Zone Mean Air Temperature"),
+            ("Wr", zone_name, "Zone Air Humidity Ratio"),
+            ("Avail", availability_schedule_name, "Schedule Value"),
+        )
+        objects = [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_{suffix}", key, output_variable,
+            ])
+            for suffix, key, output_variable in sensor_specs
+        ]
+        objects += [
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Tdb", outdoor_air_node_name,
+                "Outdoor Air System Node", "Drybulb Temperature",
+            ]),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Twb", outdoor_air_node_name,
+                "Outdoor Air System Node", "Wetbulb Temperature",
+            ]),
+        ]
+        lines = [
+            f"SET {prefix}_Tdb = Null",
+            f"SET {prefix}_Twb = Null",
+            f"IF {prefix}_Avail > 0",
+            f"  IF {prefix}_To < {prefix}_Tr",
+            f"    SET eta = {heating_efficiency:.12g}",
+            "  ELSE",
+            f"    SET eta = {cooling_efficiency:.12g}",
+            "  ENDIF",
+            "  IF eta > 0",
+            f"    SET ho = @HFnTdbW {prefix}_To {prefix}_Wo",
+            f"    SET hr = @HFnTdbW {prefix}_Tr {prefix}_Wr",
+            "    SET hx = ho + eta * (hr - ho)",
+            f"    SET wx = {prefix}_Wo + eta * ({prefix}_Wr - {prefix}_Wo)",
+            "    SET wx = @Max 0.00001 wx",
+            "    SET tx = @TdbFnHW hx wx",
+            f"    SET tsat = @TsatFnHPb hx {prefix}_Pb",
+            "    IF tx < tsat",
+            "      SET tx = tsat",
+            "      SET wx = @WFnTdbH tx hx",
+            "    ENDIF",
+            f"    SET twb = @TwbFnTdbWPb tx wx {prefix}_Pb",
+            "    SET twb = @Min tx twb",
+            f"    SET {prefix}_Tdb = tx",
+            f"    SET {prefix}_Twb = twb",
+            "  ENDIF",
+            "ENDIF",
+        ]
+        objects += [
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Program", *lines,
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "BeginTimestepBeforePredictor",
+                f"{prefix}_Program",
+            ]),
+        ]
+        return objects
+
+    """ representation
+    """
+
+    def __deepcopy__(self, memo):
+
+        if id(self) in memo:
+            return memo[id(self)]
+        clone = type(self)(
+            name=f"{self.name}:COPY",
+            source=self.source,
+            airflow_type=self.airflow_type,
+            airflow_rate=self.airflow_rate,
+            heating_efficiency=self.heating_efficiency,
+            cooling_efficiency=self.cooling_efficiency,
+            fan_efficiency=self.fan_efficiency,
+            fan_pressure=self.fan_pressure,
+            motor_efficiency=self.motor_efficiency,
+        )
+        memo[id(self)] = clone
+        
+        return clone
+
+class HydronicAirHandlingUnit(AirHandlingUnit):
+
+    @property
+    def heatable(self) -> bool:
+        return isinstance(self.source, Boiler|DistrictHeating|HotWaterSourceGroup)
+
+    @property
+    def coolable(self) -> bool:
+        return isinstance(self.source, Chiller|AbsorptionChiller|DistrictCooling|ChilledWaterSourceGroup)
+
+    """ idf-related
+    """
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "ZoneHVAC:FourPipeFanCoil"
+
+    def idf_get_outdoorairnodename(self, zone:Zone) -> str:
+        return f"OAmixer_for_{self.idf_get_objname(zone)} Air OutdoorNode"
+
+    def to_idf_coilcontrol_object(self,
+        zone:Zone,
+        for_heating:bool,
+        for_cooling:bool,
+        availability:Schedule,
+        fan_availability:Schedule,
+        ) -> list[IdfObject]:
+
+        # Control only this AHU's active water-coil inlet nodes.
+        coil_nodes = []
+        if for_cooling:
+            coil_nodes.append((
+                f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                f"CoolingCOil_for_{self.idf_get_objname(zone)} Water InletNode",
+            ))
+        if for_heating:
+            coil_nodes.append((
+                f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                f"HeatingCoil_for_{self.idf_get_objname(zone)} Water InletNode",
+            ))
+
+        availability_schedule_name = availability.name
+        fan_availability_schedule_name = fan_availability.name
+        coil_obj = []
+        for coil_name, water_inlet_node_name in coil_nodes:
+            prefix = f"AHUValve_{self.idf_get_emsname(coil_name)}"
+            sensor = f"{prefix}_Availability"
+            fan_sensor = f"{prefix}_FanAvailability"
+            actuator = f"{prefix}_MaximumFlow"
+            program = f"{prefix}_Program"
+            coil_obj.extend([
+                IdfObject("EnergyManagementSystem:Sensor", [
+                    sensor, availability_schedule_name, "Schedule Value",
+                ]),
+                IdfObject("EnergyManagementSystem:Sensor", [
+                    fan_sensor, fan_availability_schedule_name, "Schedule Value",
+                ]),
+                IdfObject("EnergyManagementSystem:Actuator", [
+                    actuator, water_inlet_node_name,
+                    "System Node Setpoint", "Mass Flow Rate Maximum Available Setpoint",
+                ]),
+                IdfObject("EnergyManagementSystem:Program", [
+                    program,
+                    f"IF ({sensor} > 0) && ({fan_sensor} > 0)",
+                    f"  SET {actuator} = Null",
+                    "ELSE",
+                    f"  SET {actuator} = 0",
+                    "ENDIF",
+                ]),
+                IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                    f"{prefix}_Manager", "InsideHVACSystemIterationLoop", program,
+                ]),
+            ])
+
+        return coil_obj
+
+    def to_idf_object(self,
+        zone       :Zone,
+        for_heating:bool,
+        for_cooling:bool,
+        availability:None|Schedule=None,
+        *,
+        outdoor_airflow_rate:int|float,
+        fan_availability:Schedule,
+        outdoor_air_fraction:Schedule,
+        airflow_fraction:float=1.0,
+        ) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
+
+        if availability is None:
+            availability = zone.profile.hvac_availability
+        if availability is None:
+            availability = Schedule.from_constant("ALLON", 1, type=ScheduleType.ONOFF)
+
+        supply_flow = self.idf_get_airflow_rate(zone, outdoor_airflow_rate, airflow_fraction)
+        outdoor_flow = float(outdoor_airflow_rate)
+        control_method = (
+            "ConstantFanVariableFlow"
+            if self.airflow_type == "constant"
+            else "ASHRAE90VariableFan"
+        )
+
+        curve_obj = [
+            IdfObject("Curve:Exponent",[
+                f"Curve_for_{self.idf_get_objname(zone)}:PowerSpeedRatio",
+                0,1,3,
+                0,1.5,0.01,1.5,
+            ]),
+            IdfObject("Curve:Cubic",[
+                f"Curve_for_{self.idf_get_objname(zone)}:EffSpeedRatio",
+                0.33856828, 1.72644131, -1.49280132, 0.42776208,
+                0,1.5,0.3,1
+            ]),
+        ]
+
+        component_obj = [
+            IdfObject("OutdoorAir:Mixer",{
+                "Name": f"OAmixer_for_{self.idf_get_objname(zone)}",
+                "Mixed Air Node Name"         : f"{self.idf_get_objname(zone)} OAmixer2Fan Air MiddleNode",
+                "Outdoor Air Stream Node Name": f"OAmixer_for_{self.idf_get_objname(zone)} Air OutdoorNode",
+                "Relief Air Stream Node Name" : f"OAmixer_for_{self.idf_get_objname(zone)} Air ReliefNode",
+                "Return Air Stream Node Name" : self.idf_get_airinletnodename(zone),
+            }),
+            IdfObject("OutdoorAir:NodeList", [
+                f"OAmixer_for_{self.idf_get_objname(zone)} Air OutdoorNode",
+            ]),
+            IdfObject("Fan:OnOff", {
+                "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                "Availability Schedule Name": fan_availability.name,
+                "Fan Total Efficiency": self.fan_efficiency,
+                "Pressure Rise": self.fan_pressure,
+                "Maximum Flow Rate": supply_flow,
+                "Motor Efficiency": self.motor_efficiency,
+                "Air Inlet Node Name": f"{self.idf_get_objname(zone)} OAmixer2Fan Air MiddleNode",
+                "Air Outlet Node Name": f"{self.idf_get_objname(zone)} Fan2CoolingCoil Air MiddleNode",
+                "Fan Power Ratio Function of Speed Ratio Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:PowerSpeedRatio",
+                "Fan Efficiency Ratio Function of Speed Ratio Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:EffSpeedRatio"
+            }),
+            IdfObject("Coil:Cooling:Water", {
+                "Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                "Availability Schedule Name": availability.name if for_cooling else "ALLOFF",
+                "Water Inlet Node Name": f"CoolingCOil_for_{self.idf_get_objname(zone)} Water InletNode",
+                "Water Outlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                "Air Inlet Node Name": f"{self.idf_get_objname(zone)} Fan2CoolingCoil Air MiddleNode",
+                "Air Outlet Node Name": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
+            }),
+            IdfObject("Coil:Heating:Water", {
+                "Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                "Availability Schedule Name": availability.name if for_heating else "ALLOFF",
+                "Water Inlet Node Name": f"HeatingCoil_for_{self.idf_get_objname(zone)} Water InletNode",
+                "Water Outlet Node Name": f"HeatingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                "Air Inlet Node Name": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
+                "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
+            }),
+        ]
+
+        ahu_obj = [
+            IdfObject("ZoneHVAC:FourPipeFanCoil", {
+                "Name": self.idf_get_objname(zone),
+                "Availability Schedule Name": fan_availability.name,
+                "Capacity Control Method": control_method,
+                "Maximum Supply Air Flow Rate": supply_flow,
+                "Low Speed Supply Air Flow Ratio": max(0.5, outdoor_flow / supply_flow),
+                "Medium Speed Supply Air Flow Ratio": max(0.66, outdoor_flow / supply_flow),
+                "Maximum Outdoor Air Flow Rate": outdoor_flow,
+                "Outdoor Air Schedule Name": outdoor_air_fraction.name,
+                "Supply Air Fan Operating Mode Schedule Name": "ALLON",
+                "Minimum Supply Air Temperature in Cooling Mode": 14,
+                "Maximum Supply Air Temperature in Heating Mode": 50,
+                "Air Inlet Node Name": self.idf_get_airinletnodename(zone),
+                "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
+                "Outdoor Air Mixer Object Type": "OutdoorAir:Mixer",
+                "Outdoor Air Mixer Name": f"OAmixer_for_{self.idf_get_objname(zone)}",
+                "Supply Air Fan Object Type": "Fan:OnOff",
+                "Supply Air Fan Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                "Cooling Coil Object Type": "Coil:Cooling:Water",
+                "Cooling Coil Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                "Maximum Cold Water Flow Rate": "autosize" if for_cooling else 0,
+                "Minimum Cold Water Flow Rate": 0,
+                "Heating Coil Object Type": "Coil:Heating:Water",
+                "Heating Coil Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                "Maximum Hot Water Flow Rate": "autosize" if for_heating else 0,
+                "Minimum Hot Water Flow Rate": 0,
+            })
+        ]
+
+        if for_heating:
+            branch_obj = [
+                IdfObject("Branch", {
+                    "Name": self.idf_get_demandbranchname(zone),
+                    "Component 1 Object Type": "Coil:Heating:Water",
+                    "Component 1 Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                    "Component 1 Inlet Node Name" : f"HeatingCoil_for_{self.idf_get_objname(zone)} Water InletNode" ,
+                    "Component 1 Outlet Node Name": f"HeatingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                }),
+                IdfObject("Branch", {
+                    "Name": f"NonUsed_{self.idf_get_demandbranchname(zone)}",
+                    "Component 1 Object Type": "Coil:Cooling:Water",
+                    "Component 1 Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                    "Component 1 Inlet Node Name" : f"CoolingCoil_for_{self.idf_get_objname(zone)} Water InletNode" ,
+                    "Component 1 Outlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                }),
+            ]
+
+            nonusedsource = Chiller(
+                f"NonUsedChiller_for_{self.idf_get_objname(zone)}",
+                1E-10,
+                1E-10,
+                "turbo",
+                OpenSingleSpeedCoolingTower(
+                    f"NonUsedCoolingTower_for_{self.idf_get_objname(zone)}",
+                    1E-10
+                )
+            )
+            nonusedloop_obj = nonusedsource.to_idf_object()
+
+        if for_cooling:
+            branch_obj = [
+                IdfObject("Branch", {
+                    "Name": f"NonUsed_{self.idf_get_demandbranchname(zone)}",
+                    "Component 1 Object Type": "Coil:Heating:Water",
+                    "Component 1 Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                    "Component 1 Inlet Node Name" : f"HeatingCoil_for_{self.idf_get_objname(zone)} Water InletNode" ,
+                    "Component 1 Outlet Node Name": f"HeatingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                }),
+                IdfObject("Branch", {
+                    "Name": self.idf_get_demandbranchname(zone),
+                    "Component 1 Object Type": "Coil:Cooling:Water",
+                    "Component 1 Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                    "Component 1 Inlet Node Name" : f"CoolingCoil_for_{self.idf_get_objname(zone)} Water InletNode" ,
+                    "Component 1 Outlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
+                }),
+            ]
+
+            nonusedsource = Boiler(
+                f"NonUsedBoiler_for_{self.idf_get_objname(zone)}",
+                Fuel.COAL,
+                1E-10,
+                1E-10,
+            )
+            nonusedloop_obj = nonusedsource.to_idf_object()
+
+        # off
+        nonusedloop_availability_obj = [obj for obj in nonusedloop_obj if obj.idd.name == "AvailabilityManager:Scheduled"][0]
+        nonusedloop_availability_obj["Schedule Name"] = "ALLOFF"
+
+        # splitter
+        nonusedloop_demandspliter_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == nonusedsource.idf_demandsplittername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandspliter_obj)
+        nonusedloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
+
+        # mixer
+        nonusedloop_demandmixer_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == nonusedsource.idf_demandmixername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandmixer_obj)
+        nonusedloop_demandmixer_obj[f"Inlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
+
+        # branchlist
+        nonusedloop_demandbranchlist_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "BranchList") and obj["Name"] == nonusedsource.idf_demandbranchlistname][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_branchlist(nonusedloop_demandbranchlist_obj)
+        lastbranch = nonusedloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"]
+        nonusedloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
+        nonusedloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
+
+        control_obj = self.to_idf_coilcontrol_object(
+            zone, for_heating, for_cooling, availability, fan_availability,
+        )
+        heatrecovery_obj = self.to_idf_heatrecovery_object(
+            zone, outdoor_flow, fan_availability,
+        )
+
+        postprocessors = [
+            DemandBranchAppender(self, zone),
+            ZoneAirNodeAppender(self, zone),
+            EquipmentListAppender(self, zone),
+        ]
+
+        return (
+            curve_obj + component_obj + ahu_obj + branch_obj
+            + nonusedloop_obj + control_obj + heatrecovery_obj,
+            postprocessors,
+        )
+
+class RefrigerantAirHandlingUnit(AirHandlingUnit):
+
+    @property
+    def heatable(self) -> bool:
+        return True
+
+    @property
+    def coolable(self) -> bool:
+        return True
+
+    """ idf-related
+    """
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"
+
+    def idf_get_units(self) -> list[RefrigerantAirHandlingUnit]:
+
+        if not isinstance(self.source, RefrigerantSourceGroup):
+            return [self]
+
+        groups = self.source.idf_get_groups()
+        if len(groups) == 1:
+            return [self]
+
+        units = []
+        for group in groups:
+            unit = copy(self)
+            unit.name = f"{self.name}:{group.systems[0].fuel.value}"
+            unit.source = group
+            units.append(unit)
+
+        return units
+
+    def idf_get_primaryairobjname(self, zone:Zone) -> str:
+
+        return f"PrimaryAir_for_{self.idf_get_objname(zone)}"
+
+    def idf_get_outdoorairnodename(self, zone:Zone) -> str:
+
+        return f"{self.idf_get_primaryairobjname(zone)} OutdoorAirNode"
+
+    def to_idf_outdoorair_object(self,
+        zone:Zone,
+        outdoor_airflow_rate:int|float,
+        fan_availability:Schedule,
+        outdoor_air_fraction:Schedule,
+        ) -> list[IdfObject]:
+        """Generate the primary air system with occupancy-based outdoor air.
+
+        FixedMinimum controls the outdoor airflow. The primary air loop can
+        recirculate zone air when its total airflow exceeds the required OA.
+        The transport fan has zero pressure rise.
+        """
+
+        qoa = outdoor_airflow_rate
+        if isinstance(qoa, bool) or not isinstance(qoa, (int, float)):
+            raise TypeError("outdoor_airflow_rate must be a real number.")
+        if not math.isfinite(qoa) or qoa <= 0:
+            raise ValueError("Primary outdoor airflow rate must be positive and finite.")
+        objname = self.idf_get_primaryairobjname(zone)
+        unit_name = self.idf_get_objname(zone)
+        unit_inlet = self.idf_get_airinletnodename(zone)
+        objects = [
+            IdfObject("DesignSpecification:OutdoorAir", {
+                "Name": f"{objname} DSOA",
+                "Outdoor Air Method": "Flow/Zone",
+                "Outdoor Air Flow per Person": 0,
+                "Outdoor Air Flow per Zone Floor Area": 0,
+                "Outdoor Air Flow per Zone": qoa,
+                "Outdoor Air Flow Air Changes per Hour": 0,
+                "Outdoor Air Schedule Name": outdoor_air_fraction.name,
+            }),
+            IdfObject("AirTerminal:SingleDuct:Mixer", {
+                "Name": f"{objname} InletMixer",
+                "ZoneHVAC Unit Object Type": self.idf_objtypename,
+                "ZoneHVAC Unit Object Name": unit_name,
+                "Mixer Outlet Node Name": unit_inlet,
+                "Mixer Primary Air Inlet Node Name": f"{objname} PrimaryInlet",
+                "Mixer Secondary Air Inlet Node Name": f"{objname} SecondaryInlet",
+                "Mixer Connection Type": "InletSide",
+                "Design Specification Outdoor Air Object Name": f"{objname} DSOA",
+                "Per Person Ventilation Rate Mode": "DesignOccupancy",
+            }),
+            IdfObject("ZoneHVAC:AirDistributionUnit", {
+                "Name": f"{objname} ADU",
+                "Air Distribution Unit Outlet Node Name": unit_inlet,
+                "Air Terminal Object Type": "AirTerminal:SingleDuct:Mixer",
+                "Air Terminal Name": f"{objname} InletMixer",
+            }),
+            IdfObject("OutdoorAir:Node", {
+                "Name": f"{objname} OutdoorAirNode",
+            }),
+            IdfObject("OutdoorAir:Mixer", {
+                "Name": f"{objname} OAMixer",
+                "Mixed Air Node Name": f"{objname} MixedNode",
+                "Outdoor Air Stream Node Name": f"{objname} OutdoorAirNode",
+                "Relief Air Stream Node Name": f"{objname} ReliefNode",
+                "Return Air Stream Node Name": f"{objname} SupplyInlet",
+            }),
+            IdfObject("Controller:OutdoorAir", {
+                "Name": f"{objname} OAController",
+                "Relief Air Outlet Node Name": f"{objname} ReliefNode",
+                "Return Air Node Name": f"{objname} SupplyInlet",
+                "Mixed Air Node Name": f"{objname} MixedNode",
+                "Actuator Node Name": f"{objname} OutdoorAirNode",
+                "Minimum Outdoor Air Flow Rate": qoa,
+                "Maximum Outdoor Air Flow Rate": qoa,
+                "Economizer Control Type": "NoEconomizer",
+                "Economizer Control Action Type": "ModulateFlow",
+                "Lockout Type": "NoLockout",
+                "Minimum Limit Type": "FixedMinimum",
+                "Minimum Outdoor Air Schedule Name": outdoor_air_fraction.name,
+                "Minimum Fraction of Outdoor Air Schedule Name": "ALLOFF",
+                "Maximum Fraction of Outdoor Air Schedule Name": "ALLON",
+            }),
+            IdfObject("AirLoopHVAC:ControllerList", [
+                f"{objname} OAControllers", "Controller:OutdoorAir", f"{objname} OAController",
+            ]),
+            IdfObject("AirLoopHVAC:OutdoorAirSystem:EquipmentList", [
+                f"{objname} OAEquipment", "OutdoorAir:Mixer", f"{objname} OAMixer",
+            ]),
+            IdfObject("AirLoopHVAC:OutdoorAirSystem", [
+                f"{objname} OASystem", f"{objname} OAControllers", f"{objname} OAEquipment",
+            ]),
+            IdfObject("Fan:ConstantVolume", {
+                "Name": f"{objname} TransportFan",
+                "Availability Schedule Name": fan_availability.name,
+                "Fan Total Efficiency": 1,
+                "Pressure Rise": 0,
+                "Maximum Flow Rate": qoa,
+                "Motor Efficiency": 1,
+                "Motor In Airstream Fraction": 0,
+                "Air Inlet Node Name": f"{objname} MixedNode",
+                "Air Outlet Node Name": f"{objname} SupplyOutlet",
+                "End-Use Subcategory": "AHU primary air transport",
+            }),
+            IdfObject("Branch", [
+                f"{objname} MainBranch", None,
+                "AirLoopHVAC:OutdoorAirSystem", f"{objname} OASystem",
+                f"{objname} SupplyInlet", f"{objname} MixedNode",
+                "Fan:ConstantVolume", f"{objname} TransportFan",
+                f"{objname} MixedNode", f"{objname} SupplyOutlet",
+            ]),
+            IdfObject("BranchList", [f"{objname} BranchList", f"{objname} MainBranch"]),
+            IdfObject("AirLoopHVAC:ZoneSplitter", [
+                f"{objname} ZoneSplitter", f"{objname} DemandInlet", f"{objname} PrimaryInlet",
+            ]),
+            IdfObject("AirLoopHVAC:SupplyPath", [
+                f"{objname} SupplyPath", f"{objname} DemandInlet",
+                "AirLoopHVAC:ZoneSplitter", f"{objname} ZoneSplitter",
+            ]),
+            IdfObject("AirLoopHVAC:ZoneMixer", [
+                f"{objname} ZoneMixer", f"{objname} DemandOutlet", f"{objname} ZoneReturn",
+            ]),
+            IdfObject("AirLoopHVAC:ReturnPath", [
+                f"{objname} ReturnPath", f"{objname} DemandOutlet",
+                "AirLoopHVAC:ZoneMixer", f"{objname} ZoneMixer",
+            ]),
+            IdfObject("AvailabilityManager:Scheduled", [
+                f"{objname} Availability", fan_availability.name,
+            ]),
+            IdfObject("AvailabilityManagerAssignmentList", [
+                f"{objname} AvailabilityManagers",
+                "AvailabilityManager:Scheduled", f"{objname} Availability",
+            ]),
+            IdfObject("AirLoopHVAC", {
+                "Name": f"{objname} AirLoop",
+                "Availability Manager List Name": f"{objname} AvailabilityManagers",
+                "Design Supply Air Flow Rate": qoa,
+                "Branch List Name": f"{objname} BranchList",
+                "Supply Side Inlet Node Name": f"{objname} SupplyInlet",
+                "Demand Side Outlet Node Name": f"{objname} DemandOutlet",
+                "Demand Side Inlet Node Names": f"{objname} DemandInlet",
+                "Supply Side Outlet Node Names": f"{objname} SupplyOutlet",
+            }),
+            IdfObject("Sizing:System", {
+                "AirLoop Name": f"{objname} AirLoop",
+                "Type of Load to Size On": "VentilationRequirement",
+                "Design Outdoor Air Flow Rate": qoa,
+                "Central Heating Maximum System Air Flow Ratio": 1,
+                "Preheat Design Temperature": 7,
+                "Preheat Design Humidity Ratio": 0.004,
+                "Precool Design Temperature": 12.8,
+                "Precool Design Humidity Ratio": 0.008,
+                "Central Cooling Design Supply Air Temperature": 14,
+                "Central Heating Design Supply Air Temperature": 40,
+                "Type of Zone Sum to Use": "NonCoincident",
+                "100% Outdoor Air in Cooling": "Yes",
+                "100% Outdoor Air in Heating": "Yes",
+                "Central Cooling Design Supply Air Humidity Ratio": 0.009,
+                "Central Heating Design Supply Air Humidity Ratio": 0.004,
+                "Cooling Supply Air Flow Rate Method": "Flow/System",
+                "Cooling Supply Air Flow Rate": qoa,
+                "Heating Supply Air Flow Rate Method": "Flow/System",
+                "Heating Supply Air Flow Rate": qoa,
+                "System Outdoor Air Method": "ZoneSum",
+            }),
+        ]
+        return objects
+
+    def to_idf_fan_object(self,
+        zone:Zone,
+        supply_airflow_rate:int|float,
+        outdoor_airflow_rate:int|float,
+        availability:Schedule,
+        ) -> list[IdfObject]:
+
+        name = self.idf_get_objname(zone)
+        if self.airflow_type == "constant":
+            return [IdfObject("Fan:ConstantVolume", {
+                "Name": f"Fan_for_{name}",
+                "Availability Schedule Name": availability.name,
+                "Fan Total Efficiency": self.fan_efficiency,
+                "Pressure Rise": self.fan_pressure,
+                "Maximum Flow Rate": supply_airflow_rate,
+                "Motor Efficiency": self.motor_efficiency,
+                "Air Inlet Node Name": f"{name} HeatingCoil2Fan Air MiddleNode",
+                "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
+            })]
+
+        minimum_ratio = max(0.5, outdoor_airflow_rate / supply_airflow_rate)
+        fields = {
+            "Name": f"Fan_for_{name}",
+            "Availability Schedule Name": availability.name,
+            "Air Inlet Node Name": f"{name} HeatingCoil2Fan Air MiddleNode",
+            "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
+            "Design Maximum Air Flow Rate": supply_airflow_rate,
+            "Speed Control Method": "Discrete",
+            "Electric Power Minimum Flow Rate Fraction": 0,
+            "Design Pressure Rise": self.fan_pressure,
+            "Motor Efficiency": self.motor_efficiency,
+            "Motor In Air Stream Fraction": 1,
+            "Design Electric Power Consumption": "autosize",
+            "Design Power Sizing Method": "TotalEfficiencyAndPressure",
+            "Fan Total Efficiency": self.fan_efficiency,
+        }
+        ratios = (
+            (1.0,)
+            if minimum_ratio == 1
+            else (minimum_ratio, (minimum_ratio + 1) / 2, 1.0)
+        )
+        fields["Number of Speeds"] = len(ratios)
+        for speed, ratio in enumerate(ratios, start=1):
+            fields[f"Speed {speed} Flow Fraction"] = ratio
+            fields[f"Speed {speed} Electric Power Fraction"] = ratio ** 3
+
+        return [IdfObject("Fan:SystemModel", fields)]
+
+    def to_idf_object(self,
+        zone       :Zone,
+        for_heating:bool,
+        for_cooling:bool,
+        availability:None|Schedule=None,
+        *,
+        outdoor_airflow_rate:int|float,
+        fan_availability:Schedule,
+        outdoor_air_fraction:Schedule,
+        airflow_fraction:float=1.0,
+        ) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
+
+        if len(self.idf_get_units()) > 1:
+            raise ValueError("Convert mixed-fuel AHUs through SupplyGroup.")
+
+        if availability is None:
+            availability = zone.profile.hvac_availability
+        if availability is None:
+            availability = Schedule.from_constant("ALLON", 1, type=ScheduleType.ONOFF)
+
+        supply_flow = self.idf_get_airflow_rate(zone, outdoor_airflow_rate, airflow_fraction)
+        outdoor_flow = float(outdoor_airflow_rate)
+        if outdoor_flow >= supply_flow:
+            raise ValueError(
+                "A 100% outdoor-air refrigerant AHU requires a dedicated "
+                "outdoor-air coil model and explicit performance/sizing inputs. "
+                "This VRF-based AHU supports mixed outdoor and return air."
+            )
+
+        no_load_flow = supply_flow
+        if self.airflow_type == "variable":
+            no_load_flow = max(0.5, outdoor_flow / supply_flow) * supply_flow
+
+        curve_obj = [
+            IdfObject("Curve:Cubic", [
+                f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
+                -3.90708928E-01, 2.61815024E-01, -1.30431603E-02, 1.78131746E-04,
+                0.0, 50, 0.5, 1.5, "Temperature", "Dimensionless",
+            ]),
+            IdfObject("Curve:Linear", [
+                f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaFlow",
+                0.8, 0.2, 0.0, 1.5
+            ]),
+            IdfObject("Curve:Cubic", [
+                f"Curve_for_{self.idf_get_objname(zone)}:CoolingCapaTemp",
+                5.04547274E-01, 2.88891279E-02, -1.08194187E-05, 1.01359395E-05,
+                0.0, 50, 0.5, 1.5, "Temperature", "Dimensionless",
+            ]),
+            IdfObject("Curve:Linear", [
+                f"Curve_for_{self.idf_get_objname(zone)}:CoolingCapaFlow",
+                0.8, 0.2, 0.0, 1.5
+            ]),
+        ]
+
+        component_obj = [
+            IdfObject("Coil:Cooling:DX:VariableRefrigerantFlow", {
+                "Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                "Availability Schedule Name": availability.name if for_cooling else "ALLOFF",
+                "Gross Rated Total Cooling Capacity": "autosize" if for_cooling else 0.1,
+                "Gross Rated Sensible Heat Ratio": 0.7,
+                "Rated Air Flow Rate": supply_flow,
+                "Coil Air Inlet Node": self.idf_get_airinletnodename(zone),
+                "Coil Air Outlet Node": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
+                "Cooling Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:CoolingCapaTemp",
+                "Cooling Capacity Modifier Curve Function of Flow Fraction Name": f"Curve_for_{self.idf_get_objname(zone)}:CoolingCapaFlow",
+            }),
+            IdfObject("Coil:Heating:DX:VariableRefrigerantFlow", {
+                "Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                "Availability Schedule": availability.name if for_heating else "ALLOFF",
+                "Gross Rated Heating Capacity": "autosize" if for_heating else 0.1,
+                "Rated Air Flow Rate": supply_flow,
+                "Coil Air Inlet Node": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
+                "Coil Air Outlet Node": f"{self.idf_get_objname(zone)} HeatingCoil2Fan Air MiddleNode",
+                "Heating Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
+                "Heating Capacity Modifier Function of Flow Fraction Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaFlow",
+            }),
+        ]
+        fan_obj = self.to_idf_fan_object(
+            zone, supply_flow, outdoor_flow, fan_availability,
+        )
+
+        fields = {
+            "Zone Terminal Unit Name": self.idf_get_objname(zone),
+            "Terminal Unit Availability Schedule": fan_availability.name,
+            "Terminal Unit Air Inlet Node Name": self.idf_get_airinletnodename(zone),
+            "Terminal Unit Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
+            "Cooling Supply Air Flow Rate"   : supply_flow,
+            "No Cooling Supply Air Flow Rate": no_load_flow,
+            "Heating Supply Air Flow Rate"   : supply_flow,
+            "No Heating Supply Air Flow Rate": no_load_flow,
+            "Cooling Outdoor Air Flow Rate": 0,
+            "Heating Outdoor Air Flow Rate": 0,
+            "No Load Outdoor Air Flow Rate": 0,
+            "Supply Air Fan Operating Mode Schedule Name": "ALLON",
+            "Supply Air Fan Placement": "DrawThrough",
+            "Supply Air Fan Object Name": f"Fan_for_{self.idf_get_objname(zone)}",
+            "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
+            "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+            "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
+            "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+        }
+        if self.airflow_type == "variable":
+            fields["Supply Air Fan Object Type"] = "Fan:SystemModel"
+        ahu_obj = [IdfObject(self.idf_objtypename, fields)]
+
+        outdoorair_obj = []
+        heatrecovery_obj = []
+        if outdoor_flow > 0:
+            outdoorair_obj = self.to_idf_outdoorair_object(
+                zone, outdoor_flow, fan_availability, outdoor_air_fraction,
+            )
+            heatrecovery_obj = self.to_idf_heatrecovery_object(
+                zone, outdoor_flow, fan_availability,
+            )
+            postprocessors = [PrimaryAirSystemAppender(self, zone)]
+        else:
+            postprocessors = [ZoneAirNodeAppender(self, zone)]
+        postprocessors.extend([
+            ZoneTerminalUnitAppender(self, zone),
+            EquipmentListAppender(self, zone),
+        ])
+
+        return (
+            curve_obj + component_obj + fan_obj + ahu_obj
+            + outdoorair_obj + heatrecovery_obj,
+            postprocessors,
+        )
+
 class Radiator(SupplySystem):
     
     def __init__(self,

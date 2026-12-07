@@ -22,6 +22,7 @@ from .hvac import (
     SupplySystem          ,
     DXIndoorUnit          ,
     FanCoilUnit           ,
+    AirHandlingUnit       ,
     Radiator              ,
     ElectricRadiator      ,
     RadiantFloor          ,

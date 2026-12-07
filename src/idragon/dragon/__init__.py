@@ -74,6 +74,8 @@ from .hvac import (
     SupplyGroup,
     DXIndoorUnit,
     FanCoilUnit,
+    HydronicAirHandlingUnit,
+    RefrigerantAirHandlingUnit,
     Radiator,
     ElectricRadiator,
     RadiantFloor,

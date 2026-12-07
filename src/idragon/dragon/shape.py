@@ -29,8 +29,9 @@ from .profile import (
     Schedule,
 )
 from .hvac import (
-    SupplySystem,
-    SupplyGroup ,
+    SupplySystem              ,
+    SupplyGroup               ,
+    RefrigerantAirHandlingUnit,
 )
 from ..constants import Unit
 
@@ -689,6 +690,15 @@ class Zone:
     def floor_area(self) -> int|float:
         return sum(surface.area for surface in self.floor_surface)
     
+    @property
+    def design_ventilation_flow(self) -> float:
+        """Design outdoor airflow based on the maximum occupant count [m3/s]."""
+
+        if not isinstance(self.profile.occupant, Schedule):
+            return 0.0
+
+        BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
+        return BASE_VENTILATION_FLOW_PER_PERSON * self.profile.occupant.max * self.floor_area
     
     """ idf-related naming rules
     """
@@ -735,6 +745,22 @@ class Zone:
                 "Design Specification Zone Air Distribution Object Name": f"DesignSpecificationZoneAirDistribution_for_{self.name}",
             }, ignore_default=False)   
         ]
+
+        if self.supply.has_air_handling_unit:
+            design_objs[0].update({
+                "Outdoor Air Method": "Flow/Zone",
+                "Outdoor Air Flow per Person": 0,
+                "Outdoor Air Flow per Zone Floor Area": 0,
+                "Outdoor Air Flow per Zone": self.design_ventilation_flow,
+                "Outdoor Air Flow Air Changes per Hour": 0,
+            })
+
+        if self.design_ventilation_flow > 0 and any(
+            isinstance(system, RefrigerantAirHandlingUnit)
+            for system in self.supply.systems
+        ):
+            # The inlet-side mixer includes primary outdoor air in coil sizing.
+            design_objs[2]["Account for Dedicated Outdoor Air System"] = "No"
         
         equipment_objs = [
             IdfObject("ZoneHVAC:EquipmentList",{
@@ -769,7 +795,49 @@ class Zone:
         
         return design_objs + equipment_objs + thermostat_objs
     
-    def to_idf_load_object(self) -> list[IdfObject]:
+    def to_idf_ventilation_object(self,
+        *,
+        include_hvac:bool=True,
+        ) -> list[IdfObject]:
+
+        # AHUs supply outdoor air in use mode; demand keeps the existing loads.
+        if (
+            include_hvac
+            and self.supply is not None
+            and self.supply.has_air_handling_unit
+        ):
+            return []
+
+        if self.profile.occupant is None:
+            return []
+
+        BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
+        ventilation_fields = {
+            "Name": f"NaturalVentilation:{self.name}",
+            "Zone or ZoneList or Space or SpaceList Name": self.name,
+            "Design Flow Rate Calculation Method": "Flow/Person",
+            "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
+        }
+
+        if self.ventilation is not None:
+            overall_efficiency = (
+                self.ventilation.heating_efficiency
+                + self.ventilation.cooling_efficiency
+            ) / 2
+            ventilation_fields.update({
+                "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON * (1-overall_efficiency),
+                "Ventilation Type": "Exhaust",
+                "Fan Pressure Rise": 50 / (1-overall_efficiency),
+                "Fan Total Efficiency": 0.85,
+            })
+
+        return [IdfObject(
+            "ZoneVentilation:DesignFlowRate",
+            ventilation_fields,
+            ignore_default=False,
+        )]    
+
+    def to_idf_load_object(self, *, include_hvac:bool=True) -> list[IdfObject]:
         
         # internal loads
         load_objs = []
@@ -835,31 +903,7 @@ class Zone:
             ]))
             
         # ventilation
-        if self.profile.occupant is not None:
-            
-            BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
-            
-            if self.ventilation is None:
-                load_objs.append(IdfObject("ZoneVentilation:DesignFlowRate",{
-                    "Name": f"NaturalVentilation:{self.name}",
-                    "Zone or ZoneList or Space or SpaceList Name": f"{self.name}",
-                    "Design Flow Rate Calculation Method": "Flow/Person",
-                    "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
-                }, ignore_default=False))
-            
-            else:
-                
-                overall_efficiency = (self.ventilation.heating_efficiency+self.ventilation.cooling_efficiency)/2
-                
-                load_objs.append(IdfObject("ZoneVentilation:DesignFlowRate",{
-                    "Name": f"NaturalVentilation:{self.name}",
-                    "Zone or ZoneList or Space or SpaceList Name": f"{self.name}",
-                    "Design Flow Rate Calculation Method": "Flow/Person",
-                    "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON * (1-overall_efficiency),
-                    "Ventilation Type": "Exhaust",
-                    "Fan Pressure Rise": 50 / (1-overall_efficiency),
-                    "Fan Total Efficiency": 0.85,
-                }, ignore_default=False))
+        load_objs.extend(self.to_idf_ventilation_object(include_hvac=include_hvac))
 
         return load_objs
         
@@ -879,7 +923,7 @@ class Zone:
         surf_objs = sum([surf.to_idf_object(self) for surf in self.surface], start=[])
         
         # loads
-        load_objs = self.to_idf_load_object()
+        load_objs = self.to_idf_load_object(include_hvac=include_hvac)
         
         # hvac (연결 가능하게 setting만)
         if include_hvac:

@@ -1890,7 +1890,203 @@ class FanCoilUnit(SupplySystem):
     def __repr__(self) -> str:
         return f"<FanCoilUnit {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
-        
+class AirHandlingUnit(SupplySystem):
+
+    def __init__(self,
+        name:str,
+        source:HotWaterLoop|ChilledWaterLoop|RefrigerantLoop,
+        airflow_type:str,
+        heating_efficiency:int|float,
+        cooling_efficiency:int|float,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.source = source
+        self.airflow_type = airflow_type
+        self.heating_efficiency = heating_efficiency
+        self.cooling_efficiency = cooling_efficiency
+
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.SUPPLY_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    """ fundamental properties
+    """
+
+    @property
+    def source(self) -> HotWaterLoop|ChilledWaterLoop|RefrigerantLoop:
+        return self.__source
+
+    @source.setter
+    @validate_type(HotWaterLoop, ChilledWaterLoop, RefrigerantLoop)
+    def source(self, value:HotWaterLoop|ChilledWaterLoop|RefrigerantLoop) -> None:
+        self.__source = value
+
+    @property
+    def airflow_type(self) -> str:
+        return self.__airflow_type
+
+    @airflow_type.setter
+    @validate_type(str)
+    @validate_enum("constant", "variable")
+    def airflow_type(self, value:str) -> None:
+        self.__airflow_type = value
+
+    @property
+    def heating_efficiency(self) -> int|float:
+        return self.__heating_efficiency
+
+    @heating_efficiency.setter
+    @validate_type(int, float)
+    @validate_range(min=0, max=1)
+    def heating_efficiency(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("heating_efficiency must be a number, not bool.")
+
+        if not math.isfinite(value):
+            raise ValueError("heating_efficiency must be finite.")
+
+        self.__heating_efficiency = value
+
+    @property
+    def cooling_efficiency(self) -> int|float:
+        return self.__cooling_efficiency
+
+    @cooling_efficiency.setter
+    @validate_type(int, float)
+    @validate_range(min=0, max=1)
+    def cooling_efficiency(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("cooling_efficiency must be a number, not bool.")
+
+        if not math.isfinite(value):
+            raise ValueError("cooling_efficiency must be finite.")
+
+        self.__cooling_efficiency = value
+
+    """ identity and equality
+    """
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    def __hash__(self) -> int:
+        return hash(self.ID)
+
+    def __eq__(self, other:AirHandlingUnit) -> bool:
+
+        # type validation
+        if not isinstance(other, type(self)):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+
+        # equal operating properties and identical source systems
+        return (self.source             is other.source            ) and\
+               (self.airflow_type       == other.airflow_type      ) and\
+               (self.heating_efficiency == other.heating_efficiency) and\
+               (self.cooling_efficiency == other.cooling_efficiency)
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input    :SimpleNamespace,
+        loop_dict:dict[str, Loop],
+        ) -> AirHandlingUnit:
+
+        required_fields = ("fan_type", "heat_recovery")
+        missing_fields = [field for field in required_fields if not hasattr(input, field)]
+        if missing_fields:
+            raise ValueError(
+                f"AirHandlingUnit {input.id!r} requires {', '.join(missing_fields)}."
+            )
+
+        if hasattr(input, "airflow_type"):
+            raise ValueError(
+                f"AirHandlingUnit {input.id!r}: use fan_type in GRM; "
+                "airflow_type is the Python API property."
+            )
+
+        if not isinstance(input.heat_recovery, bool):
+            raise TypeError(
+                f"AirHandlingUnit {input.id!r}: heat_recovery must be bool."
+            )
+
+        efficiency_fields = ("efficiency_heating", "efficiency_cooling")
+        if input.heat_recovery:
+            missing_fields = [field for field in efficiency_fields if not hasattr(input, field)]
+            if missing_fields:
+                raise ValueError(
+                    f"AirHandlingUnit {input.id!r} requires "
+                    f"{', '.join(missing_fields)} when heat_recovery is true."
+                )
+            heating_efficiency = input.efficiency_heating
+            cooling_efficiency = input.efficiency_cooling
+
+        else:
+            supplied_fields = [field for field in efficiency_fields if hasattr(input, field)]
+            if supplied_fields:
+                raise ValueError(
+                    f"AirHandlingUnit {input.id!r}: "
+                    f"{', '.join(supplied_fields)} must be omitted "
+                    "when heat_recovery is false."
+                )
+            heating_efficiency = 0
+            cooling_efficiency = 0
+
+        return AirHandlingUnit(
+            input.name,
+            loop_dict[input.source_system_id],
+            input.fan_type,
+            heating_efficiency=heating_efficiency,
+            cooling_efficiency=cooling_efficiency,
+            ID=input.id,
+        )
+
+    def to_dragon(self,
+        loop_dict:dict[str, dragon.SourceGroup],
+        ) -> dragon.HydronicAirHandlingUnit|dragon.RefrigerantAirHandlingUnit:
+
+        if isinstance(self.source, RefrigerantLoop):
+            dragon_type = dragon.RefrigerantAirHandlingUnit
+        else:
+            dragon_type = dragon.HydronicAirHandlingUnit
+
+        return dragon_type(
+            name=self.ID,
+            source=loop_dict[self.source.ID],
+            airflow_type=self.airflow_type,
+            heating_efficiency=self.heating_efficiency,
+            cooling_efficiency=self.cooling_efficiency,
+        )
+
+    """ representation
+    """
+
+    def __str__(self) -> str:
+        return (
+            f"AirHandlingUnit {self.name} (ID={self.ID}) "
+            f"with {self.airflow_type} airflow using "
+            f"{type(self.source).__name__} {self.source.name}"
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"<AirHandlingUnit {self.name} "
+            f"(ID={self.ID}) at {hex(id(self))}>"
+        )
+
 class Radiator(SupplySystem):
     
     def __init__(self,
@@ -2613,12 +2809,13 @@ class WindTurbineSystem:
 # ---------------------------------------------------------------------------- #
 
 SupplySystem.TYPE_MAPPER = {
-    "dx_indoor_unit"          : DXIndoorUnit       ,
-    "fan_coil_unit"           : FanCoilUnit           ,
-    "radiator"                : Radiator              ,
-    "electric_radiator"       : ElectricRadiator      ,
-    "radiant_floor"           : RadiantFloor          ,
-    "electric_radiant_floor"  : ElectricRadiantFloor  ,
+    "dx_indoor_unit"          : DXIndoorUnit        ,
+    "fan_coil_unit"           : FanCoilUnit         ,
+    "air_handling_unit"       : AirHandlingUnit     ,
+    "radiator"                : Radiator            ,
+    "electric_radiator"       : ElectricRadiator    ,
+    "radiant_floor"           : RadiantFloor        ,
+    "electric_radiant_floor"  : ElectricRadiantFloor,
 }
 
 SourceSystem.TYPE_MAPPER = {
