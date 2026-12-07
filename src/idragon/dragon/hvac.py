@@ -745,28 +745,20 @@ class WaterSourceHeatPump(HydronicHeatPump):
 
     @property
     def idf_heat_exchanger_objtypename(self) -> str:
-
-        return "GroundHeatExchanger:Pond"
+        return "PlantComponent:TemperatureSource"
 
     def to_idf_heat_exchanger_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         exchanger_name = f"HeatExchanger_for_{self.idf_get_objname(group, index)}"
-        flow_rate = self.idf_get_source_flow_rate(group)
-        circuit_count = max(1, math.ceil(flow_rate / (math.pi / 4 * 0.02 ** 2 * 0.5)))
 
         return [
             IdfObject(self.idf_heat_exchanger_objtypename, {
                 "Name": exchanger_name,
-                "Fluid Inlet Node Name": f"{exchanger_name} InletNode",
-                "Fluid Outlet Node Name": f"{exchanger_name} OutletNode",
-                "Pond Depth": 2,
-                "Pond Area": 100 * circuit_count,
-                "Hydronic Tubing Inside Diameter": 0.02,
-                "Hydronic Tubing Outside Diameter": 0.025,
-                "Hydronic Tubing Thermal Conductivity": 0.4,
-                "Ground Thermal Conductivity": 1,
-                "Number of Tubing Circuits": circuit_count,
-                "Length of Each Tubing Circuit": 50,
+                "Inlet Node": f"{exchanger_name} InletNode",
+                "Outlet Node": f"{exchanger_name} OutletNode",
+                "Design Volume Flow Rate": self.idf_get_source_flow_rate(group),
+                "Temperature Specification Type": "Constant",
+                "Source Temperature": 14,
             }, ignore_default=False),
         ]
 
@@ -3904,15 +3896,9 @@ class FanCoilUnit(SupplySystem):
                 }),
             ]
             
-            nonusedsource = Chiller(
+            nonusedsource = DistrictCooling(
                 f"NonUsedChiller_for_{self.idf_get_objname(zone)}",
                 1E-10,
-                1E-10,
-                "turbo",
-                OpenSingleSpeedCoolingTower(
-                    f"NonUsedCoolingTower_for_{self.idf_get_objname(zone)}",
-                    1E-10
-                )
             )
             nonusedloop_obj = nonusedsource.to_idf_object()
             
@@ -4380,15 +4366,9 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
                 }),
             ]
 
-            nonusedsource = Chiller(
+            nonusedsource = DistrictCooling(
                 f"NonUsedChiller_for_{self.idf_get_objname(zone)}",
                 1E-10,
-                1E-10,
-                "turbo",
-                OpenSingleSpeedCoolingTower(
-                    f"NonUsedCoolingTower_for_{self.idf_get_objname(zone)}",
-                    1E-10
-                )
             )
             nonusedloop_obj = nonusedsource.to_idf_object()
 
