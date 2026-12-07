@@ -730,7 +730,7 @@
                 ]
             }
         ],
-        "renewable_energy_system_assignments": [
+        "generation_system_assignments": [
             {
                 "id": "PVPN-0x000000",
                 "count": 3
@@ -1308,7 +1308,7 @@
                 }
             ]
         },
-        "renewable_energy_systems": {
+        "generation_systems": {
             "photovoltaic_panel": [
                 {
                     "id": "PVPN-0x000000",

@@ -548,7 +548,7 @@ class GreenRetrofitModel:
         }
         generator_system_dict = {
             sys_item.id: GeneratorSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
-            for sys_type, sys_list in vars(input.resources.renewable_energy_systems).items()
+            for sys_type, sys_list in vars(input.resources.generation_systems).items()
             for sys_item in sys_list
         }
         
@@ -578,7 +578,7 @@ class GreenRetrofitModel:
         # generators & hotwater system
         grm.generators = [
             generator_system_dict[assignment.id]
-            for assignment in input.building.renewable_energy_system_assignments
+            for assignment in input.building.generation_system_assignments
             for _ in range(assignment.count)
         ]
         grm.hotwater = list(

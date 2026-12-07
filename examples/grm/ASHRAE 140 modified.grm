@@ -108,7 +108,7 @@
                 ]
             }
         ],
-        "renewable_energy_system_assignments":[
+        "generation_system_assignments":[
 
         ],
         "hotwater_loop_ids":[
@@ -345,7 +345,7 @@
 
             ]
         },
-        "renewable_energy_systems": {
+        "generation_systems": {
             "photovoltaic_panel": [
 
             ],
