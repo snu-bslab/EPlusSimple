@@ -899,10 +899,56 @@ class Chiller(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "Chiller:Electric:EIR"
     
+    def to_idf_ice_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # Representative low-temperature assumptions, not manufacturer curves.
+        charging_temperature = -5
+        capacity_ratio = 0.75
+        cop_ratio = 0.70
+        condenser_temperature = 29.4
+
+        temperature_difference = group.setpoint_temperature - charging_temperature
+        if temperature_difference <= 0:
+            raise ValueError(
+                f"Non-charging temperature must be greater than {charging_temperature} in {type(self).__name__} {group.name}."
+            )
+
+        capacity_slope = (1 - capacity_ratio) / temperature_difference
+        eir_slope = (1 / cop_ratio - 1) / temperature_difference
+
+        name = self.idf_get_objname(group, index)
+
+        return [
+            IdfObject("Curve:Biquadratic", [
+                f"Curve_for_{name}:CoolingCapaTemp",
+                1 - capacity_slope * group.setpoint_temperature + 0.005 * condenser_temperature,
+                capacity_slope, 0, -0.005, 0, 0,
+                charging_temperature, 15, 10, 45, 0.1, 2,
+                "Temperature", "Temperature", "Dimensionless",
+            ], ignore_default=True),
+            IdfObject("Curve:Biquadratic", [
+                f"Curve_for_{name}:CoolingCOPTemp",
+                1 + eir_slope * group.setpoint_temperature - 0.02 * condenser_temperature,
+                -eir_slope, 0, 0.02, 0, 0,
+                charging_temperature, 15, 10, 45, 0.1, 3,
+                "Temperature", "Temperature", "Dimensionless",
+            ], ignore_default=True),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:CoolingCOPPLR",
+                0, 1, 0, 0, 1, 0, 1,
+                "Dimensionless", "Dimensionless",
+            ], ignore_default=True),
+        ]
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
-        curve_obj = self.compressor.to_idf_curve_object(self, group, index)
+        ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in group.storages)
+        curve_obj = self.to_idf_ice_curve_object(group, index) if ice_storage else self.compressor.to_idf_curve_object(self, group, index)
+        ice_properties = {
+            "Reference Leaving Chilled Water Temperature": group.setpoint_temperature,
+            "Reference Entering Condenser Fluid Temperature": 29.4,
+            "Leaving Chilled Water Lower Temperature Limit": -6,
+        } if ice_storage else {}
 
         component_obj = self.coolingtower.to_idf_object(self, group, index) + [
             IdfObject(self.idf_objtypename, {
@@ -920,6 +966,7 @@ class Chiller(SourceSystem):
                 "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
                 "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
+                **ice_properties,
             }, ignore_default=True),
         ]
 
@@ -1660,14 +1707,14 @@ class IceStorage(HeatStorageSystem):
     def idf_objtypename(self) -> str:
         return "ThermalStorage:Ice:Simple"
     
-    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def to_idf_main_object(self, group:SourceGroup, index:int, *, inlet_node_name:str|None=None) -> list[IdfObject]:
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(group, index),
                 "Ice Storage Type": "IceOnCoilInternal",
                 "Capacity": self.capacity * 0.0036,
-                "Inlet Node Name" : self.idf_get_inletnodename (group, index),
+                "Inlet Node Name" : self.idf_get_inletnodename(group, index) if inlet_node_name is None else inlet_node_name,
                 "Outlet Node Name": self.idf_get_outletnodename(group, index),
             }, ignore_default=True),
         ]
@@ -1706,7 +1753,7 @@ class ChilledWaterStorage(HeatStorageSystem):
         return f"{self.idf_get_objname(group, index)} SourceWater OutletNode"
     
     def to_idf_main_object(
-        self, group:SourceGroup, index:int
+        self, group:SourceGroup, index:int, *, inlet_node_name:str|None=None
         ) -> list[IdfObject]:
 
         height = (16 * self.volume / math.pi) ** (1 / 3)
@@ -1733,7 +1780,7 @@ class ChilledWaterStorage(HeatStorageSystem):
                 "Ambient Temperature Indicator": "Schedule",
                 "Ambient Temperature Schedule Name": f"{group.idf_loopname} StorageAmbientTemperature",
                 "Heat Gain Coefficient from Ambient Temperature": 0.3 * surface_area,
-                "Use Side Inlet Node Name": self.idf_get_inletnodename(group, index),
+                "Use Side Inlet Node Name": self.idf_get_inletnodename(group, index) if inlet_node_name is None else inlet_node_name,
                 "Use Side Outlet Node Name": self.idf_get_outletnodename(group, index),
                 "Use Side Availability Schedule Name": "ALLON",
                 "Use Side Design Flow Rate": "autosize",
@@ -1805,7 +1852,14 @@ class SourceGroup:
         return f"{self.idf_loopname} Supply Mixer"
 
     
-    def to_idf_object(self, *, constant_pump:bool=False) -> list[IdfObject]:
+    def to_idf_object(self,
+        *,
+        storage_supply:tuple=(),
+        storage_demand:tuple=(),
+        storage_setpoint:int|float|None=None,
+        ) -> list[IdfObject]:
+
+        ice_storage = isinstance(self, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in self.storages)
         
         if isinstance(self, HotWaterSourceGroup):
             fluid_name = "Water"
@@ -1835,11 +1889,14 @@ class SourceGroup:
             temperature_difference = 4
             maximum_temperature = 80
 
+        if storage_setpoint is not None:
+            setpoint_temperature = storage_setpoint
+
         if isinstance(self, SteamSourceGroup):
             pump_type = "Pump:VariableSpeed:Condensate"
             pump_flow_field = "Design Steam Volume Flow Rate"
             pump_name = f"VSDPump_for_{self.idf_objname}"
-        elif constant_pump or self.pump_type == "constant":
+        elif ice_storage or self.pump_type == "constant":
             pump_type = "Pump:ConstantSpeed"
             pump_flow_field = "Design Flow Rate"
             pump_name = f"ConstantPump_for_{self.idf_objname}"
@@ -1865,6 +1922,7 @@ class SourceGroup:
                 pump_flow_field: "autosize",
                 "Motor Efficiency": pump_efficiency,
                 "Design Power Consumption": "autosize",
+                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply else {}),
             }, ignore_default=False),
         ]
         
@@ -1882,9 +1940,9 @@ class SourceGroup:
             }, ignore_default=False),
             # demand
             IdfObject(pipe_type,{
-                "Name": f"{self.idf_loopname} Demand Inlet Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
+                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
+                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
             }, ignore_default=False),
             IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Demand Bypass Pipe",
@@ -1898,6 +1956,28 @@ class SourceGroup:
             }, ignore_default=False),
         ]
         
+        demand_inlet_type = pipe_type
+        demand_inlet_name = f"{self.idf_loopname} Demand Inlet Pipe"
+        if ice_storage:
+            demand_inlet_type = "Pump:ConstantSpeed" if self.pump_type == "constant" else "Pump:VariableSpeed"
+            demand_inlet_name = f"{self.idf_loopname} Secondary Pump"
+            demand_flow_field = "Design Flow Rate" if self.pump_type == "constant" else "Design Maximum Flow Rate"
+            components.append(IdfObject(demand_inlet_type, {
+                "Name": demand_inlet_name,
+                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
+                demand_flow_field: "autosize",
+                "Design Power Consumption": "autosize",
+                "Motor Efficiency": 0.9,
+                "Pump Control Type": "Intermittent",
+            }, ignore_default=False))
+        else:
+            non_functional_pipes.append(IdfObject(pipe_type, {
+                "Name": demand_inlet_name,
+                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
+                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
+            }, ignore_default=False))
+
         branches = [
             # supply
             IdfObject("Branch",{
@@ -1916,6 +1996,25 @@ class SourceGroup:
             }, ignore_default=False),
         ]
 
+        ice_components = []
+        if ice_storage:
+            previous_node = f"{pump_name} Water OutletNode"
+            cooling_capacity = max(
+                sum(storage.capacity for storage in self.storages) * 1000 / 10,
+                sum(system.capacity for system in self.systems if system.capacity is not None),
+            )
+            storage_flow_rate = cooling_capacity / (1040 * 3600 * 4)
+            for index, storage in enumerate(self.storages):
+                name = storage.idf_get_objname(self, index)
+                outlet_node = storage.idf_get_outletnodename(self, index)
+                components += storage.to_idf_main_object(self, index, inlet_node_name=previous_node)
+                branches[0][f"Component {index+2} Object Type"] = storage.idf_objtypename
+                branches[0][f"Component {index+2} Name"] = name
+                branches[0][f"Component {index+2} Inlet Node Name"] = previous_node
+                branches[0][f"Component {index+2} Outlet Node Name"] = outlet_node
+                ice_components.append((storage.idf_objtypename, name, previous_node, outlet_node, storage_flow_rate, "Dual"))
+                previous_node = outlet_node
+
         main_branch_names = []
         for index, system in enumerate(self.systems):
             branch_name = f"{self.idf_loopname} Supply MainComponent"
@@ -1932,6 +2031,17 @@ class SourceGroup:
                 }, ignore_default=False),
             )
 
+        if storage_supply:
+            branch_name = f"{self.idf_loopname} Supply MainComponent"
+            branch = IdfObject("Branch", {"Name": branch_name}, ignore_default=True)
+            for index, (objtype, name, inlet_node, outlet_node) in enumerate(storage_supply):
+                branch[f"Component {index+1} Object Type"] = objtype
+                branch[f"Component {index+1} Name"] = name
+                branch[f"Component {index+1} Inlet Node Name"] = inlet_node
+                branch[f"Component {index+1} Outlet Node Name"] = outlet_node
+            branches.append(branch)
+            main_branch_names.append(branch_name)
+
         supply_branchlist = IdfObject("BranchList", {
             "Name": self.idf_supplybranchlistname,
             "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
@@ -1939,7 +2049,7 @@ class SourceGroup:
         }, ignore_default=False)
         for index, branch_name in enumerate(main_branch_names):
             supply_branchlist[f"Branch {index+3} Name"] = branch_name
-        supply_branchlist[f"Branch {len(self.systems)+3} Name"] = f"{self.idf_loopname} Supply Outlet"
+        supply_branchlist[f"Branch {len(main_branch_names)+3} Name"] = f"{self.idf_loopname} Supply Outlet"
 
         branches += [
             IdfObject("Branch",{
@@ -1954,8 +2064,8 @@ class SourceGroup:
             # demand
             IdfObject("Branch",{
                 "Name": f"{self.idf_loopname} Demand Inlet",
-                "Component 1 Object Type": pipe_type,
-                "Component 1 Name": f"{self.idf_loopname} Demand Inlet Pipe",
+                "Component 1 Object Type": demand_inlet_type,
+                "Component 1 Name": demand_inlet_name,
                 "Component 1 Inlet Node Name" : f"{self.idf_loopname} Demand Inlet Pipe InletNode" ,
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
             }, ignore_default=False),
@@ -1982,6 +2092,19 @@ class SourceGroup:
             }, ignore_default=False),
         ]
         
+        demand_branchlist = branches[-1]
+        for index, (objtype, name, inlet_node, outlet_node) in enumerate(storage_demand):
+            branch_name = f"{name} Charging Branch"
+            branches.append(IdfObject("Branch", {
+                "Name": branch_name,
+                "Component 1 Object Type": objtype,
+                "Component 1 Name": name,
+                "Component 1 Inlet Node Name": inlet_node,
+                "Component 1 Outlet Node Name": outlet_node,
+            }, ignore_default=True))
+            demand_branchlist[f"Branch {index+3} Name"] = branch_name
+        demand_branchlist[f"Branch {len(storage_demand)+3} Name"] = f"{self.idf_loopname} Demand Outlet"
+
         connectors = [
             # supply
             IdfObject("Connector:Splitter", {
@@ -2021,20 +2144,57 @@ class SourceGroup:
         for index, branch_name in enumerate(main_branch_names):
             connectors[0][f"Outlet Branch {index+1} Name"] = branch_name
             connectors[1][f"Inlet Branch {index+1} Name"] = branch_name
-        connectors[0][f"Outlet Branch {len(self.systems)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
-        connectors[1][f"Inlet Branch {len(self.systems)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
+        connectors[0][f"Outlet Branch {len(main_branch_names)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
+        connectors[1][f"Inlet Branch {len(main_branch_names)+1} Name"] = f"{self.idf_loopname} Supply Bypass"
         
-        loop_controls = [
-            # load distribution
-            IdfObject("PlantEquipmentList", {
-                "Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
-            IdfObject(operation_type, {
-                "Name": f"{self.idf_loopname} Operation",
-                "Load Range 1 Lower Limit":    0,
-                "Load Range 1 Upper Limit": 1E20,
-                "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
-            }, ignore_default=False),
+        for index, (_, name, _, _) in enumerate(storage_demand):
+            connectors[3][f"Outlet Branch {index+2} Name"] = f"{name} Charging Branch"
+            connectors[4][f"Inlet Branch {index+2} Name"] = f"{name} Charging Branch"
+
+        if ice_storage or storage_supply:
+            operation_type = "PlantEquipmentOperation:ComponentSetpoint"
+            operation = IdfObject(operation_type, {"Name": f"{self.idf_loopname} Operation"}, ignore_default=True)
+            operation_components = ice_components + [
+                (system.idf_get_objtypename(self), system.idf_get_objname(self, index),
+                 system.idf_get_inletnodename(self, index), system.idf_get_outletnodename(self, index), "autosize", "Cooling")
+                for index, system in enumerate(self.systems)
+            ] + [
+                (objtype, name, inlet_node, outlet_node, "autosize", "Cooling")
+                for objtype, name, inlet_node, outlet_node in storage_supply
+            ]
+            loop_controls = [operation]
+            for index, (objtype, name, inlet_node, outlet_node, flow_rate, op_type) in enumerate(operation_components):
+                operation[f"Equipment {index+1} Object Type"] = objtype
+                operation[f"Equipment {index+1} Name"] = name
+                operation[f"Demand Calculation {index+1} Node Name"] = inlet_node
+                operation[f"Component {index+1} Flow Rate"] = flow_rate
+                operation[f"Operation {index+1} Type"] = op_type
+                if objtype == "ThermalStorage:ChilledWater:Mixed":
+                    operation[f"Setpoint {index+1} Node Name"] = f"{self.idf_loopname} Supply Outlet Pipe OutletNode"
+                else:
+                    operation[f"Setpoint {index+1} Node Name"] = outlet_node
+                    schedule = "StorageSetpointTemperature" if objtype == "ThermalStorage:Ice:Simple" else "SetpointTemperature"
+                    loop_controls.append(IdfObject("SetpointManager:Scheduled", {
+                        "Name": f"{name} StorageSetpointManager",
+                        "Control Variable": "Temperature",
+                        "Schedule Name": f"{self.idf_loopname} {schedule}",
+                        "Setpoint Node or NodeList Name": outlet_node,
+                    }, ignore_default=True))
+        else:
+            loop_controls = [
+                IdfObject("PlantEquipmentList", {"Name": f"{self.idf_loopname} EquipmentList"}, ignore_default=False),
+                IdfObject(operation_type, {
+                    "Name": f"{self.idf_loopname} Operation",
+                    "Load Range 1 Lower Limit": 0,
+                    "Load Range 1 Upper Limit": 1E20,
+                    "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
+                }, ignore_default=False),
+            ]
+            for index, system in enumerate(self.systems):
+                loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_get_objtypename(self)
+                loop_controls[0][f"Equipment {index+1} Name"] = system.idf_get_objname(self, index)
+
+        loop_controls += [
             IdfObject("PlantEquipmentOperationSchemes", {
                 "Name": f"{self.idf_loopname} OperationScheme",
                 "Control Scheme 1 Object Type": operation_type,
@@ -2042,10 +2202,6 @@ class SourceGroup:
                 "Control Scheme 1 Schedule Name": "ALLON"
             }, ignore_default=False),
             # setpoint
-            IdfObject("Schedule:Constant", {
-                "Name": f"{self.idf_loopname} SetpointTemperature",
-                "Hourly Value": setpoint_temperature
-            }, ignore_default=False),
             IdfObject("SetpointManager:Scheduled", {
                 "Name":  f"{self.idf_loopname} SetpointManager",
                 "Control Variable": "Temperature",
@@ -2064,9 +2220,32 @@ class SourceGroup:
             }, ignore_default=False)
         ]
         
-        for index, system in enumerate(self.systems):
-            loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_get_objtypename(self)
-            loop_controls[0][f"Equipment {index+1} Name"] = system.idf_get_objname(self, index)
+        if ice_storage:
+            loop_controls += [
+                IdfObject("Schedule:Compact", [
+                    f"{self.idf_loopname} SetpointTemperature", None,
+                    "Through: 4/30", "For: AllDays", "Until: 24:00", setpoint_temperature,
+                    "Through: 9/30", "For: AllDays",
+                    "Until: 09:00", -5, "Until: 23:00", setpoint_temperature, "Until: 24:00", -5,
+                    "Through: 12/31", "For: AllDays", "Until: 24:00", setpoint_temperature,
+                ], ignore_default=True),
+                IdfObject("FluidProperties:GlycolConcentration", {
+                    "Name": f"{self.idf_loopname} EthyleneGlycol40Percent",
+                    "Glycol Type": "EthyleneGlycol",
+                    "Glycol Concentration": 0.4,
+                }, ignore_default=True),
+                IdfObject("SetpointManager:Scheduled", {
+                    "Name": f"{self.idf_loopname} Secondary SetpointManager",
+                    "Control Variable": "Temperature",
+                    "Schedule Name": f"{self.idf_loopname} StorageSetpointTemperature",
+                    "Setpoint Node or NodeList Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
+                }, ignore_default=True),
+            ] + self.to_idf_storage_schedule_object(setpoint_temperature)
+        else:
+            loop_controls.append(IdfObject("Schedule:Constant", {
+                "Name": f"{self.idf_loopname} SetpointTemperature",
+                "Hourly Value": setpoint_temperature,
+            }, ignore_default=False))
 
         if isinstance(self, SteamSourceGroup):
             for index, system in enumerate(self.systems):
@@ -2084,7 +2263,7 @@ class SourceGroup:
                 "Name": self.idf_loopname,
                 "Plant Equipment Operation Scheme Name": f"{self.idf_loopname} OperationScheme",
                 "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
-                "Minimum Loop Temperature":  0.1,
+                "Minimum Loop Temperature": -10 if ice_storage else 0.1,
                 "Maximum Loop Temperature": maximum_temperature,
                 "Maximum Loop Flow Rate":"autosize",
                 "Plant Side Inlet Node Name" : f"{pump_name} {fluid_name} InletNode",
@@ -2096,8 +2275,12 @@ class SourceGroup:
                 "Demand Side Branch List Name": self.idf_demandbranchlistname,
                 "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
                 "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
-                "Fluid Type": fluid_name,
-                "Load Distribution Scheme": "UniformLoad",
+                "Fluid Type": "UserDefinedFluidType" if ice_storage else fluid_name,
+                "Load Distribution Scheme": "SequentialLoad" if ice_storage else "UniformLoad",
+                **({
+                    "User Defined Fluid Type": f"{self.idf_loopname} EthyleneGlycol40Percent",
+                    "Common Pipe Simulation": "TwoWayCommonPipe",
+                } if ice_storage else {}),
             }, ignore_default=False),
             IdfObject("Sizing:Plant",{
                 "Plant or Condenser Loop Name": self.idf_loopname,
@@ -2193,6 +2376,29 @@ class ChilledWaterSourceGroup(SourceGroup):
             return DistrictCooling.SETPOINT_TEMPERATURE_DEFAULT
         return 6
     
+    def to_idf_storage_heat_exchanger_object(self,
+        name:str, inlet_node_name:str|None=None,
+        ) -> list[IdfObject]:
+
+        return [
+            IdfObject("HeatExchanger:FluidToFluid", {
+                "Name": name,
+                "Availability Schedule Name": "ALLON",
+                "Loop Demand Side Inlet Node Name": f"{name} SourceWater InletNode",
+                "Loop Demand Side Outlet Node Name": f"{name} SourceWater OutletNode",
+                "Loop Demand Side Design Flow Rate": "autosize",
+                "Loop Supply Side Inlet Node Name": f"{name} ChilledWater InletNode" if inlet_node_name is None else inlet_node_name,
+                "Loop Supply Side Outlet Node Name": f"{name} ChilledWater OutletNode",
+                "Loop Supply Side Design Flow Rate": "autosize",
+                "Heat Exchange Model Type": "Ideal",
+                "Heat Exchanger U-Factor Times Area Value": "autosize",
+                "Control Type": "CoolingSetpointModulated",
+                "Heat Exchanger Setpoint Node Name": f"{name} ChilledWater OutletNode",
+                "Minimum Temperature Difference to Activate Heat Exchanger": 0.1,
+                "Heat Transfer Metering End Use Type": "LoopToLoop",
+            }, ignore_default=True),
+        ]
+    
     def to_idf_storage_schedule_object(self, storage_temperature:int|float) -> list[IdfObject]:
 
         return [
@@ -2214,224 +2420,6 @@ class ChilledWaterSourceGroup(SourceGroup):
                 "Hourly Value": 25,
             }, ignore_default=True),
         ]
-        
-    def replace_idf_storage_supply(
-        self,
-        idf:IDF,
-        components:list[tuple[IdfObject, str, str]],
-        ) -> None:
-
-        branch_name = f"{self.idf_loopname} Supply MainComponent"
-        branch = IdfObject("Branch", {
-            "Name": branch_name,
-        }, ignore_default=True)
-
-        previous_node = None
-        for index, (component, inlet_field, outlet_field) in enumerate(components[1:-1]):
-            if previous_node is not None:
-                component[inlet_field] = previous_node
-            previous_node = component[outlet_field]
-            branch[f"Component {index+1} Object Type"] = component.idd.name
-            branch[f"Component {index+1} Name"] = component["Name"]
-            branch[f"Component {index+1} Inlet Node Name"] = component[inlet_field]
-            branch[f"Component {index+1} Outlet Node Name"] = component[outlet_field]
-
-        idf["BranchList"].pop(idf["BranchList"].names.index(self.idf_supplybranchlistname))
-        idf.append(
-            branch,
-            IdfObject("BranchList", {
-                "Name": self.idf_supplybranchlistname,
-                "Branch 1 Name": f"{self.idf_loopname} Supply Inlet",
-                "Branch 2 Name": f"{self.idf_loopname} Supply Bypass",
-                "Branch 3 Name": branch_name,
-                "Branch 4 Name": f"{self.idf_loopname} Supply Outlet",
-            }, ignore_default=True),
-        )
-        splitter = idf["Connector:Splitter"][self.idf_supplysplittername]
-        mixer = idf["Connector:Mixer"][self.idf_supplymixername]
-        splitter["Outlet Branch 1 Name"] = branch_name
-        splitter["Outlet Branch 2 Name"] = f"{self.idf_loopname} Supply Bypass"
-        mixer["Inlet Branch 1 Name"] = branch_name
-        mixer["Inlet Branch 2 Name"] = f"{self.idf_loopname} Supply Bypass"
-        
-    def replace_idf_storage_operation(
-        self,
-        idf:IDF,
-        components:list[tuple[IdfObject, str, str, str|float, str]],
-        ) -> None:
-
-        idf["PlantEquipmentList"].pop(idf["PlantEquipmentList"].names.index(f"{self.idf_loopname} EquipmentList"))
-        idf["PlantEquipmentOperation:CoolingLoad"].pop(idf["PlantEquipmentOperation:CoolingLoad"].names.index(f"{self.idf_loopname} Operation"))
-
-        operation = IdfObject("PlantEquipmentOperation:ComponentSetpoint", {
-            "Name": f"{self.idf_loopname} Operation",
-        }, ignore_default=True)
-
-        for index, (component, inlet_field, outlet_field, flow_rate, operation_type) in enumerate(components):
-            operation[f"Equipment {index+1} Object Type"] = component.idd.name
-            operation[f"Equipment {index+1} Name"] = component["Name"]
-            operation[f"Demand Calculation {index+1} Node Name"] = component[inlet_field]
-            operation[f"Setpoint {index+1} Node Name"] = component[outlet_field]
-            operation[f"Component {index+1} Flow Rate"] = flow_rate
-            operation[f"Operation {index+1} Type"] = operation_type
-
-            if component.idd.name == "ThermalStorage:ChilledWater:Mixed":
-                operation[f"Setpoint {index+1} Node Name"] = idf["PlantLoop"][self.idf_loopname]["Loop Temperature Setpoint Node Name"]
-                continue
-
-            schedule_name = f"{self.idf_loopname} SetpointTemperature"
-            if component.idd.name == "ThermalStorage:Ice:Simple":
-                schedule_name = f"{self.idf_loopname} StorageSetpointTemperature"
-            idf.append(
-                IdfObject("SetpointManager:Scheduled", {
-                    "Name": f"{component['Name']} StorageSetpointManager",
-                    "Control Variable": "Temperature",
-                    "Schedule Name": schedule_name,
-                    "Setpoint Node or NodeList Name": component[outlet_field],
-                }, ignore_default=True),
-            )
-
-        idf.append(operation)
-        scheme = idf["PlantEquipmentOperationSchemes"][f"{self.idf_loopname} OperationScheme"]
-        scheme["Control Scheme 1 Object Type"] = "PlantEquipmentOperation:ComponentSetpoint"    
-
-    def append_idf_storage_demand(
-        self,
-        idf:IDF,
-        group:SourceGroup,
-        component:IdfObject,
-        inlet_field:str,
-        outlet_field:str,
-        ) -> None:
-
-        branch_name = f"{component['Name']} Charging Branch"
-        idf.append(
-            IdfObject("Branch", {
-                "Name": branch_name,
-                "Component 1 Object Type": component.idd.name,
-                "Component 1 Name": component["Name"],
-                "Component 1 Inlet Node Name" : component[inlet_field],
-                "Component 1 Outlet Node Name": component[outlet_field],
-            }, ignore_default=True),
-        )
-
-        splitter = idf["Connector:Splitter"][group.idf_demandsplittername]
-        mixer = idf["Connector:Mixer"][group.idf_demandmixername]
-        branchlist = idf["BranchList"][group.idf_demandbranchlistname]
-        count = DemandBranchAppender.count_current_branches_connector(splitter)
-        splitter[f"Outlet Branch {count+1} Name"] = branch_name
-        mixer[f"Inlet Branch {count+1} Name"] = branch_name
-        count = DemandBranchAppender.count_current_branches_branchlist(branchlist)
-        branchlist[f"Branch {count+1} Name"] = branchlist[f"Branch {count} Name"]
-        branchlist[f"Branch {count} Name"] = branch_name
-
-    def to_idf_ice_storage_object(self,
-        setpoint_temperature:int|float|None=None,
-        ) -> list[IdfObject]:
-
-        if setpoint_temperature is None:
-            setpoint_temperature = self.setpoint_temperature
-
-        idf = IDF(ensure_validity=False, create_required=False)
-        idf.append(*super().to_idf_object(constant_pump=True))
-        idf.append(*self.to_idf_storage_schedule_object(setpoint_temperature))
-
-        branch = idf["Branch"][f"{self.idf_loopname} Supply Inlet"]
-        pump = idf[branch["Component 1 Object Type"]][branch["Component 1 Name"]]
-        pump["Pump Control Type"] = "Intermittent"
-        previous_node = pump["Outlet Node Name"]
-        operation_components = []
-
-        # This flow only sets the dispatch request. Actual ice flow follows the loop.
-        # Use the ten-hour charging window and representative glycol properties.
-        cooling_capacity = max(
-            sum(system.capacity for system in self.storages) * 1000 / 10,
-            sum(system.capacity for system in self.systems if system.capacity is not None),
-        )
-        storage_flow_rate = cooling_capacity / (1040 * 3600 * 4)
-
-        for index, system in enumerate(self.storages):
-            idf.append(*system.to_idf_main_object(self, index))
-            component = idf[system.idf_objtypename][system.idf_get_objname(self, index)]
-
-            component["Inlet Node Name"] = previous_node
-            previous_node = component["Outlet Node Name"]
-
-            branch[f"Component {index+2} Object Type"] = system.idf_objtypename
-            branch[f"Component {index+2} Name"] = component["Name"]
-            branch[f"Component {index+2} Inlet Node Name"] = component["Inlet Node Name"]
-            branch[f"Component {index+2} Outlet Node Name"] = previous_node
-
-            operation_components.append((
-                component, "Inlet Node Name", "Outlet Node Name",
-                storage_flow_rate, "Dual"
-            ))
-
-        for index, system in enumerate(self.systems):
-            component = idf[system.idf_objtypename][system.idf_get_objname(self, index)]
-            operation_components.append((
-                component, "Chilled Water Inlet Node Name",
-                "Chilled Water Outlet Node Name", "autosize", "Cooling"
-            ))
-
-        self.replace_idf_storage_operation(idf, operation_components)
-
-        idf["Schedule:Constant"].pop(idf["Schedule:Constant"].names.index(f"{self.idf_loopname} SetpointTemperature"))
-        idf.append(
-            IdfObject("Schedule:Compact", [
-                f"{self.idf_loopname} SetpointTemperature", None,
-                "Through: 4/30", "For: AllDays", "Until: 24:00", setpoint_temperature,
-                "Through: 9/30", "For: AllDays",
-                "Until: 09:00", -5,
-                "Until: 23:00", setpoint_temperature,
-                "Until: 24:00", -5,
-                "Through: 12/31", "For: AllDays", "Until: 24:00", setpoint_temperature,
-            ], ignore_default=True),
-            IdfObject("FluidProperties:GlycolConcentration", {
-                "Name": f"{self.idf_loopname} EthyleneGlycol40Percent",
-                "Glycol Type": "EthyleneGlycol",
-                "Glycol Concentration": 0.4,
-            }, ignore_default=True),
-        )
-
-        loop = idf["PlantLoop"][self.idf_loopname]
-        loop["Fluid Type"] = "UserDefinedFluidType"
-        loop["User Defined Fluid Type"] = f"{self.idf_loopname} EthyleneGlycol40Percent"
-        loop["Minimum Loop Temperature"] = -10
-        loop["Common Pipe Simulation"] = "TwoWayCommonPipe"
-        loop["Load Distribution Scheme"] = "SequentialLoad"
-        for sizing in idf["Sizing:Plant"]:
-            if sizing["Plant or Condenser Loop Name"] == self.idf_loopname:
-                sizing["Design Loop Exit Temperature"] = setpoint_temperature
-
-        demand_pipe = idf["Pipe:Adiabatic"].pop(idf["Pipe:Adiabatic"].names.index(f"{self.idf_loopname} Demand Inlet Pipe"))
-        pump_type = "Pump:ConstantSpeed" if self.pump_type == "constant" else "Pump:VariableSpeed"
-        pump_flow_field = "Design Flow Rate" if self.pump_type == "constant" else "Design Maximum Flow Rate"
-        demand_pump = IdfObject(pump_type, {
-            "Name": f"{self.idf_loopname} Secondary Pump",
-            "Inlet Node Name" : demand_pipe["Inlet Node Name"],
-            "Outlet Node Name": demand_pipe["Outlet Node Name"],
-            pump_flow_field: "autosize",
-            "Design Power Consumption": "autosize",
-            "Motor Efficiency": 0.9,
-            "Pump Control Type": "Intermittent",
-        }, ignore_default=False)
-        demand_branch = idf["Branch"][f"{self.idf_loopname} Demand Inlet"]
-        demand_branch["Component 1 Object Type"] = pump_type
-        demand_branch["Component 1 Name"] = demand_pump["Name"]
-        idf.append(
-            demand_pump,
-            IdfObject("SetpointManager:Scheduled", {
-                "Name": f"{self.idf_loopname} Secondary SetpointManager",
-                "Control Variable": "Temperature",
-                "Schedule Name": f"{self.idf_loopname} StorageSetpointTemperature",
-                "Setpoint Node or NodeList Name": loop["Demand Side Inlet Node Name"],
-            }, ignore_default=True),
-        )
-
-        self.to_idf_ice_chiller_object(idf)
-
-        return [obj for objects in idf.values() for obj in objects]
 
     def to_idf_chilled_water_storage_object(self,
         charging_group:ChilledWaterSourceGroup|None=None,
@@ -2444,183 +2432,45 @@ class ChilledWaterSourceGroup(SourceGroup):
             self.pump_type,
         )
         secondary = ChilledWaterSourceGroup(self.name, [], [], self.pump_type)
-        idf = IDF(ensure_validity=False, create_required=False)
-        idf.append(*SourceGroup.to_idf_object(secondary))
-        idf.append(*primary.to_idf_object())
-        idf.append(*self.to_idf_storage_schedule_object(self.setpoint_temperature-0.5))
+        components = self.to_idf_storage_schedule_object(self.setpoint_temperature-0.5)
+        primary_supply, primary_demand, secondary_supply = [], [], []
+        previous_node = None
+
+        for index, storage in enumerate(self.storages):
+            name = storage.idf_get_objname(self, index)
+            inlet_node = storage.idf_get_inletnodename(self, index) if previous_node is None else previous_node
+            outlet_node = storage.idf_get_outletnodename(self, index)
+            components += storage.to_idf_main_object(self, index, inlet_node_name=inlet_node)
+            secondary_supply.append((storage.idf_objtypename, name, inlet_node, outlet_node))
+            primary_demand.append((
+                storage.idf_objtypename, name,
+                storage.idf_get_sourceinletnodename(self, index),
+                storage.idf_get_sourceoutletnodename(self, index),
+            ))
+            previous_node = outlet_node
+
+        name = f"{self.idf_loopname} DirectCoolingHeatExchanger"
+        components += self.to_idf_storage_heat_exchanger_object(name, previous_node)
+        secondary_supply.append(("HeatExchanger:FluidToFluid", name, previous_node, f"{name} ChilledWater OutletNode"))
+        primary_demand.append(("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode"))
 
         if charging_group is not None:
-            idf.append(*charging_group.to_idf_ice_storage_object(self.setpoint_temperature-1.5))
-
-            heat_exchanger_name = f"{primary.idf_loopname} ChargingHeatExchanger"
-            heat_exchanger = IdfObject("HeatExchanger:FluidToFluid", {
-                "Name": heat_exchanger_name,
-                "Availability Schedule Name": "ALLON",
-                "Loop Demand Side Inlet Node Name" : f"{heat_exchanger_name} SourceWater InletNode",
-                "Loop Demand Side Outlet Node Name": f"{heat_exchanger_name} SourceWater OutletNode",
-                "Loop Demand Side Design Flow Rate": "autosize",
-                "Loop Supply Side Inlet Node Name" : f"{heat_exchanger_name} ChilledWater InletNode",
-                "Loop Supply Side Outlet Node Name": f"{heat_exchanger_name} ChilledWater OutletNode",
-                "Loop Supply Side Design Flow Rate": "autosize",
-                "Heat Exchange Model Type": "Ideal",
-                "Heat Exchanger U-Factor Times Area Value": "autosize",
-                "Control Type": "CoolingSetpointModulated",
-                "Heat Exchanger Setpoint Node Name": f"{heat_exchanger_name} ChilledWater OutletNode",
-                "Minimum Temperature Difference to Activate Heat Exchanger": 0.1,
-                "Heat Transfer Metering End Use Type": "LoopToLoop",
-            }, ignore_default=True)
-            idf.append(heat_exchanger)
-            heat_exchanger = idf["HeatExchanger:FluidToFluid"][heat_exchanger_name]
-            self.append_idf_storage_demand(idf, charging_group, heat_exchanger, "Loop Demand Side Inlet Node Name", "Loop Demand Side Outlet Node Name")
-
-            inlet_branch = idf["Branch"][f"{primary.idf_loopname} Supply Inlet"]
-            pump = idf[inlet_branch["Component 1 Object Type"]][inlet_branch["Component 1 Name"]]
-            pump["Pump Control Type"] = "Intermittent"
-            outlet_pipe = idf["Pipe:Adiabatic"][f"{primary.idf_loopname} Supply Outlet Pipe"]
-            primary.replace_idf_storage_supply(idf, [
-                (pump, "Inlet Node Name", "Outlet Node Name"),
-                (heat_exchanger, "Loop Supply Side Inlet Node Name", "Loop Supply Side Outlet Node Name"),
-                (outlet_pipe, "Inlet Node Name", "Outlet Node Name"),
-            ])
-            primary.replace_idf_storage_operation(idf, [
-                (heat_exchanger, "Loop Supply Side Inlet Node Name", "Loop Supply Side Outlet Node Name", "autosize", "Cooling"),
-            ])
-
-        idf["Schedule:Constant"][f"{self.idf_loopname} SetpointTemperature"]["Hourly Value"] = self.setpoint_temperature
-        idf["Schedule:Constant"][f"{primary.idf_loopname} SetpointTemperature"]["Hourly Value"] = self.setpoint_temperature-1
-        for sizing in idf["Sizing:Plant"]:
-            if sizing["Plant or Condenser Loop Name"] == self.idf_loopname:
-                sizing["Design Loop Exit Temperature"] = self.setpoint_temperature
-            elif sizing["Plant or Condenser Loop Name"] == primary.idf_loopname:
-                sizing["Design Loop Exit Temperature"] = self.setpoint_temperature-1
-
-        inlet_branch = idf["Branch"][f"{self.idf_loopname} Supply Inlet"]
-        pump = idf[inlet_branch["Component 1 Object Type"]][inlet_branch["Component 1 Name"]]
-        pump["Pump Control Type"] = "Intermittent"
-        components = [(pump, "Inlet Node Name", "Outlet Node Name")]
-        operation_components = []
-
-        for index, system in enumerate(self.storages):
-            idf.append(*system.to_idf_main_object(self, index))
-            component = idf[system.idf_objtypename][system.idf_get_objname(self, index)]
-            components.append((component, "Use Side Inlet Node Name", "Use Side Outlet Node Name"))
-            operation_components.append((component, "Use Side Inlet Node Name", "Use Side Outlet Node Name", "autosize", "Cooling"))
-            self.append_idf_storage_demand(idf, primary, component, "Source Side Inlet Node Name", "Source Side Outlet Node Name")
-
-        heat_exchanger_name = f"{self.idf_loopname} DirectCoolingHeatExchanger"
-        heat_exchanger = IdfObject("HeatExchanger:FluidToFluid", {
-            "Name": heat_exchanger_name,
-            "Availability Schedule Name": "ALLON",
-            "Loop Demand Side Inlet Node Name" : f"{heat_exchanger_name} SourceWater InletNode",
-            "Loop Demand Side Outlet Node Name": f"{heat_exchanger_name} SourceWater OutletNode",
-            "Loop Demand Side Design Flow Rate": "autosize",
-            "Loop Supply Side Inlet Node Name" : f"{heat_exchanger_name} ChilledWater InletNode",
-            "Loop Supply Side Outlet Node Name": f"{heat_exchanger_name} ChilledWater OutletNode",
-            "Loop Supply Side Design Flow Rate": "autosize",
-            "Heat Exchange Model Type": "Ideal",
-            "Heat Exchanger U-Factor Times Area Value": "autosize",
-            "Control Type": "CoolingSetpointModulated",
-            "Heat Exchanger Setpoint Node Name": f"{heat_exchanger_name} ChilledWater OutletNode",
-            "Minimum Temperature Difference to Activate Heat Exchanger": 0.1,
-            "Heat Transfer Metering End Use Type": "LoopToLoop",
-        }, ignore_default=True)
-        idf.append(heat_exchanger)
-        heat_exchanger = idf["HeatExchanger:FluidToFluid"][heat_exchanger_name]
-        self.append_idf_storage_demand(idf, primary, heat_exchanger, "Loop Demand Side Inlet Node Name", "Loop Demand Side Outlet Node Name")
-        components.append((heat_exchanger, "Loop Supply Side Inlet Node Name", "Loop Supply Side Outlet Node Name"))
-        operation_components.append((heat_exchanger, "Loop Supply Side Inlet Node Name", "Loop Supply Side Outlet Node Name", "autosize", "Cooling"))
-
-        outlet_pipe = idf["Pipe:Adiabatic"][f"{self.idf_loopname} Supply Outlet Pipe"]
-        components.append((outlet_pipe, "Inlet Node Name", "Outlet Node Name"))
-        self.replace_idf_storage_supply(idf, components)
-        self.replace_idf_storage_operation(idf, operation_components)
-
-        return [obj for objects in idf.values() for obj in objects]
-
-    def to_idf_ice_chiller_object(self, idf:IDF) -> None:
-
-        # Representative low-temperature assumptions, not manufacturer curves.
-        charging_temperature = -5
-        capacity_ratio = 0.75
-        cop_ratio = 0.70
-        condenser_temperature = 29.4
-
-        temperature_difference = self.setpoint_temperature - charging_temperature
-        if temperature_difference <= 0:
-            raise ValueError(
-                f"Non-charging temperature must be greater than {charging_temperature} in {type(self).__name__} {self.name}."
+            name = f"{primary.idf_loopname} ChargingHeatExchanger"
+            components += self.to_idf_storage_heat_exchanger_object(name)
+            primary_supply.append(("HeatExchanger:FluidToFluid", name, f"{name} ChilledWater InletNode", f"{name} ChilledWater OutletNode"))
+            components += SourceGroup.to_idf_object(
+                charging_group,
+                storage_demand=[("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode")],
+                storage_setpoint=self.setpoint_temperature-1.5,
             )
 
-        capacity_slope = (1 - capacity_ratio) / temperature_difference
-        eir_slope = (1 / cop_ratio - 1) / temperature_difference
-
-        for index, system in enumerate(self.systems):
-
-            component_name = system.idf_get_objname(self, index)
-            capacity_curve_name = f"Curve_for_{component_name}:StorageCoolingCapaTemp"
-            eir_curve_name = f"Curve_for_{component_name}:StorageCoolingEIRTemp"
-            partload_curve_name = f"Curve_for_{component_name}:StorageCoolingEIRPLR"
-
-            idf.append(
-                IdfObject("Curve:Biquadratic", {
-                    "Name": capacity_curve_name,
-                    "Coefficient1 Constant": 1 - capacity_slope * self.setpoint_temperature + 0.005 * condenser_temperature,
-                    "Coefficient2 x": capacity_slope,
-                    "Coefficient3 x**2": 0,
-                    "Coefficient4 y": -0.005,
-                    "Coefficient5 y**2": 0,
-                    "Coefficient6 x*y": 0,
-                    "Minimum Value of x": charging_temperature,
-                    "Maximum Value of x": 15,
-                    "Minimum Value of y": 10,
-                    "Maximum Value of y": 45,
-                    "Minimum Curve Output": 0.1,
-                    "Maximum Curve Output": 2,
-                    "Input Unit Type for X": "Temperature",
-                    "Input Unit Type for Y": "Temperature",
-                    "Output Unit Type": "Dimensionless",
-                }, ignore_default=True),
-                IdfObject("Curve:Biquadratic", {
-                    "Name": eir_curve_name,
-                    "Coefficient1 Constant": 1 + eir_slope * self.setpoint_temperature - 0.02 * condenser_temperature,
-                    "Coefficient2 x": -eir_slope,
-                    "Coefficient3 x**2": 0,
-                    "Coefficient4 y": 0.02,
-                    "Coefficient5 y**2": 0,
-                    "Coefficient6 x*y": 0,
-                    "Minimum Value of x": charging_temperature,
-                    "Maximum Value of x": 15,
-                    "Minimum Value of y": 10,
-                    "Maximum Value of y": 45,
-                    "Minimum Curve Output": 0.1,
-                    "Maximum Curve Output": 3,
-                    "Input Unit Type for X": "Temperature",
-                    "Input Unit Type for Y": "Temperature",
-                    "Output Unit Type": "Dimensionless",
-                }, ignore_default=True),
-                IdfObject("Curve:Quadratic", {
-                    "Name": partload_curve_name,
-                    "Coefficient1 Constant": 0,
-                    "Coefficient2 x": 1,
-                    "Coefficient3 x**2": 0,
-                    "Minimum Value of x": 0,
-                    "Maximum Value of x": 1,
-                    "Minimum Curve Output": 0,
-                    "Maximum Curve Output": 1,
-                    "Input Unit Type for X": "Dimensionless",
-                    "Output Unit Type": "Dimensionless",
-                }, ignore_default=True),
-            )
-
-            component = idf[system.idf_objtypename][component_name]
-            component["Reference Leaving Chilled Water Temperature"] = self.setpoint_temperature
-            component["Reference Entering Condenser Fluid Temperature"] = condenser_temperature
-            component["Leaving Chilled Water Lower Temperature Limit"] = charging_temperature - 1
-            component["Cooling Capacity Function of Temperature Curve Name"] = capacity_curve_name
-            component["Electric Input to Cooling Output Ratio Function of Temperature Curve Name"] = eir_curve_name
-            component["Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name"] = partload_curve_name
-
-        return
+        return components + SourceGroup.to_idf_object(
+            primary, storage_supply=primary_supply, storage_demand=primary_demand,
+            storage_setpoint=self.setpoint_temperature-1,
+        ) + SourceGroup.to_idf_object(
+            secondary, storage_supply=secondary_supply,
+            storage_setpoint=self.setpoint_temperature,
+        )
 
     def to_idf_mixed_storage_object(self) -> list[IdfObject]:
 
@@ -2644,43 +2494,16 @@ class ChilledWaterSourceGroup(SourceGroup):
         if not self.storages:
             return super().to_idf_object()
 
-        if not self.systems:
-            raise ValueError(
-                "A chilled water source group with storage requires a source system."
-            )
+        has_ice = any(isinstance(storage, IceStorage) for storage in self.storages)
+        has_water = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
 
-        if not all(isinstance(system, (IceStorage, ChilledWaterStorage)) for system in self.storages):
-            raise TypeError(
-                "A source group supports only ice storage and chilled water storage."
-            )
+        if has_ice and not all(isinstance(system, Chiller) for system in self.systems):
+            raise ValueError("Ice storage requires electric chillers.")
 
-        ice_count = sum(isinstance(system, IceStorage) for system in self.storages)
-        water_count = sum(isinstance(system, ChilledWaterStorage) for system in self.storages)
-
-        if ice_count:
-            if not all(isinstance(system, Chiller) for system in self.systems):
-                raise ValueError(
-                    "Ice storage requires electric chillers with the ice charging preset."
-                )
-            if ice_count + len(self.systems) > 10:
-                raise ValueError(
-                    "Ice storage and chillers cannot exceed 10 components in one source group."
-                )
-
-        if water_count:
-            if water_count > 9:
-                raise ValueError(
-                    "Chilled water storage cannot exceed 9 components in one source group."
-                )
-            if not 2 < self.setpoint_temperature <= 9:
-                raise ValueError(
-                    "Chilled water storage requires a supply setpoint above 2 C and at most 9 C with autosized source flow."
-                )
-
-        if ice_count and water_count:
+        if has_ice and has_water:
             return self.to_idf_mixed_storage_object()
-        if ice_count:
-            return self.to_idf_ice_storage_object()
+        if has_ice:
+            return super().to_idf_object()
         return self.to_idf_chilled_water_storage_object()
     
 
