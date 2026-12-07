@@ -5556,6 +5556,24 @@ class WindTurbine(Generator):
 
 class FuelCell(Generator):
     
+    # reference conditions
+    REFERENCE_AIR_TEMPERATURE    = 15.0    # C
+    REFERENCE_AIR_HUMIDITY_RATIO = 0.00638 # kgWater/kgDryAir
+    REFERENCE_ELEVATION          = 0.0     # m
+    
+    # operation assumptions
+    MINIMUM_FULL_LOAD_POWER = 0.0 # W
+    MINIMUM_PART_LOAD_RATIO = 0.0
+    MAXIMUM_PART_LOAD_RATIO = 1.0
+    STANDBY_POWER           = 0.0 # W
+    ANCILLARY_POWER         = 0.0 # W, net AC performance inputs
+    
+    # performance curve ranges
+    MINIMUM_CURVE_TEMPERATURE = -100.0 # C
+    MAXIMUM_CURVE_TEMPERATURE = 100.0  # C
+    MINIMUM_CURVE_ELEVATION   = -500.0 # m
+    MAXIMUM_CURVE_ELEVATION   = 10000.0 # m
+    
     def __init__(self,
         name:str,
         capacity                :int|float, # W, net AC
@@ -5651,10 +5669,10 @@ class FuelCell(Generator):
                 "Coefficient4 y": 0,
                 "Coefficient5 y**2": 0,
                 "Coefficient6 x*y": 0,
-                "Minimum Value of x": -100,
-                "Maximum Value of x": 100,
-                "Minimum Value of y": -500,
-                "Maximum Value of y": 10000,
+                "Minimum Value of x": self.MINIMUM_CURVE_TEMPERATURE,
+                "Maximum Value of x": self.MAXIMUM_CURVE_TEMPERATURE,
+                "Minimum Value of y": self.MINIMUM_CURVE_ELEVATION,
+                "Maximum Value of y": self.MAXIMUM_CURVE_ELEVATION,
                 "Input Unit Type for X": "Temperature",
                 "Input Unit Type for Y": "Distance",
                 "Output Unit Type": "Dimensionless",
@@ -5664,8 +5682,8 @@ class FuelCell(Generator):
                 "Coefficient1 Constant": 1,
                 "Coefficient2 x": 0,
                 "Coefficient3 x**2": 0,
-                "Minimum Value of x": -100,
-                "Maximum Value of x": 100,
+                "Minimum Value of x": self.MINIMUM_CURVE_TEMPERATURE,
+                "Maximum Value of x": self.MAXIMUM_CURVE_TEMPERATURE,
                 "Input Unit Type for X": "Temperature",
                 "Output Unit Type": "Dimensionless",
             }, ignore_default=True),
@@ -5674,8 +5692,8 @@ class FuelCell(Generator):
                 "Coefficient1 Constant": 1,
                 "Coefficient2 x": 0,
                 "Coefficient3 x**2": 0,
-                "Minimum Value of x": 0,
-                "Maximum Value of x": 1,
+                "Minimum Value of x": self.MINIMUM_PART_LOAD_RATIO,
+                "Maximum Value of x": self.MAXIMUM_PART_LOAD_RATIO,
                 "Input Unit Type for X": "Dimensionless",
                 "Output Unit Type": "Dimensionless",
             }, ignore_default=True),
@@ -5687,23 +5705,22 @@ class FuelCell(Generator):
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_objname,
                 "Reference Electrical Power Output": self.capacity,
-                "Minimum Full Load Electrical Power Output": 0,
+                "Minimum Full Load Electrical Power Output": self.MINIMUM_FULL_LOAD_POWER,
                 "Maximum Full Load Electrical Power Output": self.capacity,
                 "Reference Electrical Efficiency Using Lower Heating Value": self.electric_efficiency,
-                "Reference Combustion Air Inlet Temperature": 15,
-                "Reference Combustion Air Inlet Humidity Ratio": 0.00638,
-                "Reference Elevation": 0,
+                "Reference Combustion Air Inlet Temperature": self.REFERENCE_AIR_TEMPERATURE,
+                "Reference Combustion Air Inlet Humidity Ratio": self.REFERENCE_AIR_HUMIDITY_RATIO,
+                "Reference Elevation": self.REFERENCE_ELEVATION,
                 "Electrical Power Function of Temperature and Elevation Curve Name": f"PowerCurve4{self.idf_objname}",
                 "Electrical Efficiency Function of Temperature Curve Name": f"EfficiencyTemperatureCurve4{self.idf_objname}",
                 "Electrical Efficiency Function of Part Load Ratio Curve Name": f"EfficiencyPLRCurve4{self.idf_objname}",
                 "Fuel Type": "NaturalGas",
-                "Fuel Higher Heating Value": 50000,
-                "Fuel Lower Heating Value": 45450,
-                "Standby Power": 0,
-                "Ancillary Power": 0,
+                "Fuel Higher Heating Value": THERMAL.NATURALGAS_HIGHER_HEATING_VALUE * Unit.MJ2KJ,
+                "Fuel Lower Heating Value": THERMAL.NATURALGAS_LOWER_HEATING_VALUE * Unit.MJ2KJ,
+                "Standby Power": self.STANDBY_POWER,
+                "Ancillary Power": self.ANCILLARY_POWER,
             }, ignore_default=True),
         ]
-    
     def to_idf_output_object(self) -> list[IdfObject]:
         
         ems_name = self.idf_get_emsname(self.idf_objname)

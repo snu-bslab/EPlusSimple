@@ -55,6 +55,9 @@ class Unit(float, Enum):
     
     # power
     W2KW = 1/1000
+
+    # energy
+    MJ2KJ = 1000
     
     # volume
     L2M3 = 1/1000
@@ -64,6 +67,10 @@ class THERMAL(float, Enum):
     PEOPLE_ACTIVITY_LEVEL = 107 # W/m2K
     WATER_DENSITY         = 1000 # kg/m3
     WATER_SPECIFIC_HEAT   = 4186 # J/kgK
+    
+    # natural gas: Energy Act Enforcement Rule, Annex (2022-11-21)
+    NATURALGAS_HIGHER_HEATING_VALUE = 54.7 # MJ/kg
+    NATURALGAS_LOWER_HEATING_VALUE  = 49.4 # MJ/kg
     
 # ---------------------------------------------------------------------------- #
 #                                  CONVENTIONS                                 #
