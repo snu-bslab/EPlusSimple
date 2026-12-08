@@ -5901,6 +5901,7 @@ class FuelCell(Generator):
                 "Ancillary Power": self.ANCILLARY_POWER,
             }, ignore_default=True),
         ]
+        
     def to_idf_output_object(self) -> list[IdfObject]:
         
         ems_name = self.idf_get_emsname(self.idf_objname)
@@ -5934,8 +5935,8 @@ class FuelCell(Generator):
             ]),
         ]
     
-    def to_idf_object(self) -> list[IdfObject]:
-        
+    def to_idf_object(self, demand_meter:str|None=None) -> list[IdfObject]:
+
         demand_objs = [
             IdfObject("ElectricLoadCenter:Generators", [
                 f"Generator4{self.idf_objname}",
@@ -5944,14 +5945,16 @@ class FuelCell(Generator):
                 self.capacity,
                 "ALLON",
             ], ignore_default=True),
+
             IdfObject("ElectricLoadCenter:Distribution", {
                 "Name": f"Distribution4{self.idf_objname}",
                 "Generator List Name": f"Generator4{self.idf_objname}",
-                "Generator Operation Scheme Type": "TrackElectrical",
+                "Generator Operation Scheme Type": "TrackElectrical" if demand_meter is None else "TrackMeter",
+                "Generator Track Meter Scheme Meter Name": demand_meter,
                 "Electrical Buss Type": "AlternatingCurrent",
             }, ignore_default=True),
         ]
-        
+
         return (
             self.to_idf_curve_object()
             + self.to_idf_main_object()

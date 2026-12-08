@@ -9,7 +9,7 @@ import re
 from idragon.imugi import IDD, IddObject
 from idragon.common import Setting
 
-HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-ahu-mechanical-r5'
+HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-ahu-mechanical-r6'
 
 DEFAULT_CAPACITIES = {
     'ZoneTerminalUnitList': 1200,
@@ -22,6 +22,7 @@ DEFAULT_CAPACITIES = {
     'OutdoorAir:NodeList': 600,
     'Schedule:Compact': 600,
     'Meter:Custom': 1200,
+    'Meter:CustomDecrement': 1200,
     'EnergyManagementSystem:Program': 256,
 }
 

@@ -308,6 +308,32 @@ class EnergyModel:
             table.extend([meter, "SumOrAverage"])
         
         idf["Output:Table:Monthly"].append(table)
+        
+    @staticmethod
+    def add_fuel_cell_demand_meter(
+        idf:IDF,
+        system:FuelCell,
+        previous_systems:list[FuelCell],
+        ) -> str:
+
+        meter = f"Demand4{system.idf_objname}"
+        fields = [meter, "Electricity", "Electricity:Facility"]
+
+        for object_type, source_meter in (
+            ("Generator:Photovoltaic", "Photovoltaic:ElectricityProduced"),
+            ("Generator:WindTurbine", "WindTurbine:ElectricityProduced"),
+            ("ElectricLoadCenter:Storage:Simple", "ElectricStorage:ElectricityProduced"),
+            ("ElectricLoadCenter:Inverter:Simple", "PowerConversion:ElectricityProduced"),
+        ):
+            if idf[object_type]:
+                fields.extend([None, source_meter])
+
+        for previous_system in previous_systems:
+            fields.extend(previous_system.idf_outputvariables["electricity"])
+
+        idf["Meter:CustomDecrement"].append(fields)
+
+        return meter
     
     @staticmethod
     def add_absorption_chiller_outputs(idf:IDF) -> None:
@@ -453,18 +479,8 @@ class EnergyModel:
                 idf.append(*generator.to_idf_object())
 
         if mode == "use":
-            fuel_cells = [
-                generator
-                for generator in self.generators
-                if isinstance(generator, FuelCell)
-            ]
 
-            for fuel_cell in fuel_cells:
-                idf.append(*fuel_cell.to_idf_object())
-
-            EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
-
-            # storage follows all generators
+            # storage follows PV and wind, before fuel cells
             storage_systems = [
                 generator
                 for generator in self.generators
@@ -477,6 +493,23 @@ class EnergyModel:
                     storage_systems,
                 )
                 idf.append(*storage.to_idf_object())
+
+            # fuel cells supply the remaining demand after storage
+            fuel_cells = [
+                generator
+                for generator in self.generators
+                if isinstance(generator, FuelCell)
+            ]
+
+            for index, fuel_cell in enumerate(fuel_cells):
+                demand_meter = None
+
+                if storage_systems:
+                    demand_meter = EnergyModel.add_fuel_cell_demand_meter(idf, fuel_cell, fuel_cells[:index])
+
+                idf.append(*fuel_cell.to_idf_object(demand_meter=demand_meter))
+
+            EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
 
         check_idf(idf)
         return idf
