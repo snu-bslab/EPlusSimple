@@ -1,6 +1,34 @@
 
 \chapter{버전별 변경사항}
 
+\newversionsection{0.9.0}{2026-12-08}{
+    \begin{itemize}
+        \item 온수·증기·냉수·냉매 루프 입력 추가. \texttt{resources}.\texttt{loops}에 생산설비 ID와 설치 대수를 지정하여 여러 대의 열원을 하나의 루프에 배치하고, 여러 존의 공급설비가 같은 루프를 공유하도록 지원. 온수, 냉수 루프는 정속펌프와 변속펌프 중 선택 가능.
+        \item 냉온수 생산dl 가능한 공기열(\texttt{air\_source\_heatpump}), 수열(\texttt{water\_source\_heatpump}), 지열(\texttt{ground\_source\_heatpump}) 히트펌프를 생산설비로 추가 (연료는 전기로 고정됨). 온수 루프에서는 난방, 냉수 루프에서는 냉방에 사용.
+        \item 외기를 도입하는 공조기(\texttt{air\_handling\_unit}) 추가. 온수, 냉수, 냉매 루프 중 하나에 연결하며, 정풍량, 변풍량과 열회수 여부를 선택하고 난방, 냉방 열회수효율을 각각 입력하도록 지원.
+        \item 냉수 루프에 빙축열(\texttt{ice}, kWh)과 수축열(\texttt{chilled\_water}) 추가. 축열조를 ID와 대수로 배치하며 두 형식을 혼합하여 사용 가능.
+        \item 전기냉동기에 공랭식 추가. GRM의 \texttt{condensor\_type}에 \texttt{air}(공랭식) 또는 \texttt{water}(수랭식, 기존과 같이 냉각탑 적용)를 지정하며, 냉각탑 형식, 제어방법, 용량은 수랭식에만 입력.
+        \item 흡수식 냉동기의 열원에 지역난방(\texttt{district\_heating}) 추가.
+        \item 전기저장장치(\texttt{electric\_storage\_system}) 추가. 저장용량(Wh)과 정격 충·방전출력(W)을 입력하며, 여러 장치를 배치하면 용량과 출력을 합산. 건물의 잉여 발전전력을 충전하고 전력이 부족한 시간에 방전.
+        \item 전기부하를 추종하는 천연가스 연료전지(\texttt{fuel\_cell}) 추가. 전기저장장치와 함께 설치하면 태양광, 풍력 발전과 저장장치 방전 후 남은 전력수요를 공급. 가스 소비량은 GRR의 발전 항목에 음수로 반영하고, 회수열은 급탕 요구량에서 차감한 뒤 급탕 소요량을 계산.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 공급설비의 \texttt{source\_system\_}id}가 생산설비 ID 대신 루프 ID를 참조하도록 변경. 기존 냉매식 히트펌프의 생산설비 종류명을 \texttt{heatpump}에서 \texttt{dx\_heatpump}로 변경.
+        \item 건물의 급탕 열원 입력을 \texttt{hotwater\_source\_system\_ids}에서 \texttt{hotwater\_loop\_ids}로 변경. 지정한 온수 루프의 생산설비에 급탕부하를 배분하며, 냉온수 히트펌프를 급탕에 사용하는 경우 난방 COP로 전력사용량을 계산.
+        \item 공조기가 있는 존의 에너지사용량 계산에서는 재실 스케줄에 따라 공조기로 외기를 공급하도록 변경. 같은 존에 공조기가 여러 대이면 외기량을 균등 배분하고, 별도 존 환기설비의 효과가 중복 적용되지 않도록 처리. 에너지요구량 계산은 기존 존 환기 방식을 유지.
+        \item GRM의 \texttt{resources}.\texttt{renewable\_energy\_systems}를 \texttt{resources}.\texttt{generation\_systems}로, 건물의 \texttt{renewable\_energy\_system\_assignments}를 \texttt{generation\_system\_assignments}로 변경. 태양광·풍력·연료전지·전기저장장치를 같은 목록에서 배치.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item GRR의 순환 에너지사용량(\texttt{circulation})에 냉각탑 등 방열설비의 소비전력이 누락되던 문제 수정.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 흡수식 냉동기의 \texttt{fuel\_type} 선택지에서 전기와 바이오매스를 제거. 직화식은 천연가스, LPG, 난방유를, 온수식은 지역난방을 선택 가능.
+    \end{itemize}
+}
+
 \newversionsection{0.8.3}{2026-12-04}{
     \par -
 }{
