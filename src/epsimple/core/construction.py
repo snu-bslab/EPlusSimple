@@ -341,7 +341,7 @@ class SurfaceConstruction:
         ID:str|None=None
         ) -> SurfaceConstruction:
         
-        """ create simple (two-layer) construction given U-value
+        """ create simple (three-layers) construction given U-value
             * if given U is too large not to use insulation, concrete thickness could be adjusted
             * layers: inside-concrete-insulation-outside
         

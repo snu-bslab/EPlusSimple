@@ -954,29 +954,29 @@
                 {
                     "id": "SUPL-0x000000",
                     "name": "실내기-실",
-                    "source_system_id": "LOOP-0x000006"
+                    "loop_id": "LOOP-0x000006"
                 }
             ],
             "fan_coil_unit": [
                 {
                     "id": "SUPL-0x000001",
                     "name": "냉방용FCU",
-                    "source_system_id": "LOOP-0x000003"
+                    "loop_id": "LOOP-0x000003"
                 },
                 {
                     "id": "SUPL-0x000002",
                     "name": "HP 냉방 FCU",
-                    "source_system_id": "LOOP-0x000004"
+                    "loop_id": "LOOP-0x000004"
                 },
                 {
                     "id": "SUPL-0x000003",
                     "name": "지역냉방 FCU",
-                    "source_system_id": "LOOP-0x000005"
+                    "loop_id": "LOOP-0x000005"
                 },
                 {
                     "id": "SUPL-0x000004",
                     "name": "온수 FCU",
-                    "source_system_id": "LOOP-0x000000"
+                    "loop_id": "LOOP-0x000000"
                 }
             ],
             "air_handling_unit": [
@@ -987,21 +987,21 @@
                     "heat_recovery": true,
                     "efficiency_heating": 0.8,
                     "efficiency_cooling": 0.7,
-                    "source_system_id": "LOOP-0x000006"
+                    "loop_id": "LOOP-0x000006"
                 },
                 {
                     "id": "SUPL-0x000006",
                     "name": "냉온수식 공조기 (온수부분)",
                     "fan_type": "variable",
                     "heat_recovery": false,
-                    "source_system_id": "LOOP-0x000000"
+                    "loop_id": "LOOP-0x000000"
                 },
                 {
                     "id": "SUPL-0x000007",
                     "name": "냉온수식 공조기 (냉수부분)",
                     "fan_type": "variable",
                     "heat_recovery": false,
-                    "source_system_id": "LOOP-0x000003"
+                    "loop_id": "LOOP-0x000003"
                 },
                 {
                     "id": "SUPL-0x000008",
@@ -1010,19 +1010,19 @@
                     "heat_recovery": true,
                     "efficiency_heating": 0.75,
                     "efficiency_cooling": 0.65,
-                    "source_system_id": "LOOP-0x000004"
+                    "loop_id": "LOOP-0x000004"
                 }
             ],
             "radiator": [
                 {
                     "id": "SUPL-0x000009",
                     "name": "그냥 라디에이터",
-                    "source_system_id": "LOOP-0x000000"
+                    "loop_id": "LOOP-0x000000"
                 },
                 {
                     "id": "SUPL-0x00000a",
                     "name": "스팀 라디에이터",
-                    "source_system_id": "LOOP-0x000002"
+                    "loop_id": "LOOP-0x000002"
                 }
             ],
             "electric_radiator": [
@@ -1036,12 +1036,12 @@
                 {
                     "id": "SUPL-0x00000c",
                     "name": "바닥난방",
-                    "source_system_id": "LOOP-0x000000"
+                    "loop_id": "LOOP-0x000000"
                 },
                 {
                     "id": "SUPL-0x00000d",
                     "name": "바닥난방",
-                    "source_system_id": "LOOP-0x000001"
+                    "loop_id": "LOOP-0x000001"
                 }
             ],
             "electric_radiant_floor": [
@@ -1240,7 +1240,7 @@
                     "id": "SRCE-0x00000A",
                     "name": "공랭식 냉동기",
                     "compressor_type": "screw",
-                    "condensor_type": "air",
+                    "condenser_type": "air",
                     "cop_cooling": null,
                     "capacity_cooling": null
                 },
@@ -1248,7 +1248,7 @@
                     "id": "SRCE-0x000005",
                     "name": "수랭식 냉동기",
                     "compressor_type": "turbo",
-                    "condensor_type": "water",
+                    "condenser_type": "water",
                     "cop_cooling": null,
                     "capacity_cooling": null,
                     "coolingtower_type": "open",

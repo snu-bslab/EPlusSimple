@@ -631,7 +631,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
         if isinstance(group, HotWaterSourceGroup):
             if self.heating_cop <= 1:
                 raise ValueError(
-                    f"{type(self).__name__} '{self.name}': cop_heating must be greater than 1."
+                    f"{type(self).__name__} '{self.name}': heating_cop must be greater than 1."
                 )
             return capacity * (1 - 1 / self.heating_cop)
 
@@ -869,16 +869,16 @@ class Chiller(SourceSystem):
         compressor  :str|CompressorType ,
         coolingtower:CoolingTower|None=None,
         *,
-        condensor_type:str="water",
+        condenser_type:str="water",
         pump_efficiency:int|float=0.9,
         setpoint_temperature:int|float=6,
         ) -> None:
         
-        if condensor_type not in ("air", "water"):
-            raise ValueError("The condensor_type property must be 'air' or 'water' in Chiller.")
-        if condensor_type == "air" and coolingtower is not None:
+        if condenser_type not in ("air", "water"):
+            raise ValueError("The condenser_type property must be 'air' or 'water' in Chiller.")
+        if condenser_type == "air" and coolingtower is not None:
             raise ValueError("CoolingTower is not required for air-cooled Chiller.")
-        if condensor_type == "water" and not isinstance(coolingtower, CoolingTower):
+        if condenser_type == "water" and not isinstance(coolingtower, CoolingTower):
             raise ValueError("CoolingTower is required for water-cooled Chiller.")
 
         # user properties
@@ -888,7 +888,7 @@ class Chiller(SourceSystem):
         self.cop            = cop
         self.capacity       = capacity
         self.compressor     = CompressorType(compressor)
-        self.condensor_type = condensor_type
+        self.condenser_type = condenser_type
         
         # connected source
         self.coolingtower = coolingtower
@@ -933,7 +933,7 @@ class Chiller(SourceSystem):
         charging_temperature = -5
         capacity_ratio = 0.75
         cop_ratio = 0.70
-        condenser_temperature = 35 if self.condensor_type == "air" else 29.4
+        condenser_temperature = 35 if self.condenser_type == "air" else 29.4
 
         temperature_difference = group.setpoint_temperature - charging_temperature
         if temperature_difference <= 0:
@@ -974,20 +974,20 @@ class Chiller(SourceSystem):
 
         if ice_storage:
             curve_obj = self.to_idf_ice_curve_object(group, index)
-        elif self.condensor_type == "air":
+        elif self.condenser_type == "air":
             curve_obj = self.to_idf_air_curve_object(group, index)
         else:
             curve_obj = self.compressor.to_idf_curve_object(self, group, index)
 
         ice_properties = {
             "Reference Leaving Chilled Water Temperature": group.setpoint_temperature,
-            "Reference Entering Condenser Fluid Temperature": 35 if self.condensor_type == "air" else 29.4,
+            "Reference Entering Condenser Fluid Temperature": 35 if self.condenser_type == "air" else 29.4,
             "Leaving Chilled Water Lower Temperature Limit": -6,
         } if ice_storage else {}
 
-        if self.condensor_type == "air":
+        if self.condenser_type == "air":
             component_obj = []
-            condensor_properties = {
+            condenser_properties = {
                 "Reference Leaving Chilled Water Temperature": 6.67,
                 "Reference Entering Condenser Fluid Temperature": 35,
                 "Minimum Part Load Ratio": 0.15,
@@ -1003,7 +1003,7 @@ class Chiller(SourceSystem):
             }
         else:
             component_obj = self.coolingtower.to_idf_object(self, group, index)
-            condensor_properties = {
+            condenser_properties = {
                 "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
                 "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
@@ -1021,7 +1021,7 @@ class Chiller(SourceSystem):
             "Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCOPPLR",
             "Chilled Water Inlet Node Name" : f"{self.idf_get_objname(group, index)} ChilledWater InletNode" ,
             "Chilled Water Outlet Node Name": f"{self.idf_get_objname(group, index)} ChilledWater OutletNode",
-            **condensor_properties,
+            **condenser_properties,
             **ice_properties,
         }, ignore_default=True))
 
@@ -1801,14 +1801,6 @@ class DistrictHeating(SourceSystem):
     def idf_objtypename(self) -> str:
         return "DistrictHeating:Water"
     
-    @property
-    def idf_inletnodename(self) -> str:
-        return f"{self.idf_objname} Supply Outlet Pipe OutletNode"
-    
-    @property
-    def idf_outletnodename(self) -> str:
-        return f"{self.idf_objname} Demand Inlet Pipe InletNode"
-    
     def idf_get_inletnodename(self, group:SourceGroup|None=None, index:int=0) -> str:
         return f"{self.idf_get_objname(group, index)} Supply Outlet Pipe OutletNode"
     
@@ -1849,14 +1841,6 @@ class DistrictCooling(SourceSystem):
     @property
     def idf_objtypename(self) -> str:
         return "DistrictCooling"
-    
-    @property
-    def idf_inletnodename(self) -> str:
-        return f"{self.idf_objname} Supply Outlet Pipe OutletNode"
-    
-    @property
-    def idf_outletnodename(self) -> str:
-        return f"{self.idf_objname} Demand Inlet Pipe InletNode"
     
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 

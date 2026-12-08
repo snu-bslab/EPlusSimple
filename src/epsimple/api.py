@@ -218,7 +218,6 @@ class GreenRetrofitDataFormat(str, Enum):
         convertibles: tuple[str, ...]
         ) -> GreenRetrofitDataFormat:  
         
-        # Remove the empty comment or describe enum initialization
         obj = str.__new__(cls, value) 
         obj._value_ = value            
         
@@ -264,7 +263,7 @@ def convert_inputformat(
     # default output path: input path with the destination suffix
     if output_filepath is None:
         if input_filepath.endswith(f".{src.extension}"):
-            output_filepath = input_filepath.replace(src.extension, dst.extension)
+            output_filepath =str(Path(input_filepath).with_suffix(f".{dst.extension}"))
         else:
             output_filepath = f"{input_filepath}.{dst.extension}"
     

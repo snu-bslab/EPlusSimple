@@ -112,11 +112,11 @@ class DXHeatPump(SourceSystem):
         
         if value not in self.SUPPORTED_FUELS:
             raise ValueError(
-                f"Unsupported fuel type for HeatPump: {value}. "
+                f"Unsupported fuel type for DXHeatPump: {value}. "
                 f"Supported fuels are: {[str(f) for f in self.SUPPORTED_FUELS]}"
             )
         
-        self.__fuel = value
+        self.__fuel = Fuel(value)
     
     @property
     def heating_cop(self) -> int|float:
@@ -176,7 +176,7 @@ class DXHeatPump(SourceSystem):
                 f"Cannot compare {type(self)} instance with {type(other)} instance"
             )
             
-        # two packaged air conditioners are equal if fuel, COPs, and capacities are equal
+        # two direct-expansion heat pumps are equal if fuel, COPs, and capacities are equal
         return (self.fuel             == other.fuel            ) and\
                (self.heating_cop      == other.heating_cop     ) and\
                (self.cooling_cop      == other.cooling_cop     ) and\
@@ -222,13 +222,13 @@ class DXHeatPump(SourceSystem):
         cooling_cap_str = f"{self.cooling_capacity*Unit.W_TO_KW:4,.1f}kW" if self.cooling_capacity is not None else "autosize"
         
         return (
-            f"{self.fuel} HeatPump {self.name} (ID={self.ID})\n"
+            f"{self.fuel} DXHeatPump {self.name} (ID={self.ID})\n"
             f"\t- heating capacity={heating_cap_str}, COP={self.heating_cop:4.2f}\n"
             f"\t- cooling capacity={cooling_cap_str}, COP={self.cooling_cop:4.2f}"
         )
     
     def __repr__(self) -> str:
-        return f"<HeatPump {self.name} (ID={self.ID}) at {hex(id(self))}>"
+        return f"<DXHeatPump {self.name} (ID={self.ID}) at {hex(id(self))}>"
     
 
 class HydronicHeatPump(SourceSystem):
@@ -441,7 +441,7 @@ class Chiller(SourceSystem):
         capacity:int|float|None=None,
         coolingtower_capacity:int|float|None=None,
         *,
-        condensor_type:str="water",
+        condenser_type:str="water",
         ID:str|None=None,
         ) -> None:
         
@@ -449,8 +449,8 @@ class Chiller(SourceSystem):
         self.name = name
         
         # fundamental properties
-        self.condensor_type = condensor_type
-        default_cop = 3.02 if self.condensor_type == "air" else 3.0
+        self.condenser_type = condenser_type
+        default_cop = 3.02 if self.condenser_type == "air" else 3.0
         self.cop             = default_cop if cop is None else cop
         self.capacity        = None if capacity is None else capacity
         self.compressor_type = compressor_type
@@ -498,19 +498,19 @@ class Chiller(SourceSystem):
         self.__compressor_type = CompressorType(value)
     
     @property
-    def condensor_type(self) -> str:
-        return self.__condensor_type
+    def condenser_type(self) -> str:
+        return self.__condenser_type
     
-    @condensor_type.setter
+    @condenser_type.setter
     @validate_enum("air", "water")
-    def condensor_type(self, value:str) -> None:
+    def condenser_type(self, value:str) -> None:
         
         if value == "air":
             self.__coolingtower_type     = None
             self.__coolingtower_control  = None
             self.__coolingtower_capacity = None
         
-        self.__condensor_type = value
+        self.__condenser_type = value
     
     @property
     def coolingtower_type(self) -> str|None:
@@ -520,7 +520,7 @@ class Chiller(SourceSystem):
     @validate_enum(CoolingTowerType, None)
     def coolingtower_type(self, value:str|CoolingTowerType|None) -> None:
         
-        is_required = self.condensor_type == "water"
+        is_required = self.condenser_type == "water"
         
         if not is_required and (value is not None):
             raise ValueError(
@@ -543,7 +543,7 @@ class Chiller(SourceSystem):
     @validate_type(int, float, allow_none=True)
     def coolingtower_capacity(self, value:int|float|None) -> None:
         
-        if (self.condensor_type == "air") and (value is not None):
+        if (self.condenser_type == "air") and (value is not None):
             raise ValueError(
                 "The coolingtower_capacity property is not required for an air-cooled chiller"
             )
@@ -558,7 +558,7 @@ class Chiller(SourceSystem):
     @validate_enum(CoolingTowerControl, None)
     def coolingtower_control(self, value:str|CoolingTowerControl|None) -> None:
         
-        is_required = self.condensor_type == "water"
+        is_required = self.condenser_type == "water"
         
         if not is_required and (value is not None):
             raise ValueError(
@@ -594,7 +594,7 @@ class Chiller(SourceSystem):
         return (self.cop             == other.cop            ) and\
                (self.capacity        == other.capacity       ) and\
                (self.compressor_type == other.compressor_type) and\
-               (self.condensor_type  == other.condensor_type ) and\
+               (self.condenser_type  == other.condenser_type ) and\
                (self.coolingtower_type     == other.coolingtower_type    ) and\
                (self.coolingtower_capacity == other.coolingtower_capacity) and\
                (self.coolingtower_control  == other.coolingtower_control )
@@ -608,7 +608,7 @@ class Chiller(SourceSystem):
     ) -> Chiller:
         
         required_fields = (
-            "id", "name", "compressor_type", "condensor_type",
+            "id", "name", "compressor_type", "condenser_type",
             "cop_cooling", "capacity_cooling",
         )
         missing_fields = [field for field in required_fields if not hasattr(input, field)]
@@ -620,25 +620,25 @@ class Chiller(SourceSystem):
         coolingtower_fields = (
             "coolingtower_type", "coolingtower_control", "coolingtower_capacity",
         )
-        if input.condensor_type == "water":
+        if input.condenser_type == "water":
             missing_fields = [field for field in coolingtower_fields if not hasattr(input, field)]
             if missing_fields:
                 raise ValueError(
                     f"Chiller {input.id!r} requires "
-                    f"{', '.join(missing_fields)} when condensor_type is water."
+                    f"{', '.join(missing_fields)} when condenser_type is water."
                 )
         
-        elif input.condensor_type == "air":
+        elif input.condenser_type == "air":
             supplied_fields = [field for field in coolingtower_fields if hasattr(input, field)]
             if supplied_fields:
                 raise ValueError(
                     f"Chiller {input.id!r}: {', '.join(supplied_fields)} must be omitted "
-                    "when condensor_type is air."
+                    "when condenser_type is air."
                 )
         
         else:
             raise ValueError(
-                f"Invalid value {input.condensor_type!r} for condensor_type. Allowed values: air,water"
+                f"Invalid value {input.condenser_type!r} for condenser_type. Allowed values: air,water"
             )
         
         return Chiller(
@@ -649,7 +649,7 @@ class Chiller(SourceSystem):
             input.cop_cooling,
             input.capacity_cooling,
             getattr(input, "coolingtower_capacity", None),
-            condensor_type=input.condensor_type,
+            condenser_type=input.condenser_type,
             ID=input.id,
         )
     
@@ -657,7 +657,7 @@ class Chiller(SourceSystem):
         
         coolingtower = None
         
-        if self.condensor_type == "water":
+        if self.condenser_type == "water":
             coolingtower_name = f"CoolingTower_for_{self.ID}"
             
             match (self.coolingtower_type, self.coolingtower_control):
@@ -692,7 +692,7 @@ class Chiller(SourceSystem):
             self.capacity,
             CompressorType(self.compressor_type).to_dragon(),
             coolingtower,
-            condensor_type=self.condensor_type,
+            condenser_type=self.condenser_type,
         )
         
         return dragonized_chiller
@@ -707,10 +707,10 @@ class Chiller(SourceSystem):
         
         text = (
             f"Electric Chiller {self.name} (ID={self.ID})\n"
-            f"\t- capacity={chiller_cap_str}, COP={self.cop:4.2f}, condensor={self.condensor_type}"
+            f"\t- capacity={chiller_cap_str}, COP={self.cop:4.2f}, condenser={self.condenser_type}"
         )
         
-        if self.condensor_type == "water":
+        if self.condenser_type == "water":
             coolingtower_cap_str = f"{self.coolingtower_capacity*Unit.W_TO_KW:4,.1f}kW" if self.coolingtower_capacity is not None else "autosize"
             text += (
                 f"\n\t- connected cooling tower ({coolingtower_cap_str}): "
@@ -810,7 +810,7 @@ class AbsorptionChiller(SourceSystem):
                 f"Supported fuels are: {[str(f) for f in self.SUPPORTED_BOILER_FUELS]}"
             )
         
-        self.__boiler_fuel = value
+        self.__boiler_fuel = Fuel(value)
         
     """ identity and equality
     """
@@ -1909,7 +1909,7 @@ class DXIndoorUnit(SupplySystem):
 
         return DXIndoorUnit(
             input.name,
-            loop_dict[input.source_system_id],
+            loop_dict[input.loop_id],
             ID=input.id,
         )
     
@@ -1924,10 +1924,10 @@ class DXIndoorUnit(SupplySystem):
     """
     
     def __str__(self) -> str:
-        return f"AirHandlingUnit {self.name} (ID={self.ID}) using {type(self.source).__name__} {self.source.name}"
+        return f"DXIndoorUnit {self.name} (ID={self.ID}) using {type(self.source).__name__} {self.source.name}"
     
     def __repr__(self) -> str:
-        return f"<AirHandlingUnit {self.name} (ID={self.ID}) at {hex(id(self))}>"
+        return f"<DXIndoorUnit {self.name} (ID={self.ID}) at {hex(id(self))}>"
 
 
 class FanCoilUnit(SupplySystem):
@@ -1994,7 +1994,7 @@ class FanCoilUnit(SupplySystem):
 
         return FanCoilUnit(
             input.name,
-            loop_dict[input.source_system_id],
+            loop_dict[input.loop_id],
             ID=input.id,
         )
     
@@ -2171,7 +2171,7 @@ class AirHandlingUnit(SupplySystem):
 
         return AirHandlingUnit(
             input.name,
-            loop_dict[input.source_system_id],
+            loop_dict[input.loop_id],
             input.fan_type,
             heating_efficiency=heating_efficiency,
             cooling_efficiency=cooling_efficiency,
@@ -2288,7 +2288,7 @@ class Radiator(SupplySystem):
 
         return Radiator(
             input.name,
-            loop_dict[input.source_system_id],
+            loop_dict[input.loop_id],
             getattr(input, "capacity_heating", None),
             ID=input.id,
         )
@@ -2326,7 +2326,7 @@ class ElectricRadiator(SupplySystem):
         # fundamental properties
         self.capacity = None if capacity is None else capacity
         
-        # a packaged air conditioner doesn't require source system
+        # an electric radiator doesn't require source system
         self.__source = NoneSource()
         
         # set default ID if not specified
@@ -2488,7 +2488,7 @@ class RadiantFloor(SupplySystem):
 
         return RadiantFloor(
             input.name,
-            loop_dict[input.source_system_id],
+            loop_dict[input.loop_id],
             ID=input.id,
         )
 
@@ -2520,7 +2520,7 @@ class ElectricRadiantFloor(SupplySystem):
         # user property
         self.name = name
         
-        # a packaged air conditioner doesn't require source system
+        # an electric radiant floor doesn't require source system
         self.__source = NoneSource()
         
         # set default ID if not specified
@@ -2707,7 +2707,10 @@ class VentilationSystem:
     """
     
     def __str__(self) -> str:
-        return f"Ventilator (HEX) {self.name} (ID={self.ID}) with flow rate = {self.airflow_rate*Unit.M3_PER_S_TO_CMH:.1f} CMH eff_h={self.heating_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%, eff_c={self.cooling_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%"
+        
+        airflow_str = f"{self.airflow_rate*Unit.M3_PER_S_TO_CMH:.1f} CMH" if self.airflow_rate is not None else "unspecified"
+        
+        return f"Ventilator (HEX) {self.name} (ID={self.ID}) with flow rate = {airflow_str}, eff_h={self.heating_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%, eff_c={self.cooling_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%"
     
     def __repr__(self) -> str:
         return f"<VentilationSystem {self.name} (ID={self.ID}) at {hex(id(self))}>"

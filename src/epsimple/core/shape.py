@@ -155,7 +155,7 @@ class Surface:
     def boundary(self, value:str|SurfaceBoundaryCondition) -> None:        
         self.__boundary = SurfaceBoundaryCondition(value)
         
-        if value is not SurfaceBoundaryCondition.ZONE:
+        if self.__boundary is not SurfaceBoundaryCondition.ZONE:
             self.adjacent_zone = None
     
     @property
@@ -382,7 +382,7 @@ class Surface:
         
         return "\n".join([
             f"{self.type} Surface {self.name} (area={self.area:.1f}m2, ID={self.ID})",
-            f"\t-adjacent to {self.boundary} {f'({self.adjacent_zone.name})' if self.boundary == SurfaceBoundaryCondition.ZONE else ''}"
+            f"\t-adjacent to {self.boundary} {f'({self.adjacent_zone.name})' if self.boundary == SurfaceBoundaryCondition.ZONE else ''}",
             f"\t-with {self.num_windows} windows and {self.num_doors} doors"
         ])
     

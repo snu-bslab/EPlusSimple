@@ -3492,7 +3492,7 @@ class Profile:
         occupant         :Schedule|None=None, # W/m2
         lighting         :Schedule|None=None, # onoff
         equipment        :Schedule|None=None, # W/m2
-        hotwater         :Schedule|None=None, # L/m2
+        hotwater         :Schedule|None=None, # L/m2h
         ) -> None:
         
         self.name = name

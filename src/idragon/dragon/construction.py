@@ -284,7 +284,7 @@ class Construction:
         return 1/sum(1/layer.U for layer in self.layers)
     
     @property
-    def heat_capacity(self) -> float: # J/m2
+    def heat_capacity(self) -> float: # J/m2K
         return sum(layer.heat_capacity for layer in self.layers)
     
     def reversed(self, name:str=None) -> Construction:

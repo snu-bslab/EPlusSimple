@@ -2214,13 +2214,6 @@ class IdfObjectList(UserList):
         # return popped item(s)
         return items_to_pop
     
-    """ useful methods
-    """
-    
-    def set_wwr(self, value:float):
-        # TODO! idfobject_level의 set_wwr로 toss
-        pass
-    
     """ validity checking
     """
     

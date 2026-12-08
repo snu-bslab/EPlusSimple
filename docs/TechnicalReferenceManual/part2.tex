@@ -523,10 +523,10 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \jsontable{dx\_indoor\_unit}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
-  \jsontablerow{source_system_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:refrigerantloop]{냉매} 루프의 \texttt{id}}{}
+  \jsontablerow{loop_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:refrigerantloop]{냉매} 루프의 \texttt{id}}{}
 }
 
-\paragraph{source\_system\_id (냉매 루프 식별자)} 직팽식 실내기에 연결할 \texttt{refrigerant} 루프의 ID를 입력한다.
+\paragraph{loop\_id (냉매 루프 식별자)} 직팽식 실내기에 연결할 \texttt{refrigerant} 루프의 ID를 입력한다.
 
 \subsubsection{fan\_coil\_unit (팬코일유닛)} \label{subsubsection:ioref:fancoilunit}
 
@@ -535,10 +535,10 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \jsontable{fan\_coil\_unit}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
-  \jsontablerow{source_system_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:chilledwaterloop]{냉수} 루프의 \texttt{id}}{}
+  \jsontablerow{loop_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:chilledwaterloop]{냉수} 루프의 \texttt{id}}{}
 }
 
-\paragraph{source\_system\_id (냉수·온수 루프 식별자)} 난방용 팬코일유닛은 \texttt{hot\_water}, 냉방용 팬코일유닛은 \texttt{chilled\_water} 루프 하나를 참조한다. 두 기능을 함께 사용하려면 각각의 루프를 참조하는 팬코일유닛을 같은 존의 \texttt{supply\_system\_ids}에 배치한다.
+\paragraph{loop\_id (냉수·온수 루프 식별자)} 난방용 팬코일유닛은 \texttt{hot\_water}, 냉방용 팬코일유닛은 \texttt{chilled\_water} 루프 하나를 참조한다. 두 기능을 함께 사용하려면 각각의 루프를 참조하는 팬코일유닛을 같은 존의 \texttt{supply\_system\_ids}에 배치한다.
 
 \subsubsection{air\_handling\_unit (공조기)} \label{subsubsection:ioref:ahu}
 
@@ -547,14 +547,14 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \jsontable{air\_handling\_unit}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
-  \jsontablerow{source_system_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:chilledwaterloop]{냉수}·\hyperref[subsubsection:ioref:refrigerantloop]{냉매} 루프의 \texttt{id}}{}
+  \jsontablerow{loop_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:chilledwaterloop]{냉수}·\hyperref[subsubsection:ioref:refrigerantloop]{냉매} 루프의 \texttt{id}}{}
   \jsontablerow{fan_type}{\TypeTag{E}}{\ReqTag{R}}{}{}{\texttt{constant} 또는 \texttt{variable}}{}
   \jsontablerow{heat_recovery}{\TypeTag{B}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{efficiency_heating}{\TypeTag{F}}{\ReqTag{CR}}{}{\shortstack{\texttt{heat\_recovery}\\ = \texttt{true}}}{[0,1]}{1}
   \jsontablerow{efficiency_cooling}{\TypeTag{F}}{\ReqTag{CR}}{}{\shortstack{\texttt{heat\_recovery}\\ = \texttt{true}}}{[0,1]}{1}
 }
 
-\paragraph{source\_system\_id (루프 식별자)} 온수 루프를 연결하면 난방, 냉수 루프를 연결하면 냉방, 냉매 루프를 연결하면 냉난방을 공급한다. 공조기 한 대에는 루프 한 개를 지정한다.
+\paragraph{loop\_id (루프 식별자)} 온수 루프를 연결하면 난방, 냉수 루프를 연결하면 냉방, 냉매 루프를 연결하면 냉난방을 공급한다. 공조기 한 대에는 루프 한 개를 지정한다.
 
 \paragraph{heat\_recovery (열회수 적용 여부)} \texttt{true}이면 난방 및 냉방 열회수효율 두 값을 모두 입력하고, \texttt{false}이면 두 속성을 모두 생략한다. 에너지사용량 계산에서 외기 도입량은 존의 재실 스케줄에 따르며, 같은 존에 공조기를 여러 대 배치하면 설계 외기량을 대수에 따라 균등 배분한다.
 
@@ -566,12 +566,12 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{capacity_heating}{\TypeTag{F}}{\ReqTag{O}}{\texttt{null}}{}{(0,$Inf$)}{W}
-  \jsontablerow{source_system_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:steamloop]{증기} 루프의 \texttt{id}}{}
+  \jsontablerow{loop_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수}·\hyperref[subsubsection:ioref:steamloop]{증기} 루프의 \texttt{id}}{}
 }
 
 \paragraph{capacity\_heating (난방용량)} 방열기의 정격 난방용량이다. 속성을 생략하거나 \texttt{null}을 입력하면 EnergyPlus의 autosizing을 이용한다.
 
-\paragraph{source\_system\_id (온수·증기 루프 식별자)} 방열기에 연결할 \texttt{hot\_water} 또는 \texttt{steam} 루프의 ID를 입력한다.
+\paragraph{loop\_id (온수·증기 루프 식별자)} 방열기에 연결할 \texttt{hot\_water} 또는 \texttt{steam} 루프의 ID를 입력한다.
 
 \subsubsection{electric\_radiator (전기 방열기)} \label{subsubsection:ioref:electricradiator}
 
@@ -592,10 +592,10 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \jsontable{radiant\_floor}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
-  \jsontablerow{source_system_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수} 루프의 \texttt{id}}{}
+  \jsontablerow{loop_id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:hotwaterloop]{온수} 루프의 \texttt{id}}{}
 }
 
-\paragraph{source\_system\_id (온수 루프 식별자)} 바닥난방에 연결할 \texttt{hot\_water} 루프의 ID를 입력한다.
+\paragraph{loop\_id (온수 루프 식별자)} 바닥난방에 연결할 \texttt{hot\_water} 루프의 ID를 입력한다.
 
 \subsubsection{electric\_radiant\_floor (전기 바닥난방)} \label{subsubsection:ioref:electricradiantfloor}
 
@@ -608,7 +608,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \subsubsection{loops (루프 목록)} \label{subsubsection:ioref:loops}
 
-생산설비와 공급설비를 연결하는 루프를 종류별로 정의한다. \texttt{resources.loops}의 네 속성은 각각 온수, 증기, 냉수, 냉매 루프 객체의 배열이다. 사용하지 않는 종류는 속성을 생략하거나 빈 배열 \texttt{[]}로 입력한다. 각 루프의 \texttt{id}는 네 종류를 통틀어 고유해야 하며, 공급설비는 \texttt{source\_system\_id}에 연결할 루프의 \texttt{id}를 입력한다.
+생산설비와 공급설비를 연결하는 루프를 종류별로 정의한다. \texttt{resources.loops}의 네 속성은 각각 온수, 증기, 냉수, 냉매 루프 객체의 배열이다. 사용하지 않는 종류는 속성을 생략하거나 빈 배열 \texttt{[]}로 입력한다. 각 루프의 \texttt{id}는 네 종류를 통틀어 고유해야 하며, 공급설비는 \texttt{loop\_id}에 연결할 루프의 \texttt{id}를 입력한다.
 
 \jsontable{loops}{
   \jsontablerow{hot_water}{[ \hyperref[subsubsection:ioref:hotwaterloop]{\texttt{hot\_water}} ]}{\ReqTag{O}}{}{}{[0, $Inf$)}{}

@@ -64,7 +64,7 @@ class Unit(float, Enum):
 
 class THERMAL(float, Enum):
     
-    PEOPLE_ACTIVITY_LEVEL = 107 # W/m2K
+    PEOPLE_ACTIVITY_LEVEL = 107 # W/person
     WATER_DENSITY         = 1000 # kg/m3
     WATER_SPECIFIC_HEAT   = 4186 # J/kgK
     

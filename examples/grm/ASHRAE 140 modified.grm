@@ -232,7 +232,7 @@
                 {
                     "id": "SUPL-0x000000",
                     "name": "실내기-실",
-                    "source_system_id": "LOOP-0x000000"
+                    "loop_id": "LOOP-0x000000"
                 }
             ],
             "fan_coil_unit": [
@@ -251,7 +251,7 @@
                 {
                     "id": "SUPL-0x000001",
                     "name":"바닥난방",
-                    "source_system_id": "LOOP-0x000001"
+                    "loop_id": "LOOP-0x000001"
                 }
             ],
             "electric_radiant_floor": [

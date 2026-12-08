@@ -44,7 +44,7 @@ def grrs2df(grrs_dict: dict[str, GreenRetrofitResult]):
         "조명": "lighting",
         "유체": "circulation",
         "급탕": "hotwater",
-        "태양광": "generators",
+        "발전량": "generators",
     }
 
     SUM = {
