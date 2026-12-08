@@ -864,6 +864,8 @@ class AbsorptionChiller(SourceSystem):
 
             heatsource = dragon.DistrictHeating(
                 f"DistrictHeating_for_{self.ID}",
+                setpoint_temperature=85,
+                return_temperature=70,
             )
 
             return dragon.HotWaterAbsorptionChiller(
