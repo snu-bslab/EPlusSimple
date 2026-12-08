@@ -628,13 +628,6 @@ class WaterSourceHeatPump(HydronicHeatPump):
     def idf_get_source_capacity(self, group:SourceGroup) -> int|float:
 
         capacity = self.idf_get_capacity(group)
-        if capacity is None:
-            mode = "heating" if isinstance(group, HotWaterSourceGroup) else "cooling"
-            raise ValueError(
-                f"{type(self).__name__} '{self.name}': capacity_{mode} is required "
-                f"when connected to {type(group).__name__} '{group.name}'."
-            )
-
         if isinstance(group, HotWaterSourceGroup):
             if self.heating_cop <= 1:
                 raise ValueError(
@@ -1828,23 +1821,19 @@ class SteamBoiler(SourceSystem):
 
 class DistrictHeating(SourceSystem):
     
-    SETPOINT_TEMPERATURE_DEFAULT = 120
-    RETURN_TEMPERATURE_DEFAULT   = 65
+    SETPOINT_TEMPERATURE_DEFAULT = 70
+    RETURN_TEMPERATURE_DEFAULT = 50
     
     def __init__(self,
         name:str,
         capacity:int|float|None = None,
         *,
         pump_efficiency:int|float = 0.9,
-        setpoint_temperature: int|float = SETPOINT_TEMPERATURE_DEFAULT,
-        return_temperature: int|float = RETURN_TEMPERATURE_DEFAULT,
         ) -> None:
         
         self.name = name
         self.capacity = capacity
         self.pump_efficiency = pump_efficiency
-        self.setpoint_temperature = setpoint_temperature
-        self.return_temperature = return_temperature
 
     """ idf-related
     """
@@ -2139,14 +2128,13 @@ class SourceGroup:
             operation_type = "PlantEquipmentOperation:HeatingLoad"
             sizing_type = "Heating"
             setpoint_temperature = self.setpoint_temperature
-            is_district = all(isinstance(system, DistrictHeating) for system in self.systems)
-            if is_district and len(self.systems) == 1:
-                source = self.systems[0]
-                temperature_difference = source.setpoint_temperature - source.return_temperature
-                maximum_temperature = max(99.9, source.setpoint_temperature + 10)
-            else:
-                temperature_difference = 55 if is_district else 10
-                maximum_temperature = 130 if is_district else 99.9
+            temperature_difference = (
+                DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
+                - DistrictHeating.RETURN_TEMPERATURE_DEFAULT
+                if all(isinstance(system, DistrictHeating) for system in self.systems)
+                else 10
+            )
+            maximum_temperature = 99.9
 
         elif isinstance(self, SteamSourceGroup):
             fluid_name = "Steam"
@@ -2593,8 +2581,6 @@ class HotWaterSourceGroup(SourceGroup):
         if setting_source is None and len(self.systems) == 1:
             setting_source = self.systems[0]
         if isinstance(setting_source, Boiler):
-            return setting_source.setpoint_temperature
-        if isinstance(setting_source, DistrictHeating):
             return setting_source.setpoint_temperature
         if all(isinstance(system, DistrictHeating) for system in self.systems):
             return DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
