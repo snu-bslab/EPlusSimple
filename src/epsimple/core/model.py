@@ -146,7 +146,7 @@ class GreenRetrofitModel:
 
         # fundamental properties
         self.vintage = vintage
-        self.is_multifamlily_housing = is_multifamily_housing
+        self.is_multifamily_housing = is_multifamily_housing
         self.address = address
         self.north_axis = north_axis
 
@@ -301,7 +301,7 @@ class GreenRetrofitModel:
                     wall.type    ,
                     wall.boundary,
                     self.vintage_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             elif wall.construction is CurrentConstruction():
@@ -310,7 +310,7 @@ class GreenRetrofitModel:
                     wall.type    ,
                     wall.boundary,
                     self.current_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             else:
@@ -336,7 +336,7 @@ class GreenRetrofitModel:
                     roof.type    ,
                     roof.boundary,
                     self.vintage_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             elif roof.construction is CurrentConstruction():
@@ -345,7 +345,7 @@ class GreenRetrofitModel:
                     roof.type    ,
                     roof.boundary,
                     self.current_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             else:
@@ -371,7 +371,7 @@ class GreenRetrofitModel:
                     floor.type    ,
                     floor.boundary,
                     self.vintage_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             elif floor.construction is CurrentConstruction():
@@ -380,7 +380,7 @@ class GreenRetrofitModel:
                     floor.type    ,
                     floor.boundary,
                     self.current_climate    ,
-                    is_multifamily_housing=self.is_multifamlily_housing,
+                    is_multifamily_housing=self.is_multifamily_housing,
                 ).get_U()
                 
             else:
@@ -655,7 +655,7 @@ class GreenRetrofitModel:
                         surface.boundary,
                         self.vintage_climate    ,
                         is_radiant_floor      =(surface.ID in radiant_floor_list),
-                        is_multifamily_housing=self.is_multifamlily_housing,
+                        is_multifamily_housing=self.is_multifamily_housing,
                     )
                     surface.construction = regulated_construction
                     
@@ -676,7 +676,7 @@ class GreenRetrofitModel:
                         surface.boundary,
                         self.current_climate    ,
                         is_radiant_floor      =(surface.ID in radiant_floor_list),
-                        is_multifamily_housing=self.is_multifamlily_housing,
+                        is_multifamily_housing=self.is_multifamily_housing,
                     )
                     surface.construction = regulated_construction
                     
@@ -701,7 +701,7 @@ class GreenRetrofitModel:
                         surface.boundary,
                         self.vintage_climate,
                         is_radiant_floor=(surface.ID in radiant_floor_list),
-                        is_multifamily_housing=self.is_multifamlily_housing,
+                        is_multifamily_housing=self.is_multifamily_housing,
                     )
 
                 # 2. 기본 구조체와 사용자층 결합

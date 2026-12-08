@@ -1659,9 +1659,9 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
         ]
 
         # splitter
-        subloop_demandspliter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == subloop.idf_demandsplittername][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandspliter_obj)
-        subloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = generatorbranch_name
+        subloop_demandsplitter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == subloop.idf_demandsplittername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandsplitter_obj)
+        subloop_demandsplitter_obj[f"Outlet Branch {num_current_branches+1} Name"] = generatorbranch_name
 
         # mixer
         subloop_demandmixer_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == subloop.idf_demandmixername][0]
@@ -1720,48 +1720,7 @@ class Boiler(SourceSystem):
         ]
 
         return components
-
-    def to_idf_object_as_generator(self,
-        target:DirectFiredAbsorptionChiller,
-        group:SourceGroup|None=None,
-        index:int=0,
-        ):
-
-        subloop = HotWaterSourceGroup(
-            f"Generator_for_{target.idf_get_objname(group, index)}",
-            [self],
-        )
-        subloop_obj = subloop.to_idf_object()
-
-        generatorbranch_name = f"{subloop.idf_loopname} Demand MainGenerator"
-        generatorbranch_obj = [
-            IdfObject("Branch", {
-                    "Name": generatorbranch_name,
-                    "Component 1 Object Type": "Chiller:Absorption",
-                    "Component 1 Name": target.idf_get_objname(group, index),
-                    "Component 1 Inlet Node Name" : f"{target.idf_get_objname(group, index)} Generator InletNode",
-                    "Component 1 Outlet Node Name": f"{target.idf_get_objname(group, index)} Generator OutletNode",
-                }),
-        ]
-
-        # splitter
-        subloop_demandspliter_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == subloop.idf_demandsplittername][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandspliter_obj)
-        subloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = generatorbranch_name
-
-        # mixer
-        subloop_demandmixer_obj = [obj for obj in subloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == subloop.idf_demandmixername][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_connector(subloop_demandmixer_obj)
-        subloop_demandmixer_obj[f"Inlet Branch {num_current_branches+1} Name"] = generatorbranch_name
-
-        # branchlist
-        subloop_demandbranchlist_obj = [obj for obj in subloop_obj if (obj.idd.name == "BranchList") and obj["Name"] == subloop.idf_demandbranchlistname][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_branchlist(subloop_demandbranchlist_obj)
-        lastbranch = subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"]
-        subloop_demandbranchlist_obj[f"Branch {num_current_branches} Name"] = generatorbranch_name
-        subloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
-
-        return subloop_obj + generatorbranch_obj
+    
 
 class SteamBoiler(SourceSystem):
     
@@ -2204,11 +2163,6 @@ class SourceGroup:
                 "Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
             }, ignore_default=False),
             # demand
-            IdfObject(pipe_type,{
-                "Name": f"{self.idf_loopname} Demand Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe OutletNode",
-            }, ignore_default=False),
             IdfObject(pipe_type,{
                 "Name": f"{self.idf_loopname} Demand Bypass Pipe",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Bypass Pipe InletNode",
@@ -2897,7 +2851,7 @@ class DemandBranchAppender(SupplySystemToIdfPostProcessor):
         
         return not_none_items - FIXED_NONBRANCH_ITEMS
     
-    def append_to_spliter(self, idf:IDF) -> None:
+    def append_to_splitter(self, idf:IDF) -> None:
         
         # find target splitter
         target_splitter = idf["Connector:Splitter"][self.source.idf_demandsplittername]
@@ -2935,7 +2889,7 @@ class DemandBranchAppender(SupplySystemToIdfPostProcessor):
     def run(self, idf:IDF) -> None:
         
         # connectors
-        self.append_to_spliter(idf)
+        self.append_to_splitter(idf)
         self.append_to_mixer(idf)
         
         # branchlist
@@ -3362,13 +3316,6 @@ class SupplySystem(ABC):
     @property
     def provides_outdoor_air(self) -> bool:
         return False
-
-    @abstractmethod
-    def to_idf_object(self,
-        zone       :Zone,
-        for_heating:bool,
-        for_cooling:bool,
-        ) -> list[IdfObject]: ...
     
     """ idf-related naming rules
     """
@@ -3860,7 +3807,7 @@ class FanCoilUnit(SupplySystem):
             IdfObject("Coil:Cooling:Water", {
                 "Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
                 "Availability Schedule Name": availability.name if for_cooling else "ALLOFF",
-                "Water Inlet Node Name": f"CoolingCOil_for_{self.idf_get_objname(zone)} Water InletNode",
+                "Water Inlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water InletNode",
                 "Water Outlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
                 "Air Inlet Node Name": f"{self.idf_get_objname(zone)} Fan2CoolingCoil Air MiddleNode",
                 "Air Outlet Node Name": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
@@ -3954,9 +3901,9 @@ class FanCoilUnit(SupplySystem):
         nonusedloop_availability_obj["Schedule Name"] = "ALLOFF"
         
         # splitter
-        nonusedloop_demandspliter_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == nonusedsource.idf_demandsplittername][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandspliter_obj)
-        nonusedloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
+        nonusedloop_demandsplitter_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == nonusedsource.idf_demandsplittername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandsplitter_obj)
+        nonusedloop_demandsplitter_obj[f"Outlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
         
         # mixer
         nonusedloop_demandmixer_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == nonusedsource.idf_demandmixername][0]
@@ -4217,7 +4164,7 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
         if for_cooling:
             coil_nodes.append((
                 f"CoolingCoil_for_{self.idf_get_objname(zone)}",
-                f"CoolingCOil_for_{self.idf_get_objname(zone)} Water InletNode",
+                f"CoolingCoil_for_{self.idf_get_objname(zone)} Water InletNode",
             ))
         if for_heating:
             coil_nodes.append((
@@ -4324,7 +4271,7 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
             IdfObject("Coil:Cooling:Water", {
                 "Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
                 "Availability Schedule Name": availability.name if for_cooling else "ALLOFF",
-                "Water Inlet Node Name": f"CoolingCOil_for_{self.idf_get_objname(zone)} Water InletNode",
+                "Water Inlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water InletNode",
                 "Water Outlet Node Name": f"CoolingCoil_for_{self.idf_get_objname(zone)} Water OutletNode",
                 "Air Inlet Node Name": f"{self.idf_get_objname(zone)} Fan2CoolingCoil Air MiddleNode",
                 "Air Outlet Node Name": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
@@ -4424,9 +4371,9 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
         nonusedloop_availability_obj["Schedule Name"] = "ALLOFF"
 
         # splitter
-        nonusedloop_demandspliter_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == nonusedsource.idf_demandsplittername][0]
-        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandspliter_obj)
-        nonusedloop_demandspliter_obj[f"Outlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
+        nonusedloop_demandsplitter_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Splitter") and obj["Name"] == nonusedsource.idf_demandsplittername][0]
+        num_current_branches = DemandBranchAppender.count_current_branches_connector(nonusedloop_demandsplitter_obj)
+        nonusedloop_demandsplitter_obj[f"Outlet Branch {num_current_branches+1} Name"] = f"NonUsed_{self.idf_get_demandbranchname(zone)}"
 
         # mixer
         nonusedloop_demandmixer_obj = [obj for obj in nonusedloop_obj if (obj.idd.name == "Connector:Mixer") and obj["Name"] == nonusedsource.idf_demandmixername][0]
@@ -5330,7 +5277,7 @@ class DomesticHotWater:
     """
     
     def __str__(self) -> str:
-        return f"DemesticHotWater {self.name} (fuel: {self.fuel}, eff.:{self.efficiency*Unit.NONE2PRC:.1f}%)"
+        return f"DomesticHotWater {self.name} (fuel: {self.fuel}, eff.:{self.efficiency*Unit.NONE2PRC:.1f}%)"
     
     def __repr__(self) -> str:
         return f"<DomesticHotWater {self.name} at {hex(id(self))}>"

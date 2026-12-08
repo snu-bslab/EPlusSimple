@@ -1752,9 +1752,9 @@ class ChilledWaterLoop(Loop):
 
     @staticmethod
     def from_json(
-        input             :SimpleNamespace,
-        source_system_dict:dict[str, SourceSystem],
-        storage_type_dict :dict[str, HeatStorageSystem],
+        input              :SimpleNamespace,
+        source_system_dict :dict[str, SourceSystem],
+        storage_system_dict:dict[str, HeatStorageSystem],
         ) -> ChilledWaterLoop:
 
         return ChilledWaterLoop(
@@ -1765,7 +1765,7 @@ class ChilledWaterLoop(Loop):
                 for _ in range(assignment.count)
             ],
             storages=[
-                storage_type_dict[assignment.id]
+                storage_system_dict[assignment.id]
                 for assignment in input.heat_storage_system_assignments
                 for _ in range(assignment.count)
             ],

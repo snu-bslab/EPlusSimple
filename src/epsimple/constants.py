@@ -38,8 +38,7 @@ class PackageInfo:
     VERSION = (0,9,0)
     REQUIRED_PYTHON = (3,12)
     
-    
-    
+
 # ---------------------------------------------------------------------------- #
 #                           COEFFICIENTS: ENGINEERING                          #
 # ---------------------------------------------------------------------------- #
@@ -117,7 +116,7 @@ class SpecialTag(str, Enum):
     by being prepended to an instance ID
     """
     
-    # reserved ket designator
+    # reserved key designator
     RESERVED = "@"
     
     # general

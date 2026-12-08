@@ -463,7 +463,7 @@ class SurfaceConstruction:
         material_dict:dict[str, dragon.Material]=dict()
         ) -> dragon.Construction:
         
-        # create dradon material object
+        # create dragon material object
         # note that given material dict is not changed
         material_dict = deepcopy(material_dict)
         for ID, material in self.get_unique_materials().items():

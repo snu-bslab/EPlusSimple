@@ -335,11 +335,11 @@ def _replace_nan_to_none(
     obj:Any
     ) -> Any:
     
-    # Revursively apply the function to the items: dict
+    # recursively apply the function to the items: dict
     if isinstance(obj, dict):
         return {k: _replace_nan_to_none(v) for k, v in obj.items()}
     
-    # Revursively apply the function to the items: list
+    # recursively apply the function to the items: list
     elif isinstance(obj, list):
         return [_replace_nan_to_none(v) for v in obj]
     
