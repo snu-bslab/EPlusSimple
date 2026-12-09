@@ -164,7 +164,7 @@
     <script>
     // --- UI 스크립트 ---
     // v-070 수정사항: 파일명(GR준공연도_파일번호_PK코드_건물명_시점.xlsx)을 읽어 칸 아래에 보여줌
-    const CONDITIONS = ['GR이전', 'GR이후', 'N년차'];
+    const CONDITIONS = ['GR이전', 'GR이후', 'N년차', '시점1', '시점2', '시점3'];
     function readFilename(name) {
         const parts = name.replace(/\.xlsx?$/i, '').split('_');
         const pos = parts.findIndex(p => CONDITIONS.includes(p));
@@ -185,15 +185,11 @@
         const line = document.createElement('div');
         line.style.fontSize = '0.85em';
         line.style.color = '#555';
-        const warn = document.createElement('span');
-        warn.style.color = '#b00020';
-        if (!info) {
-            warn.textContent = '파일명 형식이 아님 (GR준공연도_파일번호_PK코드_건물명_시점.xlsx)';
-        } else {
-            line.textContent = [info.연도, info.번호 && ('No.' + info.번호), info.PK ? ('PK ' + info.PK) : 'PK 없음', info.건물명, info.시점].filter(Boolean).join(' · ');
-            if (info.시점 !== slot) warn.textContent = '  (이 칸은 ' + slot + ')';
-        }
-        line.appendChild(warn);
+        const details = info
+            ? [info.연도, info.번호 && ('No.' + info.번호), info.PK && ('PK ' + info.PK), info.건물명]
+            : [];
+        details.push(slot + '로 분석');
+        line.textContent = details.filter(Boolean).join(' · ');
         box.textContent = name;
         box.appendChild(line);
     }

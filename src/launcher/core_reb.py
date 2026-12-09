@@ -23,7 +23,7 @@ from epsimple.debug import debug_excel, report_result, ReportCode
 from reb import run_rebexcel
 from reb.filename import read_filename # v-070 수정사항
 from reb.weather import choose_pk, check_pk_address, sigungu_from_pk, describe_weatherdata, get_weatherdata # v-070 수정사항
-from reb.report_excel import build_excel_report # v-070 수정사항
+from reb.report_excel import build_excel_report, read_building_sheet # v-070 수정사항
 
 # ==============================================================================
 # 2. Flask 앱 및 환경 설정
@@ -243,10 +243,7 @@ def _run_filecheck_phase(
         pk       = choose_pk(building.get("PK코드"), filename)
         notes    = []
 
-        if info["시점"] is None:
-            notes.append("파일명 형식이 아님 (GR준공연도_파일번호_PK코드_건물명_시점.xlsx)")
-        elif info["시점"] != slot:
-            notes.append(f"파일명의 시점이 {info['시점']}")
+        # 분석 시점은 업로드 칸으로 결정하며 파일명 시점은 검사하지 않는다.
 
         try:
             check_pk_address(pk, building["주소"])
@@ -445,10 +442,22 @@ def _run_report_phase(
     excel_paths = {"GR이전": str(filepaths[before]), "GR이후": str(filepaths[after]), "N년차": str(filepaths[afterN])}
     grrs = {"GR이전": sim_data["before"], "GR이후": sim_data["after"], "N년차": sim_data["afterN"]}
 
-    base = out_dir.name.rsplit("_", 2)[0]
     try:
+        info = read_filename(before)
+        if not info["PK"] or not info["건물명"]:
+            building = read_building_sheet(excel_paths["GR이전"])
+            info["PK"] = choose_pk(building.get("PK코드"), before)
+            info["건물명"] = info["건물명"] or building.get("건물명")
+        parts = [
+            str(info[key]) if pd.notna(info[key]) and info[key] else "미기입"
+            for key in ("연도", "번호", "PK", "건물명")
+        ]
+        base = "_".join(parts)
+        # 건물정보에서 가져온 값도 Windows 파일명으로 저장할 수 있게 한다.
+        base = "".join("_" if char in '<>:"/\\|?*' or ord(char) < 32 else char for char in base)
+        base = base.rstrip(" .")
         _, messages = build_excel_report(
-            excel_paths, grrs, str(out_dir / f"{base}_보고서.xlsx"),
+            excel_paths, grrs, str(out_dir / f"{base}.xlsx"),
             comment=comment, pdf=pdf,
         )
     except Exception as error:

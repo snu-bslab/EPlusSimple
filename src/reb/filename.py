@@ -8,6 +8,7 @@ REB 엑셀 파일명 규칙 (v-070 수정사항)
     예) 2020_191_30170-30467_대전광역시 서구 보건소_GR이후.xlsx
 
 v0.6 파일명 '번호_건물명_시점_운영.xlsx' 도 읽는다. 이때 연도와 PK 는 None.
+시점1, 시점2, 시점3 표기도 읽는다. 분석 시점은 런처의 업로드 칸으로 결정한다.
 시점 뒤에 붙는 '_운영', '_preprocess' 는 무시한다.
 """
 
@@ -20,6 +21,7 @@ import os
 # ---------------------------------------------------------------------------- #
 
 CONDITIONS = ["GR이전", "GR이후", "N년차"]
+STAGE_ALIASES = {"시점1": "GR이전", "시점2": "GR이후", "시점3": "N년차"}
 
 
 # ---------------------------------------------------------------------------- #
@@ -36,12 +38,12 @@ def read_filename(filepath:str) -> dict:
     # 시점 위치
     position = None
     for i, part in enumerate(parts):
-        if part in CONDITIONS:
+        if part in CONDITIONS or part in STAGE_ALIASES:
             position = i
             break
     if position is None:
         return info
-    info["시점"] = parts[position]
+    info["시점"] = STAGE_ALIASES.get(parts[position], parts[position])
 
     # 2026 형식: 연도_번호_PK_건물명_시점
     first = parts[0]
