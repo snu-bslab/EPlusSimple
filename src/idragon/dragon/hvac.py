@@ -3323,6 +3323,35 @@ class SupplySystem(ABC):
     """ idf-conversion-related
     """
     
+    def idf_get_airflow_rate(self,
+        zone:Zone,
+        outdoor_airflow_rate:int|float=0,
+        *,
+        airflow_rate:int|float|None=None,
+        ) -> float:
+
+        outdoor_flow = outdoor_airflow_rate
+
+        if (
+            isinstance(outdoor_flow, bool)
+            or not isinstance(outdoor_flow, (int, float))
+            or not math.isfinite(outdoor_flow)
+            or outdoor_flow < 0
+        ):
+            raise ValueError("Resolved outdoor airflow must be finite and nonnegative.")
+
+
+        supply_flow = airflow_rate
+        if supply_flow is None:
+            supply_flow = max(0.01 * zone.floor_area, 2 * outdoor_flow, 1E-6,)
+
+        if outdoor_flow > supply_flow:
+            raise ValueError(
+                f"Outdoor airflow for {self.name!r} in {zone.name!r} "
+                f"({outdoor_flow}) exceeds supply airflow ({supply_flow})."
+            )
+        return float(supply_flow)
+    
     @abstractmethod
     def to_idf_object(self,
         zone       :Zone,
@@ -3600,6 +3629,8 @@ class DXIndoorUnit(SupplySystem):
         if availability is None:
             availability = zone.profile.hvac_availability
         
+        supply_flow = self.idf_get_airflow_rate(zone)
+        
         curve_obj = [
             IdfObject("Curve:Cubic", [
                 f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
@@ -3627,7 +3658,7 @@ class DXIndoorUnit(SupplySystem):
                 "Availability Schedule Name": availability.name if for_cooling else "ALLOFF",
                 "Gross Rated Total Cooling Capacity": "autosize" if for_cooling else 0.1,
                 "Gross Rated Sensible Heat Ratio": 0.7,
-                "Rated Air Flow Rate": 0.01*zone.floor_area,
+                "Rated Air Flow Rate": supply_flow,
                 "Coil Air Inlet Node": self.idf_get_airinletnodename(zone),
                 "Coil Air Outlet Node": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
                 "Cooling Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:CoolingCapaTemp",
@@ -3637,7 +3668,7 @@ class DXIndoorUnit(SupplySystem):
                 "Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
                 "Availability Schedule": availability.name if for_heating else "ALLOFF",
                 "Gross Rated Heating Capacity": "autosize" if for_heating else 0.1,
-                "Rated Air Flow Rate": 0.01*zone.floor_area,
+                "Rated Air Flow Rate": supply_flow,
                 "Coil Air Inlet Node": f"{self.idf_get_objname(zone)} CoolingCoil2HeatingCoil Air MiddleNode",
                 "Coil Air Outlet Node": f"{self.idf_get_objname(zone)} HeatingCoil2Fan Air MiddleNode",
                 "Heating Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
@@ -3648,7 +3679,7 @@ class DXIndoorUnit(SupplySystem):
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
-                "Maximum Flow Rate": 0.01*zone.floor_area,
+                "Maximum Flow Rate": supply_flow,
                 "Motor Efficiency": self.motor_efficiency,
                 "Air Inlet Node Name" : f"{self.idf_get_objname(zone)} HeatingCoil2Fan Air MiddleNode",
                 "Air Outlet Node Name": self.idf_get_airoutletnodename(zone)
@@ -3661,10 +3692,10 @@ class DXIndoorUnit(SupplySystem):
                 "Terminal Unit Availability Schedule": availability.name,
                 "Terminal Unit Air Inlet Node Name": self.idf_get_airinletnodename(zone),
                 "Terminal Unit Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
-                "Cooling Supply Air Flow Rate"   : "autosize",
-                "No Cooling Supply Air Flow Rate": "autosize",
-                "Heating Supply Air Flow Rate"   : "autosize",
-                "No Heating Supply Air Flow Rate": "autosize",
+                "Cooling Supply Air Flow Rate"   : supply_flow,
+                "No Cooling Supply Air Flow Rate": supply_flow,
+                "Heating Supply Air Flow Rate"   : supply_flow,
+                "No Heating Supply Air Flow Rate": supply_flow,
                 "Cooling Outdoor Air Flow Rate": 0,
                 "Heating Outdoor Air Flow Rate": 0,
                 "No Load Outdoor Air Flow Rate": 0,
@@ -3984,35 +4015,15 @@ class AirHandlingUnit(SupplySystem):
     def idf_get_airflow_rate(self,
         zone:Zone,
         outdoor_airflow_rate:int|float,
-        airflow_fraction:float=1.0,
         ) -> float:
 
         self.validate_properties()
-        outdoor_flow = outdoor_airflow_rate
-
-        if (
-            isinstance(outdoor_flow, bool)
-            or not isinstance(outdoor_flow, (int, float))
-            or not math.isfinite(outdoor_flow)
-            or outdoor_flow < 0
-        ):
-            raise ValueError("Resolved outdoor airflow must be finite and nonnegative.")
-
-        if not 0 < airflow_fraction <= 1:
-            raise ValueError("airflow_fraction must be in (0, 1].")
-        supply_flow = self.airflow_rate
-        if supply_flow is None:
-            # Existing DX indoor-unit area assumption, raised for ventilation.
-            supply_flow = max(0.01 * zone.floor_area * airflow_fraction, 2 * outdoor_flow, 1E-6)
-        else:
-            supply_flow *= airflow_fraction
-        if outdoor_flow > supply_flow:
-            raise ValueError(
-                f"Outdoor airflow for {self.name!r} in {zone.name!r} "
-                f"({outdoor_flow}) exceeds supply airflow ({supply_flow})."
-            )
-        return float(supply_flow)
-
+        return super().idf_get_airflow_rate(
+            zone,
+            outdoor_airflow_rate,
+            airflow_rate=self.airflow_rate,
+        )
+    
     def to_idf_heatrecovery_object(self,
         zone:Zone,
         outdoor_airflow_rate:int|float,
