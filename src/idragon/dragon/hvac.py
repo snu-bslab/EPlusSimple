@@ -2236,7 +2236,7 @@ class SourceGroup:
         main_branch_names = []
         for index, system in enumerate(self.systems):
             branch_name = f"{self.idf_loopname} Supply MainComponent"
-            if len(self.systems) > 1:
+            if len(self.systems) > 1 or storage_supply:
                 branch_name += f"_{index+1}"
             main_branch_names.append(branch_name)
             branches.append(
@@ -2369,7 +2369,7 @@ class SourceGroup:
             connectors[3][f"Outlet Branch {index+2} Name"] = f"{name} Charging Branch"
             connectors[4][f"Inlet Branch {index+2} Name"] = f"{name} Charging Branch"
 
-        if ice_storage or storage_supply:
+        if ice_storage or (storage_supply and not self.systems):
             operation_type = "PlantEquipmentOperation:ComponentSetpoint"
             operation = IdfObject(operation_type, {"Name": f"{self.idf_loopname} Operation"}, ignore_default=True)
             operation_components = ice_components + [
@@ -2408,9 +2408,17 @@ class SourceGroup:
                     "Range 1 Equipment List Name": f"{self.idf_loopname} EquipmentList",
                 }, ignore_default=False),
             ]
-            for index, system in enumerate(self.systems):
-                loop_controls[0][f"Equipment {index+1} Object Type"] = system.idf_get_objtypename(self)
-                loop_controls[0][f"Equipment {index+1} Name"] = system.idf_get_objname(self, index)
+            equipment = [
+                (system.idf_get_objtypename(self), system.idf_get_objname(self, index))
+                for index, system in enumerate(self.systems)
+            ] + [
+                (objtype, name)
+                for objtype, name, _, _ in storage_supply
+                if objtype == "HeatExchanger:FluidToFluid"
+            ]
+            for index, (objtype, name) in enumerate(equipment):
+                loop_controls[0][f"Equipment {index+1} Object Type"] = objtype
+                loop_controls[0][f"Equipment {index+1} Name"] = name
 
         loop_controls += [
             IdfObject("PlantEquipmentOperationSchemes", {
@@ -2596,6 +2604,7 @@ class ChilledWaterSourceGroup(SourceGroup):
     
     def to_idf_storage_heat_exchanger_object(self,
         name:str, inlet_node_name:str|None=None,
+        *, load_based:bool=False,
         ) -> list[IdfObject]:
 
         return [
@@ -2610,7 +2619,7 @@ class ChilledWaterSourceGroup(SourceGroup):
                 "Loop Supply Side Design Flow Rate": "autosize",
                 "Heat Exchange Model Type": "Ideal",
                 "Heat Exchanger U-Factor Times Area Value": "autosize",
-                "Control Type": "CoolingSetpointModulated",
+                "Control Type": "OperationSchemeModulated" if load_based else "CoolingSetpointModulated",
                 "Heat Exchanger Setpoint Node Name": f"{name} ChilledWater OutletNode",
                 "Minimum Temperature Difference to Activate Heat Exchanger": 0.1,
                 "Heat Transfer Metering End Use Type": "LoopToLoop",
@@ -2643,14 +2652,20 @@ class ChilledWaterSourceGroup(SourceGroup):
         charging_group:ChilledWaterSourceGroup|None=None,
         ) -> list[IdfObject]:
 
-        primary = ChilledWaterSourceGroup(
+        ice_only = charging_group is not None and not self.storages
+        primary = charging_group if ice_only else ChilledWaterSourceGroup(
             f"$STORAGE_CHARGING$:{self.name}",
             self.systems if charging_group is None else [],
             [],
             self.pump_type,
         )
-        secondary = ChilledWaterSourceGroup(self.name, [], [], self.pump_type)
-        components = self.to_idf_storage_schedule_object(self.setpoint_temperature-0.5)
+        secondary = ChilledWaterSourceGroup(
+            self.name,
+            [] if charging_group is None else [system for system in self.systems if not isinstance(system, Chiller)],
+            [],
+            self.pump_type,
+        )
+        components = [] if ice_only else self.to_idf_storage_schedule_object(self.setpoint_temperature-0.5)
         primary_supply, primary_demand, secondary_supply = [], [], []
         previous_node = None
 
@@ -2668,11 +2683,12 @@ class ChilledWaterSourceGroup(SourceGroup):
             previous_node = outlet_node
 
         name = f"{self.idf_loopname} DirectCoolingHeatExchanger"
-        components += self.to_idf_storage_heat_exchanger_object(name, previous_node)
-        secondary_supply.append(("HeatExchanger:FluidToFluid", name, previous_node, f"{name} ChilledWater OutletNode"))
+        components += self.to_idf_storage_heat_exchanger_object(name, previous_node, load_based=bool(secondary.systems))
+        inlet_node = f"{name} ChilledWater InletNode" if previous_node is None else previous_node
+        secondary_supply.append(("HeatExchanger:FluidToFluid", name, inlet_node, f"{name} ChilledWater OutletNode"))
         primary_demand.append(("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode"))
 
-        if charging_group is not None:
+        if charging_group is not None and not ice_only:
             name = f"{primary.idf_loopname} ChargingHeatExchanger"
             components += self.to_idf_storage_heat_exchanger_object(name)
             primary_supply.append(("HeatExchanger:FluidToFluid", name, f"{name} ChilledWater InletNode", f"{name} ChilledWater OutletNode"))
@@ -2730,12 +2746,15 @@ class ChilledWaterSourceGroup(SourceGroup):
         
     def idf_get_ice_storage_group(self) -> ChilledWaterSourceGroup:
 
-        if not any(isinstance(storage, ChilledWaterStorage) for storage in self.storages):
+        if (
+            not any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
+            and all(isinstance(system, Chiller) for system in self.systems)
+        ):
             return self
 
         return ChilledWaterSourceGroup(
             f"$STORAGE_ICE$:{self.name}",
-            self.systems,
+            [system for system in self.systems if isinstance(system, Chiller)],
             [storage for storage in self.storages if isinstance(storage, IceStorage)],
             self.pump_type,
         )
@@ -2943,12 +2962,12 @@ class ChilledWaterSourceGroup(SourceGroup):
         has_ice = any(isinstance(storage, IceStorage) for storage in self.storages)
         has_water = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
 
-        if has_ice and not all(isinstance(system, Chiller) for system in self.systems):
+        if has_ice and not any(isinstance(system, Chiller) for system in self.systems):
             raise ValueError("Ice storage requires electric chillers.")
 
-        if has_ice and has_water:
-            return self.to_idf_mixed_storage_object()
         if has_ice:
+            if has_water or any(not isinstance(system, Chiller) for system in self.systems):
+                return self.to_idf_mixed_storage_object()
             return super().to_idf_object()
 
         if len(self.storages) == 1 and len(self.systems) == 1:
@@ -2965,6 +2984,7 @@ class ChilledWaterSourceGroup(SourceGroup):
             ):
                 return self.to_idf_direct_chilled_water_storage_object(storage, chiller)
         return self.to_idf_chilled_water_storage_object()
+
     
 
 class RefrigerantSourceGroup(SourceGroup):
