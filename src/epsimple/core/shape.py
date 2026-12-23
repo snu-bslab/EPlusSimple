@@ -727,7 +727,15 @@ class Zone:
     
     @property
     def is_conditioned(self):
-        return len(self.heating_supply_systems) > 0 or len(self.cooling_supply_systems) > 0
+        return self.is_heatable or self.is_coolable
+    
+    @property
+    def is_heatable(self):
+        return len(self.heating_supply_systems) > 0
+    
+    @property
+    def is_coolable(self):
+        return len(self.cooling_supply_systems) > 0
     
     """ useful methods
     """

@@ -72,6 +72,9 @@ from . import (
 from ..utils import (
     excel2grjson,
 )
+from ..constants import (
+    PackageInfo
+)
 
 
 # ---------------------------------------------------------------------------- #
@@ -248,6 +251,43 @@ class GreenRetrofitModel:
     @property
     def area(self) -> float:
         return sum(zone.get_area(self) for zone in self.zone)
+    
+    @property
+    def conditioned_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if zone.is_conditioned)
+    
+    @property
+    def unconditioned_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if not zone.is_conditioned)
+    
+    @property
+    def heating_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if zone.is_heatable)
+    
+    @property
+    def cooling_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if zone.is_coolable)
+    
+    @property
+    def lighting_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if zone.light_density is not None and zone.light_density > 0)
+    
+    @property
+    def hotwater_area(self) -> float:
+        return sum(zone.get_area(self) for zone in self.zone if zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0)
+    
+    @property
+    def generation_area(self) -> float:
+        return sum(
+            zone.get_area(self)
+            for zone in self.zone
+            if any([
+                zone.is_heatable,
+                zone.is_coolable,
+                zone.light_density is not None and zone.light_density > 0,
+                zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0,
+            ])
+        )
     
     @property
     def exteriorwalls(self) -> list[Surface]:
@@ -1292,8 +1332,17 @@ class GreenRetrofitResult:
         
         # convert result dataframe to a dictionary tree
         result_dict = {
+            "meta": {
+                "version" : PackageInfo.VERSION,
+            },
             "building": {
                 "total_area":self.area,
+                "heating_area"    : self.model.heating_area    , 
+                "cooling_area"    : self.model.cooling_area    ,
+                "hotwater_area"   : self.model.hotwater_area   ,
+                "lighting_area"   : self.model.lighting_area   ,
+                "circulation_area": self.model.conditioned_area,
+                "generation_area" : self.model.generation_area ,
             },
             "constants":{
                 key:{
