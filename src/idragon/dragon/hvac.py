@@ -927,63 +927,77 @@ class Chiller(SourceSystem):
             ], ignore_default=True),
         ]
 
-    def to_idf_ice_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
-
-        # Representative low-temperature assumptions, not manufacturer curves.
-        charging_temperature = -5
-        capacity_ratio = 0.75
-        cop_ratio = 0.70
-        condenser_temperature = 35 if self.condenser_type == "air" else 29.4
-
-        temperature_difference = group.setpoint_temperature - charging_temperature
-        if temperature_difference <= 0:
-            raise ValueError(
-                f"Non-charging temperature must be greater than {charging_temperature} in {type(self).__name__} {group.name}."
-            )
-
-        capacity_slope = (1 - capacity_ratio) / temperature_difference
-        eir_slope = (1 / cop_ratio - 1) / temperature_difference
+    def to_idf_ice_curve_control_object(self,
+        group:ChilledWaterSourceGroup,
+        index:int,
+        temperature_curves:list[IdfObject],
+        ) -> list[IdfObject]:
 
         name = self.idf_get_objname(group, index)
+        prefix = "ChillerIce_" + "".join(
+            character
+            if character.isascii() and character.isalnum()
+            else f"_{ord(character):x}_"
+            for character in name
+        )
+        condenser_sensor = (
+            ("Environment", "Site Outdoor Air Drybulb Temperature")
+            if self.condenser_type == "air"
+            else (f"{name} Condenser InletNode", "System Node Temperature")
+        )
+        objects = [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Setpoint", f"{group.idf_loopname} SetpointTemperature", "Schedule Value",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [f"{prefix}_CondTemp", *condenser_sensor]),
+        ]
+        reset_lines, charge_lines = [], []
+        # Representative charge-mode ratios at the existing -5 C setpoint.
+        # This is not a calibrated manufacturer ice-making curve.
+        for curve, suffix, multiplier in zip(temperature_curves, ("CapFT", "EIRFT"), (0.75, 1 / 0.70)):
+            curve_name = curve["Name"]
+            reference = IdfObject(curve.idd.name, list(curve.values()), ignore_default=True)
+            reference["Name"] = f"{curve_name}:IceReference"
+            variable = f"{prefix}_{suffix}"
+            objects += [
+                reference,
+                IdfObject("EnergyManagementSystem:CurveOrTableIndexVariable", [
+                    f"{variable}_Reference", reference["Name"],
+                ]),
+                IdfObject("EnergyManagementSystem:Actuator", [
+                    variable, curve_name, "Curve", "Curve Result",
+                ]),
+            ]
+            reset_lines.append(f"SET {variable} = Null")
+            charge_lines += [
+                f"  SET factor = @CurveValue {variable}_Reference {group.setpoint_temperature:g} {prefix}_CondTemp",
+                f"  SET {variable} = factor * {multiplier:.12g}",
+            ]
 
-        return [
-            IdfObject("Curve:Biquadratic", [
-                f"Curve_for_{name}:CoolingCapaTemp",
-                1 - capacity_slope * group.setpoint_temperature + 0.005 * condenser_temperature,
-                capacity_slope, 0, -0.005, 0, 0,
-                charging_temperature, 15, 10, 45, 0.1, 2,
-                "Temperature", "Temperature", "Dimensionless",
-            ], ignore_default=True),
-            IdfObject("Curve:Biquadratic", [
-                f"Curve_for_{name}:CoolingCOPTemp",
-                1 + eir_slope * group.setpoint_temperature - 0.02 * condenser_temperature,
-                -eir_slope, 0, 0.02, 0, 0,
-                charging_temperature, 15, 10, 45, 0.1, 3,
-                "Temperature", "Temperature", "Dimensionless",
-            ], ignore_default=True),
-            IdfObject("Curve:Quadratic", [
-                f"Curve_for_{name}:CoolingCOPPLR",
-                0, 1, 0, 0, 1, 0, 1,
-                "Dimensionless", "Dimensionless",
-            ], ignore_default=True),
+        return objects + [
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Program", *reset_lines,
+                f"IF {prefix}_Setpoint < 0", *charge_lines, "ENDIF",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "InsideHVACSystemIterationLoop", f"{prefix}_Program",
+            ]),
         ]
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
-        ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in group.storages)
-
+        ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(
+            isinstance(storage, IceStorage) for storage in group.storages
+        )
+        curve_obj = (
+            self.to_idf_air_curve_object(group, index)
+            if self.condenser_type == "air"
+            else self.compressor.to_idf_curve_object(self, group, index)
+        )
         if ice_storage:
-            curve_obj = self.to_idf_ice_curve_object(group, index)
-        elif self.condenser_type == "air":
-            curve_obj = self.to_idf_air_curve_object(group, index)
-        else:
-            curve_obj = self.compressor.to_idf_curve_object(self, group, index)
+            curve_obj += self.to_idf_ice_curve_control_object(group, index, curve_obj[:2])
 
-        ice_properties = {
-            "Reference Leaving Chilled Water Temperature": group.setpoint_temperature,
-            "Reference Entering Condenser Fluid Temperature": 35 if self.condenser_type == "air" else 29.4,
-            "Leaving Chilled Water Lower Temperature Limit": -6,
-        } if ice_storage else {}
+        ice_properties = {"Leaving Chilled Water Lower Temperature Limit": -6} if ice_storage else {}
 
         if self.condenser_type == "air":
             component_obj = []
@@ -1091,6 +1105,7 @@ class CoolingTower(ABC):
                 "Design Maximum Flow Rate": "autosize",
                 "Motor Efficiency": self.pump_efficiency,
                 "Design Power Consumption": "autosize",
+                "Pump Control Type": "Intermittent",
             }, ignore_default=False),
         ]
         
@@ -2443,7 +2458,7 @@ class SourceGroup:
                     "Schedule Name": f"{self.idf_loopname} StorageSetpointTemperature",
                     "Setpoint Node or NodeList Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
                 }, ignore_default=True),
-            ] + self.to_idf_storage_schedule_object(setpoint_temperature)
+            ] + self.to_idf_storage_schedule_object(setpoint_temperature) + self.to_idf_ice_storage_control_object(setpoint_temperature)
         else:
             loop_controls.append(IdfObject("Schedule:Constant", {
                 "Name": f"{self.idf_loopname} SetpointTemperature",
@@ -2674,7 +2689,96 @@ class ChilledWaterSourceGroup(SourceGroup):
             secondary, storage_supply=secondary_supply,
             storage_setpoint=self.setpoint_temperature,
         )
+        
+    def to_idf_ice_storage_control_object(self,
+        setpoint_temperature:int|float,
+        ) -> list[IdfObject]:
 
+        prefix = "IceStorage_" + self.idf_loopname.encode().hex()
+        objects = [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Clock", f"{self.idf_loopname} StorageCharging", "Schedule Value",
+            ]),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Setpoint", f"{self.idf_loopname} SetpointTemperature",
+                "Schedule:Compact", "Schedule Value",
+            ]),
+        ]
+        lines = [f"SET {prefix}_ChargeNeeded = 0"]
+        for index, storage in enumerate(self.storages):
+            if not isinstance(storage, IceStorage):
+                continue
+            name = f"{prefix}_Tank{index+1}"
+            objects.append(IdfObject("EnergyManagementSystem:Sensor", [
+                name, storage.idf_get_objname(self, index), "Ice Thermal Storage End Fraction",
+            ]))
+            lines += [f"IF {name} < 0.995", f"  SET {prefix}_ChargeNeeded = 1", "ENDIF"]
+
+        lines += [
+            f"SET {prefix}_Setpoint = Null",
+            f"IF (WarmupFlag == 0) && (({prefix}_Clock <= 0) || ({prefix}_ChargeNeeded == 0))",
+            f"  SET {prefix}_Setpoint = {setpoint_temperature:g}",
+            "ENDIF",
+        ]
+        return objects + [
+            IdfObject("EnergyManagementSystem:GlobalVariable", [f"{prefix}_ChargeNeeded"]),
+            IdfObject("EnergyManagementSystem:Program", [f"{prefix}_Program", *lines]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "AfterPredictorBeforeHVACManagers", f"{prefix}_Program",
+            ]),
+        ]
+
+    def to_idf_ice_pump_control_object(self,
+        objects:list[IdfObject],
+        availabilities:tuple[str, ...],
+        ) -> list[IdfObject]:
+
+        if not availabilities:
+            return []
+        prefix = "IceStorage_" + self.idf_loopname.encode().hex()
+        schedule_name = f"{self.idf_loopname} IcePumpAvailability"
+        pump_names = {f"ConstantPump_for_{self.idf_objname}"}
+        pump_names.update(
+            f"VSDPump_for_{chiller.coolingtower.idf_get_objname(chiller, self, index)}"
+            for index, chiller in enumerate(self.systems)
+            if isinstance(chiller, Chiller) and chiller.coolingtower is not None
+        )
+        for obj in objects:
+            if obj.idd.name in ("Pump:ConstantSpeed", "Pump:VariableSpeed") and obj["Name"] in pump_names:
+                obj["Pump Flow Rate Schedule Name"] = schedule_name
+
+        sensors = []
+        lines = [
+            f"SET {prefix}_Pump = 0",
+            f"IF (WarmupFlag > 0) || (Holiday == 2) || (Holiday == 3) || (({prefix}_Clock > 0) && ({prefix}_ChargeNeeded > 0))",
+            f"  SET {prefix}_Pump = 1",
+            "ENDIF",
+        ]
+        for index, availability in enumerate(availabilities, 1):
+            sensor = f"{prefix}_Cooling{index}"
+            sensors.append(IdfObject("EnergyManagementSystem:Sensor", [
+                sensor, availability, "Schedule Value",
+            ]))
+            lines += [f"IF {sensor} > 0", f"  SET {prefix}_Pump = 1", "ENDIF"]
+
+        for obj in objects:
+            if obj.idd.name == "EnergyManagementSystem:ProgramCallingManager" and obj["Name"] == f"{prefix}_Manager":
+                obj["Program Name 2"] = f"{prefix}_PumpProgram"
+                break
+
+        return sensors + [
+            IdfObject("Schedule:Constant", {
+                "Name": schedule_name,
+                "Hourly Value": 1,
+            }),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Pump", schedule_name, "Schedule:Constant", "Schedule Value",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_PumpProgram", *lines,
+            ]),
+        ]
+        
     def to_idf_mixed_storage_object(self) -> list[IdfObject]:
 
         ice_group = ChilledWaterSourceGroup(
@@ -3326,6 +3430,7 @@ class SupplySystem(ABC):
     def idf_get_airflow_rate(self,
         zone:Zone,
         outdoor_airflow_rate:int|float=0,
+        airflow_fraction:float=1.0,
         *,
         airflow_rate:int|float|None=None,
         ) -> float:
@@ -3340,10 +3445,14 @@ class SupplySystem(ABC):
         ):
             raise ValueError("Resolved outdoor airflow must be finite and nonnegative.")
 
+        if not 0 < airflow_fraction <= 1:
+            raise ValueError("airflow_fraction must be in (0, 1].")
 
         supply_flow = airflow_rate
         if supply_flow is None:
-            supply_flow = max(0.01 * zone.floor_area, 2 * outdoor_flow, 1E-6,)
+            supply_flow = max(0.01 * zone.floor_area * airflow_fraction, 2 * outdoor_flow, 1E-6)
+        else:
+            supply_flow *= airflow_fraction
 
         if outdoor_flow > supply_flow:
             raise ValueError(
@@ -4015,12 +4124,14 @@ class AirHandlingUnit(SupplySystem):
     def idf_get_airflow_rate(self,
         zone:Zone,
         outdoor_airflow_rate:int|float,
+        airflow_fraction:float=1.0,
         ) -> float:
 
         self.validate_properties()
         return super().idf_get_airflow_rate(
             zone,
             outdoor_airflow_rate,
+            airflow_fraction,
             airflow_rate=self.airflow_rate,
         )
     

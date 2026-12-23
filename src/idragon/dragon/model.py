@@ -32,6 +32,9 @@ from .shape import (
     Zone       ,
 )
 from .hvac import (   
+    ChilledWaterSourceGroup,
+    FanCoilUnit       ,
+    IceStorage        ,
     SupplySystem     ,
     SupplyGroup      ,
     Generator        ,
@@ -376,7 +379,25 @@ class EnergyModel:
         for processor in postprocessors:
             processor.run(idf)
             
-        return 
+        return
+    
+    def idf_get_ice_pump_availabilities(self, source:ChilledWaterSourceGroup) -> tuple[str, ...]:
+
+        if not source.storages or not all(isinstance(storage, IceStorage) for storage in source.storages):
+            return ()
+        names:dict[str, None] = {}
+        for zone in self.conditioned_zones:
+            for system, availability in zip(zone.supply.systems, zone.supply.availabilities):
+                if system.source is not source:
+                    continue
+                # Unknown demand paths (including AHU) keep native control.
+                if not isinstance(system, FanCoilUnit) or not system.coolable:
+                    return ()
+                schedule = zone.profile.hvac_availability if availability is None else availability
+                if schedule is None:
+                    return ()
+                names[schedule.name] = None
+        return tuple(names)
         
     def to_idf(self, mode: Literal["use","demand"]="use") -> IDF:
         
@@ -430,8 +451,14 @@ class EnergyModel:
 
                     if source in created_sources:
                         continue
+                    
+                    source_objects = source.to_idf_object()
+                    if isinstance(source, ChilledWaterSourceGroup):
+                        source_objects += source.to_idf_ice_pump_control_object(
+                            source_objects, self.idf_get_ice_pump_availabilities(source),
+                        )
 
-                    idf.append(*source.to_idf_object())
+                    idf.append(*source_objects)
                     created_sources.add(source)
             
             EnergyModel.add_absorption_chiller_outputs(idf)
