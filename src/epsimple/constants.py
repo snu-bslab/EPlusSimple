@@ -35,7 +35,7 @@ class Directory:
 class PackageInfo:
     
     NAME    = "epsimple"
-    VERSION = (0,9,0)
+    VERSION = (0,9,1)
     REQUIRED_PYTHON = (3,12)
     
 
