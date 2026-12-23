@@ -613,14 +613,14 @@ class GreenRetrofitModel:
                 
                 # create coolroof layer (outside layer)
                 coolroof_layer = dragon.Layer(
-                    f"{SpecialTag.COOLROOF}{original_construction.layers[0].name}",
+                    f"{SpecialTag.COOLROOF}{original_construction.layers[0].name}:{surface.reflectance}",
                     dragon.Material(
-                        f"{SpecialTag.COOLROOF}{original_construction.layers[0].material.name}",
+                        f"{SpecialTag.COOLROOF}{original_construction.layers[0].material.name}:{surface.reflectance}",
                         original_construction.layers[0].material.conductivity,
                         original_construction.layers[0].material.density,
                         original_construction.layers[0].material.specific_heat,
                         solar_absorptance  =1 - surface.reflectance,
-                        thermal_absorptance=1 - surface.reflectance,
+                        thermal_absorptance=original_construction.layers[0].material.thermal_absorptance,
                     ),
                     original_construction.layers[0].thickness
                 )
