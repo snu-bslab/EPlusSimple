@@ -2727,6 +2727,18 @@ class ChilledWaterSourceGroup(SourceGroup):
                 f"{prefix}_Manager", "AfterPredictorBeforeHVACManagers", f"{prefix}_Program",
             ]),
         ]
+        
+    def idf_get_ice_storage_group(self) -> ChilledWaterSourceGroup:
+
+        if not any(isinstance(storage, ChilledWaterStorage) for storage in self.storages):
+            return self
+
+        return ChilledWaterSourceGroup(
+            f"$STORAGE_ICE$:{self.name}",
+            self.systems,
+            [storage for storage in self.storages if isinstance(storage, IceStorage)],
+            self.pump_type,
+        )
 
     def to_idf_ice_pump_control_object(self,
         objects:list[IdfObject],
@@ -2735,45 +2747,79 @@ class ChilledWaterSourceGroup(SourceGroup):
 
         if not availabilities:
             return []
-        prefix = "IceStorage_" + self.idf_loopname.encode().hex()
-        schedule_name = f"{self.idf_loopname} IcePumpAvailability"
-        pump_names = {f"ConstantPump_for_{self.idf_objname}"}
-        pump_names.update(
-            f"VSDPump_for_{chiller.coolingtower.idf_get_objname(chiller, self, index)}"
-            for index, chiller in enumerate(self.systems)
-            if isinstance(chiller, Chiller) and chiller.coolingtower is not None
-        )
-        for obj in objects:
-            if obj.idd.name in ("Pump:ConstantSpeed", "Pump:VariableSpeed") and obj["Name"] in pump_names:
-                obj["Pump Flow Rate Schedule Name"] = schedule_name
 
-        sensors = []
+        ice_group = self.idf_get_ice_storage_group()
+        mixed_storage = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
+        prefix = "IceStorage_" + ice_group.idf_loopname.encode().hex()
+
+        primary_schedule = f"{ice_group.idf_loopname} IcePumpAvailability"
+        secondary_schedule = (
+            primary_schedule
+            if mixed_storage
+            else f"{ice_group.idf_loopname} IceSecondaryPumpAvailability"
+        )
+        pump_schedules = {
+            f"ConstantPump_for_{ice_group.idf_objname}": primary_schedule,
+            f"{ice_group.idf_loopname} Secondary Pump": secondary_schedule,
+        }
+        pump_schedules.update({
+            f"VSDPump_for_{chiller.coolingtower.idf_get_objname(chiller, ice_group, index)}": primary_schedule
+            for index, chiller in enumerate(ice_group.systems)
+            if isinstance(chiller, Chiller) and chiller.coolingtower is not None
+        })
+        for obj in objects:
+            if obj.idd.name not in ("Pump:ConstantSpeed", "Pump:VariableSpeed"):
+                continue
+            if obj["Name"] in pump_schedules:
+                obj["Pump Flow Rate Schedule Name"] = pump_schedules[obj["Name"]]
+
+        controls = [(f"{prefix}_Pump", primary_schedule)]
+        if not mixed_storage:
+            controls.append((f"{prefix}_SecondaryPump", secondary_schedule))
+
+        # In a mixed system the ice loop also supplies the water charging HX.
+        # Keep the entire charging window available even when ice is full.
+        charging_condition = f"({prefix}_Clock > 0)"
+        if not mixed_storage:
+            charging_condition += f" && ({prefix}_ChargeNeeded > 0)"
+
         lines = [
-            f"SET {prefix}_Pump = 0",
-            f"IF (WarmupFlag > 0) || (Holiday == 2) || (Holiday == 3) || (({prefix}_Clock > 0) && ({prefix}_ChargeNeeded > 0))",
+            *(f"SET {actuator} = 0" for actuator, _ in controls),
+            "IF (WarmupFlag > 0) || (Holiday == 2) || (Holiday == 3)",
+            *(f"  SET {actuator} = 1" for actuator, _ in controls),
+            "ENDIF",
+            f"IF {charging_condition}",
             f"  SET {prefix}_Pump = 1",
             "ENDIF",
         ]
+        control_objects = []
         for index, availability in enumerate(availabilities, 1):
             sensor = f"{prefix}_Cooling{index}"
-            sensors.append(IdfObject("EnergyManagementSystem:Sensor", [
+            control_objects.append(IdfObject("EnergyManagementSystem:Sensor", [
                 sensor, availability, "Schedule Value",
             ]))
-            lines += [f"IF {sensor} > 0", f"  SET {prefix}_Pump = 1", "ENDIF"]
+            lines += [
+                f"IF {sensor} > 0",
+                *(f"  SET {actuator} = 1" for actuator, _ in controls),
+                "ENDIF",
+            ]
 
         for obj in objects:
             if obj.idd.name == "EnergyManagementSystem:ProgramCallingManager" and obj["Name"] == f"{prefix}_Manager":
                 obj["Program Name 2"] = f"{prefix}_PumpProgram"
                 break
 
-        return sensors + [
-            IdfObject("Schedule:Constant", {
-                "Name": schedule_name,
-                "Hourly Value": 1,
-            }),
-            IdfObject("EnergyManagementSystem:Actuator", [
-                f"{prefix}_Pump", schedule_name, "Schedule:Constant", "Schedule Value",
-            ]),
+        for actuator, schedule in controls:
+            control_objects += [
+                IdfObject("Schedule:Constant", {
+                    "Name": schedule,
+                    "Hourly Value": 1,
+                }),
+                IdfObject("EnergyManagementSystem:Actuator", [
+                    actuator, schedule, "Schedule:Constant", "Schedule Value",
+                ]),
+            ]
+        return control_objects + [
             IdfObject("EnergyManagementSystem:Program", [
                 f"{prefix}_PumpProgram", *lines,
             ]),
@@ -2781,16 +2827,11 @@ class ChilledWaterSourceGroup(SourceGroup):
         
     def to_idf_mixed_storage_object(self) -> list[IdfObject]:
 
-        ice_group = ChilledWaterSourceGroup(
-            f"$STORAGE_ICE$:{self.name}",
-            self.systems,
-            [system for system in self.storages if isinstance(system, IceStorage)],
-            self.pump_type,
-        )
+        ice_group = self.idf_get_ice_storage_group()
         water_group = ChilledWaterSourceGroup(
             self.name,
             self.systems,
-            [system for system in self.storages if isinstance(system, ChilledWaterStorage)],
+            [storage for storage in self.storages if isinstance(storage, ChilledWaterStorage)],
             self.pump_type,
         )
 
