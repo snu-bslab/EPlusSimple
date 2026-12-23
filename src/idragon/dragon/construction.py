@@ -191,23 +191,52 @@ class Layer:
     def heat_capacity(self) -> float: # J/m2K
         return self.material.specific_heat * self.material.density * self.thickness
     
+    @property
+    def idf_layer_count(self) -> int:
+
+        MAX_CTF_NODES = 19
+        TARGET_CTF_TIMESTEP = 5.0  # h
+        MAX_LAYER_THICKNESS = 3.0  # m
+
+        timestep = (
+            self.heat_capacity
+            / self.U
+            / (MAX_CTF_NODES**2 * 3600)
+        )
+
+        return max(
+            1,
+            math.ceil(math.sqrt(timestep / TARGET_CTF_TIMESTEP)),
+            math.ceil(self.thickness / MAX_LAYER_THICKNESS),
+        )
+
+    @property
+    def idf_layer_name(self) -> str:
+
+        count = self.idf_layer_count
+
+        return (
+            self.name
+            if count == 1
+            else f"$CTF_SPLIT${self.name}:{count}"
+        )
+
     def to_idf_object(self) -> IdfObject:
-        
+
         return IdfObject(
             "Material",
             [
-                self.name                   ,
+                self.idf_layer_name,
                 str(self.material.roughness),
-                self.thickness              ,
-                self.material.conductivity  ,
-                self.material.density       ,
-                self.material.specific_heat ,
+                self.thickness / self.idf_layer_count,
+                self.material.conductivity,
+                self.material.density,
+                self.material.specific_heat,
                 self.material.thermal_absorptance,
-                self.material.solar_absorptance  ,
+                self.material.solar_absorptance,
                 self.material.visible_absorptance,
             ]
         )
-    
     def __eq__(self, other:Layer):
         return (self.material == other.material) and (self.thickness==other.thickness)
 
@@ -263,12 +292,35 @@ class Construction:
             name = self.name + "_reversed"
         return Construction(name, *self.layers[::-1])
     
+    @property
+    def idf_layer_count(self) -> int:
+        return sum(layer.idf_layer_count for layer in self.layers)
+
     def to_idf_object(self, surface:Surface):
-        
-        idf_object_construction = IdfObject("Construction",
-            [f"{self.name}:for:{surface.name}"] + [layer.name for layer in self.layers]
+
+        idf_object_construction = IdfObject(
+            "Construction",
+            [f"{self.name}:for:{surface.name}"],
         )
-        
+
+        count = self.idf_layer_count
+        max_layers = len(idf_object_construction.allowed_keys) - 1
+
+        if count > max_layers:
+            raise ValueError(
+                f"Construction '{self.name}' requires {count} IDF layers; "
+                f"the IDD allows {max_layers}."
+            )
+
+        layer_names = [
+            layer.idf_layer_name
+            for layer in self.layers
+            for _ in range(layer.idf_layer_count)
+        ]
+
+        for index, name in enumerate(layer_names, start=1):
+            idf_object_construction[index] = name
+
         return [idf_object_construction]
     
     def __eq__(self, other:Construction) -> bool:
