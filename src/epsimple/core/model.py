@@ -657,8 +657,16 @@ class GreenRetrofitModel:
         ) -> dict[str, list[dragon.Surface]]:
         
         # collect surfaces
+        MIN_WALL_WIDTH = 0.01  # m
         surfaces_by_zone = {
-            zone.ID: [copy(srf) for srf in zone.surface]
+            zone.ID: [
+                copy(srf) for srf in zone.surface
+                if not (
+                    srf.type == SurfaceType.WALL
+                    and srf.construction is not OpenConstruction()
+                    and srf.area < MIN_WALL_WIDTH * max(zone.height, srf.adjacent_zone.height if srf.adjacent_zone is not None else zone.height)
+                )
+            ]
             for zone in self.zone
         }
         surface_dict = {
