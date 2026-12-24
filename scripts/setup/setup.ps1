@@ -179,9 +179,8 @@ $EnergyPlusLegacyDir = Join-Path $RuntimeDir 'energyplus'
 $WeatherRootDir = Join-Path $RuntimeDir 'Weather'
 $WeatherTmyDir = Join-Path $WeatherRootDir 'TMY'
 $WeatherExtractDir = Join-Path $RuntimeDir '_weather_extract'
-$WeatherZipPath = Join-Path $DownloadDir 'Korean_TMY.zip'
-
-$WeatherReleaseApiUrl = 'https://api.github.com/repos/snu-bslab/EPlusSimple-resources/releases/tags/weather%2Fv1'
+$WeatherZipPath = Join-Path $DownloadDir 'KoreanTMY-v2.zip'
+$WeatherReleaseApiUrl = 'https://api.github.com/repos/snu-bslab/EPlusSimple-resources/releases/tags/weather%2Fv2'
 
 # Prefer assets containing both "Korean" or "Korea" and "TMY".
 # Source-code archives are not returned as normal release assets by the release
@@ -625,9 +624,12 @@ function Initialize-WeatherRuntime {
         Remove-DirectoryIfExists $WeatherTmyDir
     }
 
-    if (Test-DirectoryHasFiles -Path $WeatherTmyDir) {
-        Write-Host " ...Found existing weather data: $WeatherTmyDir"
-        return
+    if (Test-Path -LiteralPath $WeatherTmyDir) {
+        $epwFiles = @(Get-ChildItem -LiteralPath $WeatherTmyDir -File -Filter '*.epw')
+        if ($epwFiles.Count -eq 79 -and @($epwFiles | Where-Object { $_.Name -notlike '*_TMYx.2011-2025.epw' }).Count -eq 0) {
+            Write-Host " ...Found existing weather data: $WeatherTmyDir"
+            return
+        }
     }
 
     New-DirectoryIfMissing $WeatherRootDir

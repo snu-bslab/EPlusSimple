@@ -1521,7 +1521,7 @@
                 {
                     "id": "FLCL-0x000000",
                     "name": "연료전지",
-                    "capacity": 1000,
+                    "capacity": 100,
                     "electric_efficiency": 0.45,
                     "heat_recovery_efficiency": 0.35
                 }
