@@ -1481,7 +1481,7 @@ class DirectFiredAbsorptionChiller(SourceSystem):
                 "Sizing Factor": group.sizing_factor(index),
                 "Nominal Cooling Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Heating to Cooling Capacity Ratio": 0,
-                "Fuel Input to Cooling Output Ratio": 1 / (self.cop * self.heatsource.efficiency),
+                "Fuel Input to Cooling Output Ratio": 1 / self.cop,
                 "Fuel Input to Heating Output Ratio": 1 / self.heatsource.efficiency,
                 "Electric Input to Cooling Output Ratio": 0.0045,
                 "Electric Input to Heating Output Ratio": 0,

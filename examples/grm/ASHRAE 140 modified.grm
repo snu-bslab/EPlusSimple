@@ -318,6 +318,9 @@
             "absorption_chiller": [
 
             ],
+            "absorption_chiller_heater": [
+
+            ],
             "district_cooling": [
 
             ],

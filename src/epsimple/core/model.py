@@ -52,6 +52,7 @@ from . import (
     ElectricRadiantFloor,
     SourceSystem      ,
     Boiler            ,
+    AbsorptionChillerHeater,
     HydronicHeatPump  ,
     DistrictHeating   ,
     DistrictCooling   ,
@@ -1057,14 +1058,18 @@ class GreenRetrofitResult:
             for system in loop.systems:
                 if isinstance(system, DistrictHeating):
                     columns[Fuel.DISTRICTHEATING.name] = f"{prefix}_DISTRICTHEATINGWATER [kWh]"
-                elif isinstance(system, Boiler):
-                    fuel = Fuel(system.fuel)
+                    
+                elif isinstance(system, (Boiler, AbsorptionChillerHeater)):
+                    fuel = Fuel(system.fuel) if isinstance(system, Boiler) else system.boiler_fuel
                     columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
                     columns[fuel.name] = f"{prefix}_{fuel.to_dragon().value.upper()} [kWh]"
+                    
                 elif isinstance(system, HydronicHeatPump):
                     columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
+                    
             table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", columns)
             usage["load"] += table["load"]
+            
             # EPlusSimple allocation: a shared loop serves DHW and space heating.
             # Limit the DHW share to the measured input, even with pump heat or carryover.
             share = 1.0

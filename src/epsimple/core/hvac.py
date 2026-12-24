@@ -757,7 +757,7 @@ class AbsorptionChiller(SourceSystem):
         if self.boiler_fuel == Fuel.DISTRICTHEATING:
             self.boiler_efficiency = None
         else:
-            self.boiler_efficiency = 0.85 if boiler_efficiency is None else boiler_efficiency
+            self.boiler_efficiency = boiler_efficiency
 
         # set default ID if not specified
         if ID is None:
@@ -795,6 +795,10 @@ class AbsorptionChiller(SourceSystem):
     @validate_range(min=math.nextafter(0,math.inf), max=1)
     @validate_type(int, float, allow_none=True)
     def boiler_efficiency(self, value: int|float|None) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("boiler_efficiency must be a number, not bool.")
+
         self.__boiler_efficiency = value
         
     @property
@@ -853,7 +857,7 @@ class AbsorptionChiller(SourceSystem):
             ID=input.id
         )
         
-    def to_dragon(self) -> dragon.AbsorptionChiller:
+    def to_dragon(self) -> dragon.DirectFiredAbsorptionChiller|dragon.HotWaterAbsorptionChiller:
 
         coolingtower = dragon.OpenSingleSpeedCoolingTower(
             f"CoolingTower_for_{self.ID}",
@@ -872,15 +876,18 @@ class AbsorptionChiller(SourceSystem):
                 coolingtower ,
             )
 
+        # Apply external boiler efficiency only to a heat-driven COP.
+        efficiency = 1.0 if self.boiler_efficiency is None else self.boiler_efficiency
+
         boiler = dragon.Boiler(
             f"Boiler_for_{self.ID}",
             self.boiler_fuel.to_dragon(),
-            self.boiler_efficiency
+            efficiency,
         )
 
         return dragon.DirectFiredAbsorptionChiller(
             self.ID,
-            self.cop     ,
+            self.cop * efficiency,
             self.capacity,
             boiler       ,
             coolingtower ,
@@ -896,10 +903,12 @@ class AbsorptionChiller(SourceSystem):
 
         if self.boiler_fuel == Fuel.DISTRICTHEATING:
             heat_str = f"\t- heat source={self.boiler_fuel}"
+        elif self.boiler_efficiency is None:
+            heat_str = f"\t- fuel={self.boiler_fuel}"
         else:
             heat_str = (
                 f"\t- fuel={self.boiler_fuel}, "
-                f"combustion efficiency={self.boiler_efficiency}"
+                f"external boiler efficiency={self.boiler_efficiency}"
             )
 
         return (
@@ -910,7 +919,131 @@ class AbsorptionChiller(SourceSystem):
     
     def __repr__(self) -> str:
         return f"<AbsorptionChiller {self.name} (ID={self.ID}) at {hex(id(self))}>"
-    
+
+
+class AbsorptionChillerHeater(AbsorptionChiller):
+
+    SUPPORTED_BOILER_FUELS = [
+        Fuel.NATURALGAS,
+        Fuel.LPG       ,
+        Fuel.OIL       ,
+    ]
+
+    def __init__(self,
+        name:str,
+        cop               :int|float|None=None,
+        capacity          :int|float|None=None,
+        boiler_fuel       :str|Fuel|None=None,
+        heating_efficiency:int|float|None=None,
+        heating_capacity  :int|float|None=None,
+        *,
+        ID:str|None=None,
+        ) -> None:
+
+        super().__init__(name, cop, capacity, boiler_fuel, ID=ID)
+
+        # heating properties
+        self.heating_efficiency = 0.85 if heating_efficiency is None else heating_efficiency
+        self.heating_capacity   = heating_capacity
+
+    """ fundamental properties
+    """
+
+    @property
+    def heating_efficiency(self) -> int|float:
+        return self.__heating_efficiency
+
+    @heating_efficiency.setter
+    @validate_type(int, float)
+    @validate_range(min=math.nextafter(0,math.inf), max=1)
+    def heating_efficiency(self, value:int|float) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("heating_efficiency must be a number, not bool.")
+
+        if not math.isfinite(value):
+            raise ValueError("heating_efficiency must be finite.")
+
+        self.__heating_efficiency = value
+
+    @property
+    def heating_capacity(self) -> int|float|None:
+        return self.__heating_capacity
+
+    @heating_capacity.setter
+    @validate_type(int, float, allow_none=True)
+    @validate_range(min=math.nextafter(0,math.inf))
+    def heating_capacity(self, value:int|float|None) -> None:
+
+        if isinstance(value, bool):
+            raise TypeError("heating_capacity must be a number, not bool.")
+
+        if value is not None and not math.isfinite(value):
+            raise ValueError("heating_capacity must be finite.")
+
+        self.__heating_capacity = value
+
+    """ identity and equality
+    """
+
+    def __hash__(self) -> int:
+        return hash(self.ID)
+
+    def __eq__(self, other:AbsorptionChillerHeater) -> bool:
+
+        if not isinstance(other, AbsorptionChillerHeater):
+            raise TypeError(
+                f"Cannot compare {type(self)} instance with {type(other)} instance"
+            )
+
+        return super().__eq__(other) and\
+               (self.heating_efficiency == other.heating_efficiency) and\
+               (self.heating_capacity   == other.heating_capacity  )
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace
+        ) -> AbsorptionChillerHeater:
+
+        return AbsorptionChillerHeater(
+            input.name,
+            getattr(input, "cop_cooling"       , None),
+            getattr(input, "capacity_cooling"  , None),
+            input.fuel_type,
+            getattr(input, "heating_efficiency", None),
+            getattr(input, "capacity_heating"  , None),
+            ID=input.id,
+        )
+
+    def to_dragon(self) -> dragon.DirectFiredAbsorptionChiller:
+
+        chiller = super().to_dragon()
+        chiller.heatsource.efficiency = self.heating_efficiency
+        chiller.heatsource.capacity   = self.heating_capacity
+
+        return chiller
+
+    """ representation
+    """
+
+    def __str__(self) -> str:
+
+        heating_cap_str = f"{self.heating_capacity*Unit.W_TO_KW:4,.1f}kW" if self.heating_capacity is not None else "autosize"
+        cooling_cap_str = f"{self.capacity*Unit.W_TO_KW:4,.1f}kW" if self.capacity is not None else "autosize"
+
+        return (
+            f"AbsorptionChillerHeater {self.name} (ID={self.ID})\n"
+            f"\t- fuel={self.boiler_fuel}\n"
+            f"\t- heating capacity={heating_cap_str}, eff.={self.heating_efficiency*Unit.FRACTION_TO_PERCENT:.1f}%\n"
+            f"\t- cooling capacity={cooling_cap_str}, COP={self.cop:4.2f}"
+        )
+
+    def __repr__(self) -> str:
+        return f"<AbsorptionChillerHeater {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
     
 class DistrictHeating(SourceSystem):
     
@@ -1595,9 +1728,10 @@ class Loop:
 class HotWaterLoop(Loop):
 
     SUPPORTED_SOURCES = (
-        Boiler          ,
-        DistrictHeating ,
-        HydronicHeatPump,
+        Boiler                 ,
+        DistrictHeating        ,
+        HydronicHeatPump       ,
+        AbsorptionChillerHeater,
     )
 
     def __init__(self,
@@ -1658,7 +1792,12 @@ class HotWaterLoop(Loop):
 
         return dragon.HotWaterSourceGroup(
             self.ID,
-            [source_dict[system.ID] for system in self.systems],
+            [
+                source_dict[system.ID].heatsource
+                if isinstance(system, AbsorptionChillerHeater)
+                else source_dict[system.ID]
+                for system in self.systems
+            ],
             pump_type=self.pump_type,
         )
 
@@ -3155,16 +3294,17 @@ Loop.TYPE_MAPPER = {
 }
 
 SourceSystem.TYPE_MAPPER = {
-    "dx_heatpump"            : DXHeatPump          ,
-    "air_source_heatpump"    : AirSourceHeatPump   ,
-    "water_source_heatpump"  : WaterSourceHeatPump ,
-    "ground_source_heatpump" : GroundSourceHeatPump,
-    "chiller"                : Chiller             ,
-    "absorption_chiller"     : AbsorptionChiller   ,
-    "district_cooling"       : DistrictCooling     ,
-    "boiler"                 : Boiler              ,
-    "steam_boiler"           : SteamBoiler         ,
-    "district_heating"       : DistrictHeating     ,
+    "dx_heatpump"              : DXHeatPump             ,
+    "air_source_heatpump"      : AirSourceHeatPump      ,
+    "water_source_heatpump"    : WaterSourceHeatPump    ,
+    "ground_source_heatpump"   : GroundSourceHeatPump   ,
+    "chiller"                  : Chiller                ,
+    "absorption_chiller"       : AbsorptionChiller      ,
+    "absorption_chiller_heater": AbsorptionChillerHeater,
+    "district_cooling"         : DistrictCooling        ,
+    "boiler"                   : Boiler                 ,
+    "steam_boiler"             : SteamBoiler            ,
+    "district_heating"         : DistrictHeating        ,
 }
 
 HeatStorageSystem.TYPE_MAPPER = {

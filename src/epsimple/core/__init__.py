@@ -46,6 +46,7 @@ from .hvac import (
     GroundSourceHeatPump,
     Chiller             ,
     AbsorptionChiller   ,
+    AbsorptionChillerHeater,
     DistrictHeating     ,
     DistrictCooling     ,
     Boiler              ,
