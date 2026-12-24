@@ -143,8 +143,20 @@ class EnergyModel:
             "EndUseEnergyConsumptionPropaneMonthly"    ,
             "EndUseEnergyConsumptionGasolineMonthly"   ,
             "EndUseEnergyConsumptionOtherFuelsMonthly" ,
-            "SystemSummary"                            ,
         ])
+        
+        # Occupied unmet hours and mean temperatures during those hours.
+        idf["OutputControl:ReportingTolerances"].append([0.5, 0.5])
+
+        table = ["EPS_UNMET_ANNUAL", None, None]
+        for mode in ("Heating", "Cooling"):
+            table += [
+                f"Zone {mode} Setpoint Not Met While Occupied Time", "HoursNonZero", 6,
+                "Zone Mean Air Temperature", "SumOrAverageDuringHoursShown", 6,
+                f"Zone Thermostat {mode} Setpoint Temperature", "SumOrAverageDuringHoursShown", 6,
+            ]
+        idf["Output:Table:Annual"].append(table)
+
         
         idf["Output:Table:Monthly"].append([
             "ElectricityBalanceMonthly",

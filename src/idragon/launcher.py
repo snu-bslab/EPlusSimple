@@ -136,15 +136,20 @@ class EnergyPlusResult:
                     df.index.name = "index"
                     tbl[report_match.group("reportname")] = df
                     
-                # EnergyPlus SystemSummary: zone-level setpoint not met hours.
+                # Annual zone-level unmet hours and conditional temperatures.
                 report = re.search(
-                    r"(?m)^Time Setpoint Not Met\s*\n(?P<body>,,[^\n]+\n(?:,[^\n]+\n)+)",
+                    r"(?ms)^REPORT:,EPS_UNMET_ANNUAL\nFOR:,Entire Facility\nCustom Annual Report\n\n(?P<body>,,.+?)\n,+\n",
                     text,
                 )
                 if report is not None:
-                    df = pd.read_csv(StringIO(report.group("body")), usecols=range(1, 6), index_col=0, keep_default_na=False)
+                    df = pd.read_csv(StringIO(report.group("body")), usecols=range(1, 8), index_col=0, keep_default_na=False)
                     df.index.name = "index"
-                    tbl["Time Setpoint Not Met"] = df
+                    df.columns = [
+                        "heating_hours", "heating_temperature", "heating_setpoint",
+                        "cooling_hours", "cooling_temperature", "cooling_setpoint",
+                    ]
+                    tbl["EPS_UNMET_ANNUAL"] = df
+
                 
             case _:
                 pass

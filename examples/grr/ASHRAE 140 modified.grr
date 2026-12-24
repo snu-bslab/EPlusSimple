@@ -9,6 +9,7 @@
             "cooling": 48.0,
             "hotwater": 48.0,
             "lighting": 48.0,
+            "equipment": 48.0,
             "circulation": 48.0,
             "generation": 48.0
         },
@@ -294,7 +295,9 @@
         }
     },
     "hvac_results": {
-        "averaged_heating_unmet_hours": 27.67,
-        "averaged_cooling_unmet_hours": 10.17
+        "averaged_heating_unmet_hours": 12.83,
+        "averaged_cooling_unmet_hours": 9.83,
+        "averaged_heating_unmet_deltaT": 0.82,
+        "averaged_cooling_unmet_deltaT": 3.88
     }
 }

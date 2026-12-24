@@ -1307,7 +1307,7 @@ class GreenRetrofitResult:
                 for value in electricity_used_onsite
             ]
         
-        areas = self.model.energy_areas
+        areas = self.model.enduse_areas
         for use in df_site.columns:
             area = areas["generation" if use == "generators" else use]
             if area == 0 and any(abs(v) > 1e-9 for values in df_site[use] for v in values):
@@ -1345,36 +1345,48 @@ class GreenRetrofitResult:
         
         return df_cost
 
-    def get_averaged_unmet_hours(self, mode:Literal["heating", "cooling"]) -> float|None:
-        
+    def get_averaged_unmet(self, mode:Literal["heating", "cooling"]) -> tuple[float|None, float|None]:
+
         if mode == "heating":
             zones = [zone for zone in self.model.zone if zone.is_heatable]
-            column = "During Occupied Heating [hr]"
         elif mode == "cooling":
             zones = [zone for zone in self.model.zone if zone.is_coolable]
-            column = "During Occupied Cooling [hr]"
         else:
             raise ValueError(f"Unknown HVAC mode: {mode}")
-        
-        areas = {
+
+        areas = pd.Series({
             zone.ID.upper(): zone.get_area(self.model)
             for zone in zones
             if zone.get_area(self.model) > 0
-        }
-        areasum = sum(areas.values())
-        if areasum == 0:
-            return None
-        
-        # EnergyPlus SystemSummary: occupied unmet hours per zone.
-        table = self.result_use.tbl.get("Time Setpoint Not Met")
-        if table is None:
-            return None
-        
-        table = table.rename(index=lambda name: str(name).upper())
-        hours = table.loc[list(areas), column].astype(float)
+        }, dtype=float)
+
+        table = self.result_use.tbl.get("EPS_UNMET_ANNUAL")
+        if areas.empty or table is None:
+            return None, None
+
+        table = table.loc[areas.index]
+        hours = table[f"{mode}_hours"].astype(float)
         if any(not math.isfinite(value) or value < 0 for value in hours):
             raise ValueError(f"Invalid {mode} unmet hours.")
-        return float(sum(hours[ID] * area for ID, area in areas.items()) / areasum)
+
+        weights = hours * areas
+        weight_sum = weights.sum()
+        if weight_sum == 0:
+            return 0.0, None
+
+        # Average temperature deviation only over affected area-hours.
+        active = weights > 0
+        temperature = table.loc[active, f"{mode}_temperature"].astype(float)
+        setpoint = table.loc[active, f"{mode}_setpoint"].astype(float)
+        deltaT = setpoint - temperature if mode == "heating" else temperature - setpoint
+        if any(not math.isfinite(value) for value in deltaT):
+            raise ValueError(f"Invalid {mode} unmet temperature deviation.")
+
+        return (
+            float(weight_sum / areas.sum()),
+            float((deltaT * weights[active]).sum() / weight_sum),
+        )
+
 
     
     def to_dict(self) -> dict:
@@ -1387,6 +1399,8 @@ class GreenRetrofitResult:
         df_source = self.to_source_uses()
         df_co2 = self.to_co2()
         df_cost = self.to_cost()
+        unmet_heating_hours, unmet_heating_deltaT = self.get_averaged_unmet("heating")
+        unmet_cooling_hours, unmet_cooling_deltaT = self.get_averaged_unmet("cooling")
         
         # convert result dataframe to a dictionary tree
         result_dict = {
@@ -1416,8 +1430,10 @@ class GreenRetrofitResult:
                 "cost"       : df_cost.to_dict(),
             },
             "hvac_results": {
-                "averaged_heating_unmet_hours": rounded(self.get_averaged_unmet_hours("heating")),
-                "averaged_cooling_unmet_hours": rounded(self.get_averaged_unmet_hours("cooling")),
+                "averaged_heating_unmet_hours": rounded(unmet_heating_hours),
+                "averaged_cooling_unmet_hours": rounded(unmet_cooling_hours),
+                "averaged_heating_unmet_deltaT": rounded(unmet_heating_deltaT),
+                "averaged_cooling_unmet_deltaT": rounded(unmet_cooling_deltaT),
             },
         }
         
