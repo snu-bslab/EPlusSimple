@@ -1092,11 +1092,14 @@ class GreenRetrofitResult:
             },
         ).to_dict(orient="list")
         
-        energy["hotwater"] = [
-            min(heat, demand)
-            for heat, demand in zip(energy["hotwater"], self.get_domestic_hotwater_energy())
-        ]
-        
+        # Actual preheat in the plant calculation, not theoretical waste heat.
+        if "EPS_DHW_RECOVERY_MONTHLY" in self.result_use.tbl:
+            energy["hotwater"] = self.result_use.get_monthly_table(
+                "EPS_DHW_RECOVERY_MONTHLY",
+                {"hotwater": "EPS_DHW_RECOVERY_APPLIED [kWh]"},
+            )["hotwater"].tolist()
+        else:
+            energy["hotwater"] = [0.0] * 12
         return energy
     
     def to_demands(self) -> pd.DataFrame | None:
@@ -1238,19 +1241,18 @@ class GreenRetrofitResult:
             column = "DISTRICTCOOLING:PLANT [kWh]"
             if column in table.columns:
                 df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = table[column].iloc[:12].astype(float).tolist()
+
         # EnergyPlus 26.2 (Boilers.cc, PlantLoopHeatPumpEIR.cc): plant fuel is metered under Heating.
         # EPlusSimple also assigns the district balance after absorption cooling to heating.
         # Reclassify DHW before rounding. Pumps remain in circulation.
         hotwater = self.get_hotwater_use()
         fuel_cell_energy = self.get_fuel_cell_energy()
         load = hotwater["load"]
-        recovered = pd.Series(fuel_cell_energy["hotwater"], index=load.index)
-        credit = (recovered / load.where(load > 0)).fillna(0).clip(0, 1)
         for fuel in df_site.index:
             heating = pd.Series(df_site.loc[fuel, "heating"], index=load.index)
             water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
             df_site.loc[fuel, "heating"] = (heating - hotwater[fuel]).clip(lower=0).tolist()
-            df_site.loc[fuel, "hotwater"] = (water + hotwater[fuel] * (1 - credit)).tolist()
+            df_site.loc[fuel, "hotwater"] = (water + hotwater[fuel]).tolist()
         df_site = df_site.map(lambda values: [round(v/self.area, self.VALID_DIGITS) for v in values])
 
         # fuel consumed by fuel cells

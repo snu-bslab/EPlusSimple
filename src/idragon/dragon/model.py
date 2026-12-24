@@ -334,6 +334,88 @@ class EnergyModel:
                 idf["Meter:Custom"].append([meter, "Generic", *fields])
                 table.extend([meter, "SumOrAverage"])
             idf["Output:Table:Monthly"].append(table)
+
+    def add_fuel_cell_hotwater_preheat(self,
+        idf    :IDF,
+        systems:list[FuelCell],
+        ) -> None:
+        
+        if not systems or not self.hotwater or "DHW Cold Temperature" not in idf["Schedule:Constant"].names:
+            return
+        
+        zones = [
+            zone for zone in self.zone
+            if zone.profile.hotwater is not None and zone.profile.hotwater.max > 0 and zone.floor_area > 0
+        ]
+        if not zones:
+            return
+        
+        # Equivalent DHW preheat: no thermal storage or distribution loss.
+        # E+ 26.2: WaterUse.cc and MicroturbineElectricGenerator.cc.
+        cold = DomesticHotWater.COLD_TEMPERATURE
+        delta = DomesticHotWater.TARGET_TEMPERATURE - cold
+        fixture = DomesticHotWater("DHW")
+        flows = {}
+        for zone in zones:
+            name = zone.profile.hotwater.name
+            flows[name] = flows.get(name, 0) + fixture.idf_get_peak_flow_rate(zone)
+        
+        lines = ["SET QDHW = 0", "SET QAvailable = 0"]
+        for index, (name, flow) in enumerate(flows.items(), start=1):
+            sensor = f"DHWDraw{index}"
+            idf["EnergyManagementSystem:Sensor"].append([sensor, name, "Schedule Value"])
+            # W at target temperature; flow in m3/s, 40 Wh/L.
+            lines.append(f"SET QDHW = QDHW + {sensor} * {flow * DomesticHotWater.HEAT_PER_LITER * 3600000}")
+        
+        for index, system in enumerate(systems, start=1):
+            sensor = f"DHWFC{index}"
+            idf["EnergyManagementSystem:Sensor"].append([
+                sensor, system.idf_objname, "Generator Produced AC Electricity Rate",
+            ])
+            lines.append(f"SET QAvailable = QAvailable + {sensor} * {system.heat_recovery_efficiency / system.electric_efficiency}")
+        
+        idf["EnergyManagementSystem:Sensor"].append([
+            "DHWColdPrevious", "DHW Cold Temperature", "Schedule Value",
+        ])
+        idf["EnergyManagementSystem:Actuator"].append([
+            "DHWColdAct", "DHW Cold Temperature", "Schedule:Constant", "Schedule Value",
+        ])
+        report_lines = lines.copy()
+        lines += [
+            "IF QDHW > 0",
+            "SET QRecovery = @Min QDHW QAvailable",
+            f"SET DHWColdAct = 0.5 * DHWColdPrevious + 0.5 * ({cold} + QRecovery / QDHW * {delta})",
+            "ELSE",
+            f"SET DHWColdAct = {cold}",
+            "ENDIF",
+        ]
+        idf["EnergyManagementSystem:Program"].append(["DHWPreheat", *lines])
+        idf["EnergyManagementSystem:ProgramCallingManager"].append([
+            "DHWPreheatManager", "InsideHVACSystemIterationLoop", "DHWPreheat",
+        ])
+        
+        report_lines += [
+            f"SET QApplied = QDHW * (DHWColdPrevious - {cold}) / {delta}",
+            "SET QRequested = @Min QDHW QAvailable",
+            "SET EApplied = QApplied * SystemTimeStep * 3600",
+            "SET EOver = (@Max 0 (QApplied - QRequested)) * SystemTimeStep * 3600",
+            "SET EUnder = (@Max 0 (QRequested - QApplied)) * SystemTimeStep * 3600",
+        ]
+        report = "ReportDHWPreheat"
+        idf["EnergyManagementSystem:Program"].append([report, *report_lines])
+        idf["EnergyManagementSystem:ProgramCallingManager"].append([
+            f"{report}Manager", "EndOfSystemTimestepBeforeHVACReporting", report,
+        ])
+        table = ["EPS_DHW_RECOVERY_MONTHLY", 6]
+        for name, variable in (("APPLIED", "EApplied"), ("OVER", "EOver"), ("UNDER", "EUnder")):
+            output = f"DHW Preheat {name}"
+            meter  = f"EPS_DHW_RECOVERY_{name}"
+            idf["EnergyManagementSystem:OutputVariable"].append([
+                output, variable, "Summed", "SystemTimestep", report, "J",
+            ])
+            idf["Meter:Custom"].append([meter, "Generic", "EMS", output])
+            table.extend([meter, "SumOrAverage"])
+        idf["Output:Table:Monthly"].append(table)
     
     @staticmethod
     def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
@@ -582,6 +664,7 @@ class EnergyModel:
                 idf.append(*fuel_cell.to_idf_object(demand_meter=demand_meter))
 
             EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
+            self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
 
         check_idf(idf)
         return idf
