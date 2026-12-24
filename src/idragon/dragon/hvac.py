@@ -5509,6 +5509,8 @@ class ElectricRadiantFloor(SupplySystem):
 
 class DomesticHotWater:
     
+    HEAT_PER_LITER = 40   # Wh/L
+
     def __init__(self,
         name      :str,
         fuel      :Fuel,

@@ -3503,6 +3503,15 @@ class Profile:
         self.lighting          =lighting
         self.equipment         =equipment
         self.hotwater          =hotwater
+        
+    def idf_get_hotwater_schedule(self) -> Schedule|None:
+        # EnergyPlus Input Output Reference, WaterUse:Equipment: fraction of peak flow.
+        # Use one peak across the entire year, including custom profiles.
+        if self.hotwater is None or self.hotwater.max == 0:
+            return None
+        schedule = (self.hotwater / self.hotwater.max).astype(ScheduleType.FRACTION)
+        schedule.name = self.hotwater.name
+        return schedule
     
     def to_idf_object(self) -> list[IdfObject]:
         
@@ -3515,7 +3524,7 @@ class Profile:
                 self.occupant ,
                 self.lighting ,
                 self.equipment,
-                self.hotwater ,
+                self.idf_get_hotwater_schedule(),
             ]
             if isinstance(schedule, Schedule)
         ]

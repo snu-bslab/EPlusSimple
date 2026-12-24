@@ -68,7 +68,16 @@ class KoreanUsageProfile(Profile):
     datapath = Directory.PROFILE_DIR / "KoreanUsageProfile.csv"
     
     PEOPLE_ACTIVITY_LEVEL = 70   # W/person, 현열
-    DHW_HEAT_PER_LITER    = 40   # Wh/L
+    DHW_HEAT_PER_LITER    = dragon.DomesticHotWater.HEAT_PER_LITER
+    
+    # ANSI/ASHRAE 90.2-2007, Table 8.9.5 (also RESNET Pub. 002, Table 4-14).
+    # Hour ending 1 through 24, indexed here by the start of each hour.
+    DHW_HOURLY_FRACTIONS = (
+        0.0085, 0.0085, 0.0085, 0.0085, 0.0085, 0.0100,
+        0.0750, 0.0750, 0.0650, 0.0650, 0.0650, 0.0460,
+        0.0460, 0.0370, 0.0370, 0.0370, 0.0370, 0.0630,
+        0.0630, 0.0630, 0.0630, 0.0510, 0.0510, 0.0085,
+    )
     
     def __init__(self,
         name:str,         
@@ -394,7 +403,25 @@ class KoreanUsageProfile(Profile):
         # Vacation mask: 1 during vacation, 0 otherwise.
         # ~vacation_mask: 0 during vacation, 1 otherwise.
         return lighting_schedule * (~self._get_vacation_mask())
-    
+
+    def _get_hotwater_schedule(self, is_occupied:Schedule) -> Schedule:
+        # NCM Modelling Guide (England, 2026), para. 55: distribute daily DHW by occupancy.
+        # EPlusSimple: retain the clock-hour weights and rescale within occupied hours.
+        fractions = self.DHW_HOURLY_FRACTIONS
+        occupied_sum = sum(
+            fractions[(self.occupant_start + hour) % 24]
+            for hour in range(self.occupied_hours)
+        )
+        daily_volume = (self.domestic_hotwater or 0) / self.DHW_HEAT_PER_LITER
+        day = DaySchedule(None, [
+            daily_volume * fraction / occupied_sum
+            for fraction in fractions
+            for _ in range(DaySchedule.DATA_INTERVAL)
+        ])
+        schedule = is_occupied * Schedule.from_constant(None, day)
+        schedule.name = f"{self.ID}-HotWater"
+        return schedule
+
     def _get_occupied_mask(self) -> Schedule:
         
         return self._get_schedule_based_start_end(
@@ -438,7 +465,7 @@ class KoreanUsageProfile(Profile):
         lighting_schedule = self._get_lighting_mask().astype(ScheduleType.FRACTION)
         
         # hot water
-        hotwater_schedule = is_occupied * (self.domestic_hotwater / self.occupied_hours / KoreanUsageProfile.DHW_HEAT_PER_LITER)
+        hotwater_schedule = is_occupied * self._get_hotwater_schedule(is_occupied)
         
         return dragon.Profile(
             self.ID,
