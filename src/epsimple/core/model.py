@@ -463,7 +463,46 @@ class GreenRetrofitModel:
             return lightdensity_areasum / areasum
         else:
             return 0
+
+    @property
+    def averaged_operational_hours(self) -> float|None:
+        
+        areasum = 0
+        hours_areasum = 0
+        for zone in self.zone:
+            zone_area = zone.get_area(self)
+            areasum += zone_area
+            hours_areasum += zone.profile.occupied_hours * zone_area
+        
+        if areasum > 0:
+            return hours_areasum / areasum
+        else:
+            return None
     
+    @property
+    def averaged_conditioned_zone_heating_setpoint(self) -> float|None:
+        
+        areasum = self.heating_area
+        if areasum > 0:
+            return sum(
+                zone.profile.heating_setpoint * zone.get_area(self)
+                for zone in self.zone if zone.is_heatable
+            ) / areasum
+        else:
+            return None
+    
+    @property
+    def averaged_conditioned_zone_cooling_setpoint(self) -> float|None:
+        
+        areasum = self.cooling_area
+        if areasum > 0:
+            return sum(
+                zone.profile.cooling_setpoint * zone.get_area(self)
+                for zone in self.zone if zone.is_coolable
+            ) / areasum
+        else:
+            return None
+
     @property
     def averaged_infiltration(self) -> float:
         
@@ -1311,113 +1350,93 @@ class GreenRetrofitResult:
             df_cost.loc[idx] = df_cost.loc[idx].map(lambda l: [round(v*coeff,GreenRetrofitResult.VALID_DIGITS) for v in l])
         
         return df_cost
-    
-    def summarize(self, df:pd.DataFrame, *, gross:bool) -> dict:
-        
-        # 컬럼 구분
-        use_cols = ["heating", "cooling", "lighting", "equipment", "circulation", "hotwater"]
-        gen_cols = ["generators"]
-        
-        # total
-        monthly_use = [
-            round(sum(x),GreenRetrofitResult.VALID_DIGITS)
-            for x in zip(*list(df[use_cols].values.flatten()))
-        ]
-        monthly_gen = [
-            round(sum(x),GreenRetrofitResult.VALID_DIGITS)
-            for x in zip(*list(df[gen_cols].values.flatten()))
-        ]
-        monthly_sum = [use-gen for use, gen in zip(monthly_use, monthly_gen)]
 
-        # fuel sum
-        fuel_sum = df.apply(
-            lambda row: (
-                sum(sum(row[c]) for c in use_cols) -  # 소비 용도 합산
-                sum(sum(row[c]) for c in gen_cols)    # 발전 용도 차감
-            ), 
-            axis=1
-        ).to_dict()
-        fuel_sum_gross = {k: round(v*self.area, GreenRetrofitResult.VALID_DIGITS) for k,v in fuel_sum.items()}
+    def get_averaged_unmet_hours(self, mode:Literal["heating", "cooling"]) -> float|None:
         
-        # usage sum
-        usage_sum = df.apply(lambda col: sum(sum(x) for x in col), axis=0).to_dict()
-        usage_sum_gross = {k: round(v*self.area, GreenRetrofitResult.VALID_DIGITS) for k,v in usage_sum.items()}
-        
-        if gross:
-            summary = fuel_sum_gross|usage_sum_gross|{
-                "total_monthly": [round(v*self.area,GreenRetrofitResult.VALID_DIGITS) for v in monthly_sum]           ,
-                "total_annual" : round(sum(monthly_sum)*self.area, GreenRetrofitResult.VALID_DIGITS)        ,
-            }
+        if mode == "heating":
+            zones = [zone for zone in self.model.zone if zone.is_heatable]
+            column = "During Occupied Heating [hr]"
+        elif mode == "cooling":
+            zones = [zone for zone in self.model.zone if zone.is_coolable]
+            column = "During Occupied Cooling [hr]"
         else:
-            summary = fuel_sum|usage_sum|{
-                "total_monthly": monthly_sum,
-                "total_annual" : round(sum(monthly_sum), GreenRetrofitResult.VALID_DIGITS),
-        } 
-               
-        return summary
+            raise ValueError(f"Unknown HVAC mode: {mode}")
+        
+        areas = {
+            zone.ID.upper(): zone.get_area(self.model)
+            for zone in zones
+            if zone.get_area(self.model) > 0
+        }
+        areasum = sum(areas.values())
+        if areasum == 0:
+            return None
+        
+        # EnergyPlus SystemSummary: occupied unmet hours per zone.
+        table = self.result_use.tbl.get("Time Setpoint Not Met")
+        if table is None:
+            return None
+        
+        table = table.rename(index=lambda name: str(name).upper())
+        hours = table.loc[list(areas), column].astype(float)
+        if any(not math.isfinite(value) or value < 0 for value in hours):
+            raise ValueError(f"Invalid {mode} unmet hours.")
+        return float(sum(hours[ID] * area for ID, area in areas.items()) / areasum)
+
     
     def to_dict(self) -> dict:
+        
+        def rounded(value, digit=self.VALID_DIGITS):
+            return round(value, digit) if value is not None else None
+        
+        df_demands = self.to_demands()
+        df_site = self.to_site_uses()
+        df_source = self.to_source_uses()
+        df_co2 = self.to_co2()
+        df_cost = self.to_cost()
         
         # convert result dataframe to a dictionary tree
         result_dict = {
             "meta": {
-                "version" : PackageInfo.VERSION,
+                "version": PackageInfo.VERSION,
             },
             "building": {
-                "total_area":self.area,
-                "heating_area"    : self.model.heating_area    , 
-                "cooling_area"    : self.model.cooling_area    ,
-                "hotwater_area"   : self.model.hotwater_area   ,
-                "lighting_area"   : self.model.lighting_area   ,
-                "circulation_area": self.model.conditioned_area,
-                "generation_area" : self.model.generation_area ,
+                "area": {
+                    "total"      : self.model.area,
+                    "heating"    : self.model.heating_area,
+                    "cooling"    : self.model.cooling_area,
+                    "hotwater"   : self.model.hotwater_area,
+                    "lighting"   : self.model.lighting_area,
+                    "circulation": self.model.conditioned_area,
+                    "generation" : self.model.generation_area,
+                },
+                "specs": {
+                    "averaged_exteriorwall_u" : rounded(self.model.averaged_exteriorwall_Uvalue,3),
+                    "averaged_exteriorroof_u" : rounded(self.model.averaged_exteriorroof_Uvalue,3),
+                    "averaged_exteriorfloor_u": rounded(self.model.averaged_exteriorfloor_Uvalue,3),
+                    "averaged_window_u"       : rounded(self.model.averaged_window_Uvalue,3),
+                    "averaged_light_density"  : rounded(self.model.averaged_lightdensity,2),
+                },
+                "profiles": {
+                    "averaged_operational_hours": rounded(self.model.averaged_operational_hours,1),
+                    "averaged_conditioned_zone_heating_setpoint": rounded(self.model.averaged_conditioned_zone_heating_setpoint,2),
+                    "averaged_conditioned_zone_cooling_setpoint": rounded(self.model.averaged_conditioned_zone_cooling_setpoint,2),
+                },
             },
-            "constants":{
-                key:{
-                    str(fuel): getattr(enum, fuel.name)
-                    for fuel in tuple(Fuel)
-                }
-                for enum, key in zip(
-                    [Site2Source  , Site2CO2  , Site2Cost  ],
-                    ["site2source", "site2co2", "site2cost"],
-                )
-            }
+            "energy_results": {
+                "demands"    : df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None,
+                "site_uses"  : df_site.to_dict(),
+                "source_uses": df_source.to_dict(),
+                "co2"        : df_co2.to_dict(),
+                "cost"       : df_cost.to_dict(),
+            },
+            "hvac_results": {
+                "averaged_heating_unmet_hours": rounded(self.get_averaged_unmet_hours("heating")),
+                "averaged_cooling_unmet_hours": rounded(self.get_averaged_unmet_hours("cooling")),
+            },
         }
-        
-        # demand
-        df_demands = self.to_demands()
-        result_dict["demands"] = df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None
-
-        # site uses
-        df_site = self.to_site_uses()
-        result_dict["site_uses"] = df_site.to_dict()
-        
-        # source uses
-        df_source = self.to_source_uses()
-        result_dict["source_uses"] = df_source.to_dict()
-        
-        # co2
-        df_co2 = self.to_co2()
-        result_dict["co2"] = df_co2.to_dict()
-                
-        # cost
-        df_cost = self.to_cost()
-        result_dict["cost"] = df_cost.to_dict()
-        
-        # summary
-        result_dict["summary_per_area"] = {
-            name: self.summarize(df, gross=False)
-            for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }
-        result_dict["summary_gross"] = {
-            name: self.summarize(df, gross=True)
-            for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }      
-        
-        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
-        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
         
         return result_dict
+
     
     def write(self,
         filepath:str

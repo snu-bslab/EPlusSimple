@@ -53,8 +53,6 @@ from ..constants import (
     THERMAL
 )
 
-
-
 # ---------------------------------------------------------------------------- #
 #                                    CLASSES                                   #
 # ---------------------------------------------------------------------------- #
@@ -145,6 +143,7 @@ class EnergyModel:
             "EndUseEnergyConsumptionPropaneMonthly"    ,
             "EndUseEnergyConsumptionGasolineMonthly"   ,
             "EndUseEnergyConsumptionOtherFuelsMonthly" ,
+            "SystemSummary"                            ,
         ])
         
         idf["Output:Table:Monthly"].append([

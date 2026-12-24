@@ -171,7 +171,7 @@
                 "layers": [
                     {
                         "material_id": "MTRL-0x000002",
-                        "thickness": 0.009000000000000001
+                        "thickness": 0.009
                     },
                     {
                         "material_id": "MTRL-0x000001",
@@ -190,7 +190,7 @@
                 "layers": [
                     {
                         "material_id": "MTRL-0x000004",
-                        "thickness": 1.0030000000000001
+                        "thickness": 1.003
                     },
                     {
                         "material_id": "MTRL-0x000003",

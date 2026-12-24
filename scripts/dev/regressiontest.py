@@ -99,6 +99,17 @@ def df2latex(df: pd.DataFrame) -> str:
 #                                 PROFILE TEST                                 #
 # ---------------------------------------------------------------------------- #
 
+def _get_rtr_result(grr:GreenRetrofitResult) -> dict:
+    return {
+        "summary_per_area": {
+            name: grr.summarize(df, gross=False)
+            for name, df in zip(
+                ["site_uses", "source_uses", "co2", "cost"],
+                [grr.to_site_uses(), grr.to_source_uses(), grr.to_co2(), grr.to_cost()],
+            )
+        }
+    }
+
 def _worker_profile(profile):
     """단일 프로필 시뮬레이션을 위한 독립적인 워커 함수"""
     # 워커 내부에서 매번 새 객체를 로드 (포인터 꼬임/상태 오염 방지)
@@ -108,7 +119,7 @@ def _worker_profile(profile):
         zone.profile = profile
         
     # 처리 완료 후 딕셔너리로 묶기 편하도록 (key, value) 튜플 형태로 반환
-    return profile.name, grm.run().to_dict()
+    return profile.name, _get_rtr_result(grm.run())
 
 def test_profile():
     profiles = Profile.get_DB("__all__")
@@ -143,9 +154,11 @@ def apply_profile_result(tex:str) -> str:
 
 def _worker_weather(address: str):
     """단일 지역 시뮬레이션을 위한 독립적인 워커 함수"""
+    
     grm = GreenRetrofitModel.from_grjson(mothergrmpath)
     grm.address = address
-    return address, grm.run().to_dict()
+    
+    return address, _get_rtr_result(grm.run())
 
 def test_weather():
     
