@@ -47,6 +47,7 @@ from .hvac import (
     Chiller             ,
     AbsorptionChiller   ,
     AbsorptionChillerHeater,
+    SolarThermalCollector,
     DistrictHeating     ,
     DistrictCooling     ,
     Boiler              ,

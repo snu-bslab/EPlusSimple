@@ -64,6 +64,7 @@ from .hvac import (
     Boiler,
     SteamBoiler,
     DistrictHeating,
+    SolarThermalCollector,
     DistrictCooling,
     SourceGroup,
     HotWaterSourceGroup,

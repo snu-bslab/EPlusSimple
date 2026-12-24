@@ -12,6 +12,7 @@ from abc    import (
 )
 from copy    import copy
 from enum    import Enum
+from collections import Counter
 from typing  import (
     final        ,
     TYPE_CHECKING,
@@ -1735,7 +1736,131 @@ class Boiler(SourceSystem):
         ]
 
         return components
-    
+
+
+class SolarThermalCollector(SourceSystem):
+
+    pump_efficiency = 0.9
+
+    def __init__(self,
+        name:str,
+        area      :int|float,
+        tilt      :int|float,
+        azimuth   :int|float, # deg, clockwise from north
+        efficiency:int|float,
+        ) -> None:
+
+        self.name = name
+        if any(isinstance(value, bool) or not math.isfinite(value) for value in (area, tilt, azimuth, efficiency)):
+            raise ValueError("Collector properties must be finite numbers.")
+        if area <= 0 or not 0 < efficiency <= 1 or not 0 <= tilt <= 90 or not 0 <= azimuth < 360:
+            raise ValueError("Invalid collector area, efficiency, tilt or azimuth.")
+
+        self.area       = area
+        self.tilt       = tilt
+        self.azimuth    = azimuth
+        self.efficiency = efficiency
+
+    """ idf-related
+    """
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "PlantComponent:UserDefined"
+
+    @property
+    def idf_fluidname(self) -> str:
+        return "Water"
+
+    def to_idf_main_object(self,
+        group:HotWaterSourceGroup,
+        index:int,
+        *,
+        inlet_node_name:str|None=None,
+        ) -> list[IdfObject]:
+
+        # EnergyPlus 26.2 EMS Application Guide, User-Defined Plant Component.
+        # See ExampleFiles/EMSUserDefined5ZoneAirCooled.idf for the connection actuators.
+        name = self.idf_get_objname(group, index)
+        prefix = "ST_" + group.name.encode().hex()
+        inlet = inlet_node_name or self.idf_get_inletnodename(group, index)
+        objects = [
+            IdfObject(self.idf_objtypename, [
+                name, None, 1, inlet, self.idf_get_outletnodename(group, index),
+                "MeetsLoadWithPassiveCapacity", "ReceivesWhateverFlowAvailable",
+                f"{prefix}_InitManager", f"{prefix}_Manager",
+            ]),
+            IdfObject("EnergyManagementSystem:InternalVariable", [
+                f"{prefix}_Design", group.idf_loopname, "Plant Design Volume Flow Rate",
+            ]),
+        ]
+        for key, field in (("Tin", "Temperature"), ("Flow", "Mass Flow Rate"), ("Cp", "Specific Heat")):
+            objects.append(IdfObject("EnergyManagementSystem:InternalVariable", [
+                f"{prefix}_{key}", name, f"Inlet {field} for Plant Connection 1",
+            ]))
+        for key, field in (("Tout", "Outlet Temperature"), ("MaxFlow", "Maximum Mass Flow Rate"),
+                           ("MinFlow", "Minimum Mass Flow Rate"), ("Request", "Mass Flow Rate")):
+            objects.append(IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_{key}", name, "Plant Connection 1", field,
+            ]))
+
+        # KS B 8295, gross area. Daily heat gain / irradiation at reference conditions.
+        # Lee et al. (2024), sec. 3.2 and Table 1, doi:10.7836/kses.2024.44.5.011.
+        lines = ["SET QAvailable = 0"]
+        for i, (collector, count) in enumerate(Counter(group.collectors).items()):
+            surface = f"Shading4Collector:{collector.name}"
+            sensor = f"{prefix}_I{i}"
+            side = math.sqrt(collector.area)
+            objects += [
+                IdfObject("Shading:Site", [surface, collector.azimuth, collector.tilt, 0,0,10, side,side]),
+                IdfObject("EnergyManagementSystem:Sensor", [
+                    sensor, surface, "Surface Outside Face Incident Solar Radiation Rate per Area",
+                ]),
+            ]
+            area = collector.area * count
+            lines.append(f"SET QAvailable = QAvailable + {sensor} * {area * collector.efficiency}")
+
+        # The plant resolves actual flow. Never calculate heat from requested flow.
+        # EPlusSimple: no storage. Heat the circulating water up to the loop setpoint.
+        lines += [
+            f"SET {prefix}_Request = {prefix}_MaxFlow",
+            f"SET {prefix}_Tout = {prefix}_Tin",
+            f"SET Cdot = {prefix}_Flow * {prefix}_Cp",
+            f"SET DeltaT = @Max 0 ({group.setpoint_temperature} - {prefix}_Tin)",
+            "SET QUsed = @Min QAvailable (Cdot * DeltaT)",
+            "IF Cdot > 0",
+            f"  SET {prefix}_Tout = {prefix}_Tin + QUsed / Cdot",
+            "ENDIF",
+            "SET EUsed = QUsed * SystemTimeStep * 3600",
+            "SET EAvailable = QAvailable * SystemTimeStep * 3600",
+        ]
+        objects += [
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Init",
+                f"SET {prefix}_MinFlow = 0",
+                f"SET {prefix}_MaxFlow = {prefix}_Design * 1000",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_InitManager", "UserDefinedComponentModel", f"{prefix}_Init",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [f"{prefix}_Model", *lines]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "UserDefinedComponentModel", f"{prefix}_Model",
+            ]),
+        ]
+
+        table = [f"EPS_SOLAR_{group.name}_MONTHLY", 6]
+        for key, variable in (("AVAILABLE", "EAvailable"), ("USED", "EUsed")):
+            meter = f"EPS_SOLAR_{group.name}_{key}"
+            objects += [
+                IdfObject("EnergyManagementSystem:OutputVariable", [
+                    f"{meter} Energy", variable, "Summed", "SystemTimestep", f"{prefix}_Model", "J",
+                ]),
+                IdfObject("Meter:Custom", [meter, "Generic", "EMS", f"{meter} Energy"]),
+            ]
+            table.extend([meter, "SumOrAverage"])
+        return objects + [IdfObject("Output:Table:Monthly", table)]
+
 
 class SteamBoiler(SourceSystem):
     
@@ -2225,6 +2350,16 @@ class SourceGroup:
             }, ignore_default=False),
         ]
 
+        # Solar heat is delivered before the splitter. Other sources see only the residual load.
+        if isinstance(self, HotWaterSourceGroup) and self.preheater is not None:
+            collector = self.preheater
+            inlet = branches[0]["Component 1 Outlet Node Name"]
+            components += collector.to_idf_main_object(self, 0, inlet_node_name=inlet)
+            branches[0]["Component 2 Object Type"] = collector.idf_objtypename
+            branches[0]["Component 2 Name"] = collector.idf_get_objname(self, 0)
+            branches[0]["Component 2 Inlet Node Name"] = inlet
+            branches[0]["Component 2 Outlet Node Name"] = collector.idf_get_outletnodename(self, 0)
+
         ice_components = []
         if ice_storage:
             previous_node = f"{pump_name} Water OutletNode"
@@ -2532,9 +2667,10 @@ class SourceGroup:
 class HotWaterSourceGroup(SourceGroup):
 
     supported_sources = (
-        Boiler          ,
-        DistrictHeating ,
-        HydronicHeatPump,
+        Boiler               ,
+        DistrictHeating      ,
+        HydronicHeatPump     ,
+        SolarThermalCollector,
         )
 
     def __init__(self,
@@ -2544,7 +2680,11 @@ class HotWaterSourceGroup(SourceGroup):
         pump_type:str|None=None,
         ) -> None:
 
-        super().__init__(name, systems)
+        self.collectors = [system for system in systems if isinstance(system, SolarThermalCollector)]
+        auxiliary = [system for system in systems if not isinstance(system, SolarThermalCollector)]
+        # A collector field occupies one branch on its own, or preheats the common inlet.
+        self.preheater = self.collectors[0] if auxiliary and self.collectors else None
+        super().__init__(name, auxiliary or self.collectors[:1])
         self.pump_type = "variable" if pump_type is None else pump_type
 
     @property
@@ -2557,6 +2697,7 @@ class HotWaterSourceGroup(SourceGroup):
         if all(isinstance(system, DistrictHeating) for system in self.systems):
             return DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
         return 60
+
 
 
 class SteamSourceGroup(SourceGroup):
@@ -5615,7 +5756,12 @@ class DomesticHotWater:
         if self.source is None:
             return outputs
         outputs["HEAT"] = []
+        # Count solar heat in the shared loop total, without charging any fuel.
+        if self.source.collectors:
+            outputs["HEAT"].extend(["EMS", f"EPS_SOLAR_{self.source.name}_USED Energy"])
         for index, system in enumerate(self.source.systems):
+            if isinstance(system, SolarThermalCollector):
+                continue
             name = system.idf_get_objname(self.source, index)
             if isinstance(system, Boiler):
                 fuel = system.fuel.value

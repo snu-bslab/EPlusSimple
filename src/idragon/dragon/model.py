@@ -392,10 +392,11 @@ class EnergyModel:
             "DHWColdAct", "DHW Cold Temperature", "Schedule:Constant", "Schedule Value",
         ])
         report_lines = lines.copy()
+        # Use current recovery only. No storage transfers heat between draws.
         lines += [
             "IF QDHW > 0",
             "SET QRecovery = @Min QDHW QAvailable",
-            f"SET DHWColdAct = 0.5 * DHWColdPrevious + 0.5 * ({cold} + QRecovery / QDHW * {delta})",
+            f"SET DHWColdAct = {cold} + QRecovery / QDHW * {delta}",
             "ELSE",
             f"SET DHWColdAct = {cold}",
             "ENDIF",

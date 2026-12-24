@@ -333,6 +333,9 @@
             ],
             "district_heating": [
 
+            ],
+            "solar_thermal_collector": [
+                
             ]
         },
         "heat_storage_systems": {

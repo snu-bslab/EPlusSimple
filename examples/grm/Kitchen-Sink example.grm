@@ -1087,6 +1087,10 @@
                         {
                             "id": "SRCE-0x000009",
                             "count": 1
+                        },
+                            {
+                            "id": "ST1",
+                            "count": 1
                         }
                     ],
                     "pump_type": "variable"
@@ -1311,6 +1315,16 @@
                 {
                     "id": "SRCE-0x000009",
                     "name": "지역난방"
+                }
+            ],
+            "solar_thermal_collector": [
+                {
+                    "id": "ST1",
+                    "name": "남향 집열기",
+                    "area": 2,
+                    "efficiency": 0.41,
+                    "tilt": 35,
+                    "azimuth": 180
                 }
             ]
         },

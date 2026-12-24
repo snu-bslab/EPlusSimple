@@ -24,8 +24,6 @@ from ..constants import (
     AUTOID_PREFIX ,
 )
 
-
-
 # ---------------------------------------------------------------------------- #
 #                                 SOURCE SYSTEM                                #
 # ---------------------------------------------------------------------------- #
@@ -1453,7 +1451,131 @@ class SteamBoiler(SourceSystem):
     
     def __repr__(self) -> str:
         return f"<SteamBoiler {self.name} (ID={self.ID}) at {hex(id(self))}>"
-    
+
+
+class SolarThermalCollector(SourceSystem):
+
+    def __init__(self,
+        name:str,
+        area      :int|float, # gross area per collector [m2]
+        efficiency:int|float, # reference-day gain / irradiation [-]
+        azimuth   :int|float, # counter-clockwise from north
+        tilt      :int|float,
+        *,
+        ID:str|None=None
+        ) -> None:
+
+        # user properties
+        self.name = name
+
+        # fundamental properties
+        self.area       = area
+        self.efficiency = efficiency
+        self.azimuth    = azimuth
+        self.tilt       = tilt
+
+        # set default ID if not specified
+        if ID is None:
+            ID = f"{AUTOID_PREFIX.SOURCE_SYSTEM}AUTOID{hex(id(self))}"
+        self.__ID = ID
+
+    """ fundamental properties
+    """
+
+    @property
+    def area(self) -> int|float:
+        return self.__area
+
+    @area.setter
+    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_type(int, float)
+    def area(self, value:int|float) -> None:
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError("area must be a finite number.")
+        self.__area = value
+
+    @property
+    def efficiency(self) -> int|float:
+        return self.__efficiency
+
+    @efficiency.setter
+    @validate_range(min=math.nextafter(0,math.inf), max=1)
+    @validate_type(int, float)
+    def efficiency(self, value:int|float) -> None:
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError("efficiency must be a finite number.")
+        self.__efficiency = value
+
+    @property
+    def azimuth(self) -> int|float:
+        return self.__azimuth
+
+    @azimuth.setter
+    @validate_range(min=math.nextafter(-360, math.inf), max=math.nextafter(360,-math.inf))
+    @validate_type(int, float)
+    def azimuth(self, value:int|float) -> None:
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError("azimuth must be a finite number.")
+        self.__azimuth = value
+
+    @property
+    def tilt(self) -> int|float:
+        return self.__tilt
+
+    @tilt.setter
+    @validate_range(min=0, max=90)
+    @validate_type(int, float)
+    def tilt(self, value:int|float) -> None:
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError("tilt must be a finite number.")
+        self.__tilt = value
+
+    """ identity and equality
+    """
+
+    @property
+    def ID(self) -> str:
+        return self.__ID
+
+    def __hash__(self) -> int:
+        return hash(self.ID)
+
+    def __eq__(self, other:SolarThermalCollector) -> bool:
+        return isinstance(other, SolarThermalCollector) and self.ID == other.ID
+
+    """ in-out
+    """
+
+    @staticmethod
+    def from_json(
+        input:SimpleNamespace
+        ) -> SolarThermalCollector:
+
+        return SolarThermalCollector(
+            input.name,
+            input.area      ,
+            input.efficiency,
+            input.azimuth   ,
+            input.tilt      ,
+            ID=input.id
+        )
+
+    def to_dragon(self) -> dragon.SolarThermalCollector:
+
+        return dragon.SolarThermalCollector(
+            self.ID,
+            self.area      ,
+            self.tilt      ,
+            (360-self.azimuth)%360,
+            self.efficiency,
+        )
+
+    """ representation
+    """
+
+    def __repr__(self) -> str:
+        return f"<SolarThermalCollector {self.name} (ID={self.ID}) at {hex(id(self))}>"
+
 
 class NoneSource(SourceSystem):
     
@@ -1732,6 +1854,7 @@ class HotWaterLoop(Loop):
         DistrictHeating        ,
         HydronicHeatPump       ,
         AbsorptionChillerHeater,
+        SolarThermalCollector  ,
     )
 
     def __init__(self,
@@ -3301,6 +3424,7 @@ SourceSystem.TYPE_MAPPER = {
     "chiller"                  : Chiller                ,
     "absorption_chiller"       : AbsorptionChiller      ,
     "absorption_chiller_heater": AbsorptionChillerHeater,
+    "solar_thermal_collector"  : SolarThermalCollector  ,
     "district_cooling"         : DistrictCooling        ,
     "boiler"                   : Boiler                 ,
     "steam_boiler"             : SteamBoiler            ,

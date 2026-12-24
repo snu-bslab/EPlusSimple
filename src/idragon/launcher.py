@@ -126,7 +126,7 @@ class EnergyPlusResult:
         
         match extension:
             case "csv":
-                reports = re.finditer(r"\nREPORT:,(?P<reportname>\w+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
+                reports = re.finditer(r"\nREPORT:,(?P<reportname>[^,\r\n]+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
                         
                 tbl=dict()
                 for report_match in reports:

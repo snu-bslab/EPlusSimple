@@ -53,6 +53,7 @@ from . import (
     SourceSystem      ,
     Boiler            ,
     AbsorptionChillerHeater,
+    SolarThermalCollector,
     HydronicHeatPump  ,
     DistrictHeating   ,
     DistrictCooling   ,
@@ -1135,6 +1136,29 @@ class GreenRetrofitResult:
             for fuel in table.columns.drop(["load", "heat"]):
                 usage[fuel] += table[fuel] * share
         return usage
+    
+    def get_solar_thermal_energy(self) -> dict[str, dict[str, list[float]]]:
+
+        # Monthly heat at the loop [kWh]. It already reduces the load seen by the other sources.
+        energy = {}
+        for loop in self.model.get_unique_loops().values():
+            if not any(isinstance(system, SolarThermalCollector) for system in loop.systems):
+                continue
+
+            prefix = f"EPS_SOLAR_{loop.ID}"
+            # No plant is generated for a DHW-only loop with an inactive draw schedule.
+            if loop in self.model.hotwater and not self._has_hotwater_load(self.result_use):
+                if not any(supply.source is loop for zone in self.model.zone for supply in zone.supply_systems):
+                    continue
+
+            table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", {
+                "available": f"{prefix}_AVAILABLE [kWh]",
+                "used"     : f"{prefix}_USED [kWh]",
+            })
+            table["unused"] = (table["available"] - table["used"]).clip(lower=0)
+            energy[loop.ID] = table.round(6).to_dict(orient="list")
+
+        return energy
     
     def get_fuel_cell_energy(self) -> dict[str, list[float]]:
         
