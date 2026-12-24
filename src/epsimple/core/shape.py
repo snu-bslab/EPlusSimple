@@ -40,6 +40,12 @@ from .hvac         import (
     ElectricRadiantFloor,
     VentilationSystem,
 )
+from .lighting import (
+    LightingSystem   ,
+    LightingDensity  ,
+    Luminaire        ,
+    DaylightingSystem,
+)
 from idragon import dragon
 from idragon.dragon import (
     SurfaceType,
@@ -621,7 +627,7 @@ class Zone:
         height  :int|float,
         surfaces:list[Surface],
         profile :Profile,
-        light_density:int|float,
+        lighting_systems   :list[LightingSystem]=None,
         supply_systems     :list[SupplySystem]=None,
         ventilation_systems:list[VentilationSystem]=None,
         *,
@@ -637,7 +643,10 @@ class Zone:
         self.height = height
         self.surface = surfaces
         self.profile = profile
-        self.light_density = light_density
+
+        if lighting_systems is None:
+            lighting_systems = []
+        self.lighting_systems = lighting_systems
         
         if supply_systems is None:
             supply_systems = []
@@ -665,9 +674,20 @@ class Zone:
         self.__height = value
     
     @property
+    def lighting_systems(self) -> list[LightingSystem]:
+        return self.__lighting_systems
+
+    @lighting_systems.setter
+    def lighting_systems(self, value:list[LightingSystem]) -> None:
+        if not isinstance(value, list):
+            raise TypeError("lighting_systems must be a list.")
+        if not all(isinstance(system, LightingSystem) for system in value):
+            raise TypeError("All items in lighting_systems must be LightingSystem instances.")
+        self.__lighting_systems = list(value)
+    
+    @property
     def supply_systems(self) -> list[SupplySystem]:
         return self.__supply_systems
-
 
     @supply_systems.setter
     def supply_systems(
@@ -780,6 +800,36 @@ class Zone:
         
         return self_area + adjacent_area
     
+    def get_lighting_density(self, model:GreenRetrofitModel) -> float:
+
+        # Sum absolute watts before dividing by the complete zone floor area.
+        density = 0.0
+        power   = 0.0
+        for system in self.lighting_systems:
+            if isinstance(system, LightingDensity):
+                density += system.density
+            elif isinstance(system, Luminaire):
+                power += system.power
+
+        if power > 0:
+            area = self.get_area(model)
+            if area <= 0:
+                raise ValueError(f"Zone {self.ID} needs positive floor area to convert luminaire power.")
+            density += power / area
+
+        return density
+    
+    @property
+    def effective_daylight_area(self) -> float:
+
+        # CIE 173:2012, simplified flux method (Carter 2014, doi:10.1177/1477153514526081).
+        # A prism is represented by the same aperture and whole-system flux efficiency.
+        return sum(
+            system.area * system.efficiency
+            for system in self.lighting_systems
+            if isinstance(system, DaylightingSystem)
+        )
+    
     def get_unique_fenestration_constructions(self) -> dict[str, FenestrationConstruction]:
         
         return {
@@ -824,6 +874,7 @@ class Zone:
         profile_dict                  :dict[str, Profile],
         supply_system_dict     :dict[str, SupplySystem     ],
         ventilation_system_dict:dict[str, VentilationSystem],
+        lighting_system_dict   :dict[str, LightingSystem   ],
         ) -> Zone:
         
         # profile
@@ -832,6 +883,23 @@ class Zone:
         else:
             profile = profile_dict[input.profile_id]
         
+        # lighting
+        if hasattr(input, "light_density"):
+            raise ValueError(f"Zone {input.id}: replace light_density with lighting_system_assignments.")
+        if not isinstance(getattr(input, "lighting_system_assignments", None), list):
+            raise ValueError(f"Zone {input.id}: lighting_system_assignments must be an array.")
+
+        lighting_systems = []
+        for light_sys in input.lighting_system_assignments:
+            sys_id = getattr(light_sys, "id", None)
+            count  = getattr(light_sys, "count", None)
+            if not isinstance(sys_id, str) or sys_id not in lighting_system_dict:
+                raise ValueError(f"Zone {input.id}: unknown lighting system {sys_id}.")
+            if type(count) is not int or count < 1:
+                raise ValueError(f"Zone {input.id}: lighting count must be a positive integer.")
+            for _ in range(count):
+                lighting_systems.append(lighting_system_dict[sys_id])
+
         # ventilation
         ventilation_systems = []
         for vent_sys in input.ventilation_system_assignments:
@@ -843,11 +911,12 @@ class Zone:
             input.height,
             [Surface.from_json(surf_input, surface_construction_dict, fenestration_construction_dict) for surf_input in input.surfaces],
             profile,
-            input.light_density,
+            lighting_systems,
             [supply_system_dict[sys_id] for sys_id in input.supply_system_ids],
             ventilation_systems,
             ID=input.id
         )
+
         
     def to_dragon(self,
         ) -> None:

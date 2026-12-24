@@ -61,6 +61,14 @@ from .hvac import (
     FuelCellSystem       ,
     ElectricStorageSystem,
 )
+from .lighting import (
+    LightingSystem   ,
+    LightingDensity  ,
+    Luminaire        ,
+    DaylightingSystem,
+    Prism            ,
+    LightDuct        ,
+)
 from .shape import (
     Surface  ,
     SurfaceType,

@@ -18,14 +18,17 @@
                         "name": "실",
                         "height": 2.7,
                         "profile_id": "@소규모사무실",
-                        "light_density": 10,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000000",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
-                           "SUPL-0x000000",
-                           "SUPL-0x000001"
+                            "SUPL-0x000000",
+                            "SUPL-0x000001"
                         ],
-                        "ventilation_system_assignments": [
-
-                        ],
+                        "ventilation_system_assignments": [],
                         "surfaces": [
                             {
                                 "id": "SURF-0x000000",
@@ -108,17 +111,13 @@
                 ]
             }
         ],
-        "generation_system_assignments":[
-
-        ],
-        "hotwater_loop_ids":[
+        "generation_system_assignments": [],
+        "hotwater_loop_ids": [
             "LOOP-0x000001"
-        ]     
+        ]
     },
     "resources": {
-        "profiles": [
-
-        ],
+        "profiles": [],
         "materials": [
             {
                 "id": "MTRL-0x000000",
@@ -227,36 +226,38 @@
                 "g": 0.769
             }
         ],
+        "lighting_systems": {
+            "lighting_density": [
+                {
+                    "id": "LGHT-0x000000",
+                    "name": "조명밀도 10 W/m²",
+                    "density": 10
+                }
+            ],
+            "luminaire": [],
+            "prism": [],
+            "light_duct": []
+        },
         "supply_systems": {
-            "dx_indoor_unit":[
+            "dx_indoor_unit": [
                 {
                     "id": "SUPL-0x000000",
                     "name": "실내기-실",
                     "loop_id": "LOOP-0x000000"
                 }
             ],
-            "fan_coil_unit": [
-
-            ],
-            "air_handling_unit": [
-
-            ],
-            "radiator": [
-
-            ],
-            "electric_radiator": [
-
-            ],
-            "radiant_floor":[
+            "fan_coil_unit": [],
+            "air_handling_unit": [],
+            "radiator": [],
+            "electric_radiator": [],
+            "radiant_floor": [
                 {
                     "id": "SUPL-0x000001",
-                    "name":"바닥난방",
+                    "name": "바닥난방",
                     "loop_id": "LOOP-0x000001"
                 }
             ],
-            "electric_radiant_floor": [
-
-            ]
+            "electric_radiant_floor": []
         },
         "loops": {
             "hot_water": [
@@ -272,12 +273,8 @@
                     "pump_type": "variable"
                 }
             ],
-            "steam": [
-
-            ],
-            "chilled_water": [
-
-            ],
+            "steam": [],
+            "chilled_water": [],
             "refrigerant": [
                 {
                     "id": "LOOP-0x000000",
@@ -303,27 +300,13 @@
                     "fuel_type": "electricity"
                 }
             ],
-            "air_source_heatpump": [
-                
-            ],
-            "water_source_heatpump": [
-
-            ],
-            "ground_source_heatpump": [
-                
-            ],
-            "chiller": [
-
-            ],
-            "absorption_chiller": [
-
-            ],
-            "absorption_chiller_heater": [
-
-            ],
-            "district_cooling": [
-
-            ],
+            "air_source_heatpump": [],
+            "water_source_heatpump": [],
+            "ground_source_heatpump": [],
+            "chiller": [],
+            "absorption_chiller": [],
+            "absorption_chiller_heater": [],
+            "district_cooling": [],
             "boiler": [
                 {
                     "id": "SRCE-0x000001",
@@ -331,39 +314,21 @@
                     "fuel_type": "lpg"
                 }
             ],
-            "district_heating": [
-
-            ],
-            "solar_thermal_collector": [
-                
-            ]
+            "district_heating": [],
+            "solar_thermal_collector": []
         },
         "heat_storage_systems": {
-            "ice": [
-
-            ],
-            "chilled_water": [
-
-            ]
+            "ice": [],
+            "chilled_water": []
         },
         "ventilation_systems": {
-            "energy_recovery_ventilator": [
-
-            ]
+            "energy_recovery_ventilator": []
         },
         "generation_systems": {
-            "photovoltaic_panel": [
-
-            ],
-            "wind_turbine": [
-
-            ],
-            "electric_storage_system": [
-                
-            ],
-            "fuel_cell": [
-
-            ]
+            "photovoltaic_panel": [],
+            "wind_turbine": [],
+            "electric_storage_system": [],
+            "fuel_cell": []
         }
     }
 }

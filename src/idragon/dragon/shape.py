@@ -642,6 +642,8 @@ class Zone:
         light_density,
         supply_systems:None|SupplySystem|SupplyGroup,
         ventilation   ,
+        *,
+        effective_daylight_area:int|float=0,
         ):
         
         self.name = name
@@ -649,6 +651,7 @@ class Zone:
         self.profile = profile
         self.infiltration = infiltration
         self.light_density = light_density
+        self.effective_daylight_area = effective_daylight_area
         self.supply = supply_systems
         self.ventilation    = ventilation
     
@@ -702,6 +705,10 @@ class Zone:
     
     """ idf-related naming rules
     """
+
+    @property
+    def idf_lightname(self) -> str:
+        return f"light:{self.name}"
     
     @property
     def idf_equipmentlistname(self) -> str:
@@ -837,21 +844,64 @@ class Zone:
             ignore_default=False,
         )]    
 
-    def to_idf_load_object(self, *, include_hvac:bool=True) -> list[IdfObject]:
-        
-        # internal loads
-        load_objs = []
-        
-        # light
-        if isinstance(self.profile.lighting, Schedule):
-            load_objs.append(IdfObject("Lights",[
-                f"light:{self.name}",
+    def to_idf_lighting_object(self) -> list[IdfObject]:
+
+        if not isinstance(self.profile.lighting, Schedule):
+            return []
+
+        objects = [
+            IdfObject("Lights", [
+                self.idf_lightname,
                 self.name,
                 self.profile.lighting.name,
                 "Watts/Area",
                 None,
                 self.light_density,
+            ]),
+        ]
+
+        if self.effective_daylight_area <= 0 or self.light_density <= 0:
+            return objects
+        if self.floor_area <= 0:
+            raise ValueError(f"Zone {self.name} needs positive floor area for daylighting.")
+
+        # CIE 173:2012 simplified flux method, also used for equivalent prism collectors.
+        factor = self.effective_daylight_area / self.floor_area
+        target = 400.0  # lx, representative office target (KS A 3011 group G)
+        prefix = "EPS_DL_" + self.name.encode().hex()
+
+        # IDF.append keeps one sensor per name even when several zones use daylight.
+        for component in ("Beam", "Sky"):
+            objects.append(IdfObject("EnergyManagementSystem:Sensor", [
+                f"EPS_DL_{component}", "Environment", f"Site Exterior Horizontal {component} Illuminance",
             ]))
+
+        # Read the shared schedule and dim only this zone's Lights object.
+        return objects + [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Schedule", self.profile.lighting.name, "Schedule Value",
+            ]),
+            IdfObject("EnergyManagementSystem:InternalVariable", [
+                f"{prefix}_Design", self.idf_lightname, "Lighting Power Design Level",
+            ]),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Power", self.idf_lightname, "Lights", "Electricity Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Control",
+                f"SET DaylightLux = (@Max 0 (EPS_DL_Beam + EPS_DL_Sky)) * {factor}",
+                f"SET Fraction = @Max 0 (1 - (DaylightLux / {target}))",
+                f"SET {prefix}_Power = {prefix}_Design * {prefix}_Schedule * Fraction",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "BeginZoneTimestepBeforeInitHeatBalance", f"{prefix}_Control",
+            ]),
+        ]
+
+    def to_idf_load_object(self, *, include_hvac:bool=True) -> list[IdfObject]:
+
+        # light
+        load_objs = self.to_idf_lighting_object()
             
         # electric equipment
         if isinstance(self.profile.equipment, Schedule):

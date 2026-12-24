@@ -46,6 +46,8 @@ from . import (
     # profile
     Profile           ,
     KoreanUsageProfile,
+    # lighting
+    LightingSystem,
     # hvac
     Fuel,
     RadiantFloor      ,
@@ -273,7 +275,7 @@ class GreenRetrofitModel:
     
     @property
     def lighting_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.light_density is not None and zone.light_density > 0)
+        return sum(zone.get_area(self) for zone in self.zone if zone.get_lighting_density(self) > 0)
     
     @property
     def hotwater_area(self) -> float:
@@ -287,7 +289,7 @@ class GreenRetrofitModel:
             if any([
                 zone.is_heatable,
                 zone.is_coolable,
-                zone.light_density is not None and zone.light_density > 0,
+                zone.get_lighting_density(self) > 0,
                 zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0,
             ])
         )
@@ -475,7 +477,7 @@ class GreenRetrofitModel:
         for zone in self.zone:
             zone_area = zone.get_area(self)
             areasum += zone_area
-            lightdensity_areasum += zone.light_density * zone_area if zone.light_density is not None else 0
+            lightdensity_areasum += zone.get_lighting_density(self) * zone_area
         
         if areasum > 0:
             return lightdensity_areasum / areasum
@@ -621,6 +623,20 @@ class GreenRetrofitModel:
             for profile_input in input.resources.profiles
         }
         
+        # lighting
+        lighting_system_dict = {}
+        for sys_type, sys_list in vars(input.resources.lighting_systems).items():
+            if sys_type not in LightingSystem.TYPE_MAPPER or not isinstance(sys_list, list):
+                raise ValueError(f"Invalid lighting system group: {sys_type}.")
+            for sys_item in sys_list:
+                sys_id = getattr(sys_item, "id", None)
+                if not isinstance(sys_id, str) or not sys_id or sys_id in lighting_system_dict:
+                    raise ValueError(f"Invalid or duplicate lighting system ID: {sys_id}.")
+                try:
+                    lighting_system_dict[sys_id] = LightingSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
+                except (AttributeError, TypeError, ValueError) as err:
+                    raise ValueError(f"Invalid {sys_type} {sys_id}: {err}") from err
+
         # system
         source_system_dict = {
             sys_item.id: SourceSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
@@ -672,6 +688,7 @@ class GreenRetrofitModel:
                 profile_dict                  ,
                 supply_system_dict            ,
                 ventilation_system_dict       ,
+                lighting_system_dict          ,
             )
             for floor_input in input.building.floors
             for zone_input  in floor_input.zones
@@ -995,9 +1012,10 @@ class GreenRetrofitModel:
                     dragonized_surfaces[zone.ID],
                     profile_dict[zone.profile.ID],
                     zone.infiltration * Unit.ACH50_TO_ACH,
-                    zone.light_density,
+                    zone.get_lighting_density(self),
                     zone_supply_dict[zone.ID],
                     ventilator_dict[zone.ID],
+                    effective_daylight_area=zone.effective_daylight_area,
                 )
                 for zone in self.zone
             ],

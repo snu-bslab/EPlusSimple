@@ -18,7 +18,12 @@
                         "name": "B1 설비실",
                         "height": 3,
                         "profile_id": "@설비실",
-                        "light_density": 3,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000001",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x00000a"
                         ],
@@ -81,7 +86,16 @@
                         "name": "1F 복합설비 사무실",
                         "height": 2.7,
                         "profile_id": "@소규모사무실",
-                        "light_density": 10,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000002",
+                                "count": 2
+                            },
+                            {
+                                "id": "LGHT-0x000006",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000000",
                             "SUPL-0x000005",
@@ -164,7 +178,12 @@
                         "name": "1F 사용자 프로필 사무실",
                         "height": 2.7,
                         "profile_id": "PROF-0x000000",
-                        "light_density": 10,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000004",
+                                "count": 20
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000000",
                             "SUPL-0x000002",
@@ -257,7 +276,12 @@
                         "name": "1F 회의실",
                         "height": 3,
                         "profile_id": "@회의실 및 세미나실",
-                        "light_density": 8,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000005",
+                                "count": 8
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000002",
                             "SUPL-0x000004",
@@ -325,7 +349,12 @@
                         "name": "1F 창고",
                         "height": 3,
                         "profile_id": "@창고/문서실",
-                        "light_density": 2,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000000",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [],
                         "ventilation_system_assignments": [],
                         "surfaces": [
@@ -403,7 +432,12 @@
                         "name": "1F 지역냉방 사무실",
                         "height": 3,
                         "profile_id": "@대규모사무실",
-                        "light_density": 8,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000003",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000003",
                             "SUPL-0x00000b"
@@ -495,7 +529,20 @@
                         "name": "2F 교육실",
                         "height": 3,
                         "profile_id": "@교실(초중고)",
-                        "light_density": 8,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000000",
+                                "count": 2
+                            },
+                            {
+                                "id": "LGHT-0x000004",
+                                "count": 6
+                            },
+                            {
+                                "id": "LGHT-0x000007",
+                                "count": 2
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000001",
                             "SUPL-0x000006",
@@ -579,7 +626,12 @@
                         "name": "2F 부속공간",
                         "height": 3,
                         "profile_id": "@부속공간",
-                        "light_density": 3,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000001",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x00000e"
                         ],
@@ -651,7 +703,12 @@
                         "name": "2F 전산실",
                         "height": 3,
                         "profile_id": "@전산실",
-                        "light_density": 5,
+                        "lighting_system_assignments": [
+                            {
+                                "id": "LGHT-0x000002",
+                                "count": 1
+                            }
+                        ],
                         "supply_system_ids": [
                             "SUPL-0x000002"
                         ],
@@ -949,6 +1006,58 @@
                 "g": 0.4
             }
         ],
+        "lighting_systems": {
+            "lighting_density": [
+                {
+                    "id": "LGHT-0x000000",
+                    "name": "조명밀도 2 W/m²",
+                    "density": 2
+                },
+                {
+                    "id": "LGHT-0x000001",
+                    "name": "조명밀도 3 W/m²",
+                    "density": 3
+                },
+                {
+                    "id": "LGHT-0x000002",
+                    "name": "조명밀도 5 W/m²",
+                    "density": 5
+                },
+                {
+                    "id": "LGHT-0x000003",
+                    "name": "조명밀도 8 W/m²",
+                    "density": 8
+                }
+            ],
+            "luminaire": [
+                {
+                    "id": "LGHT-0x000004",
+                    "name": "LED 등기구 24 W",
+                    "power": 24
+                },
+                {
+                    "id": "LGHT-0x000005",
+                    "name": "LED 등기구 36 W",
+                    "power": 36
+                }
+            ],
+            "prism": [
+                {
+                    "id": "LGHT-0x000006",
+                    "name": "프리즘 집광채광 예시",
+                    "area": 0.6,
+                    "efficiency": 0.3
+                }
+            ],
+            "light_duct": [
+                {
+                    "id": "LGHT-0x000007",
+                    "name": "광덕트 집광채광 예시",
+                    "area": 0.18,
+                    "efficiency": 0.4
+                }
+            ]
+        },
         "supply_systems": {
             "dx_indoor_unit": [
                 {
@@ -1088,7 +1197,7 @@
                             "id": "SRCE-0x000009",
                             "count": 1
                         },
-                            {
+                        {
                             "id": "ST1",
                             "count": 1
                         }
@@ -1412,7 +1521,7 @@
                 {
                     "id": "FLCL-0x000000",
                     "name": "연료전지",
-                    "capacity": 5000,
+                    "capacity": 1000,
                     "electric_efficiency": 0.45,
                     "heat_recovery_efficiency": 0.35
                 }
