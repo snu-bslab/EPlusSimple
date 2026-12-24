@@ -33,6 +33,9 @@ from .shape import (
 )
 from .hvac import (   
     ChilledWaterSourceGroup,
+    HotWaterSourceGroup,    
+    DomesticHotWater  ,
+    DemandBranchAppender,
     FanCoilUnit       ,
     HydronicAirHandlingUnit,
     IceStorage        ,
@@ -74,14 +77,15 @@ class EnergyModel:
         zone      :list[Zone]=None,
         *,
         generators:list[Generator]=None,
-        ):
+        hotwater:list[HotWaterSourceGroup]=None
+        ) -> None:
 
         self.name = name
         self.north_axis = north_axis
         self.terrain = terrain
         self.zone = zone if zone is not None else []
         self.generators = generators if generators is not None else []
-    
+        self.hotwater = hotwater if hotwater is not None else []
     @property
     def surfaces(self) -> list[Surface]:
         return sum([zone.surface for zone in self.zone], start=[])
@@ -292,6 +296,45 @@ class EnergyModel:
 
         idf["Output:Table:Monthly"].append(table)
     
+    def add_hotwater_system(self, idf:IDF, mode:str, created_sources:set) -> None:
+        zones = [
+            zone for zone in self.zone
+            if zone.profile.hotwater is not None and zone.profile.hotwater.max > 0 and zone.floor_area > 0
+        ]
+        if not zones or (mode == "use" and not self.hotwater):
+            return
+        for name, temperature in (
+            ("DHW Cold Temperature", DomesticHotWater.COLD_TEMPERATURE),
+            ("DHW Target Temperature", DomesticHotWater.TARGET_TEMPERATURE),
+        ):
+            idf["Schedule:Constant"].append([name, ScheduleType.TEMPERATURE.idf_objname, temperature])
+        if mode == "demand":
+            systems = [DomesticHotWater("DHW")]
+        else:
+            # Keep the former per-unit split across loops. EnergyPlus dispatches each loop.
+            count = sum(len(source.systems) for source in self.hotwater)
+            systems = [
+                DomesticHotWater(f"DHW_{index}", source, len(source.systems) / count)
+                for index, source in enumerate(self.hotwater, start=1)
+            ]
+        for system in systems:
+            source = system.source
+            if source is not None and source not in created_sources:
+                # Size the dedicated pump and loop for all fixtures, even with parallel sources.
+                flow = sum(system.idf_get_peak_flow_rate(zone) for zone in zones)
+                idf.append(*source.to_idf_object(dhw_design_flow=flow))
+                created_sources.add(source)
+            for zone in zones:
+                idf.append(*system.to_idf_object(zone))
+                if source is not None:
+                    DemandBranchAppender(system, zone).run(idf)
+            table = [f"EPS_{system.name}_MONTHLY", 6]
+            for output, fields in system.idf_get_outputvariables(zones).items():
+                meter = f"EPS_{system.name}_{output.upper()}"
+                idf["Meter:Custom"].append([meter, "Generic", *fields])
+                table.extend([meter, "SumOrAverage"])
+            idf["Output:Table:Monthly"].append(table)
+    
     @staticmethod
     def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
         
@@ -441,12 +484,12 @@ class EnergyModel:
         # zones (zones, surfaces, loads, hvacs)
         for zone in self.zone:
             idf.append(*zone.to_idf_object(include_hvac=(mode=="use")))
-        
+            
+        created_sources = set()
         if mode == "use":
             # HVAC: Source
-            created_sources = set()
+            
             for zone in self.conditioned_zones:
-
                 for source in zone.supply.sources:
 
                     if source in created_sources:
@@ -475,6 +518,8 @@ class EnergyModel:
             ]
 
             EnergyModel.add_demand_outputs(idf, demand_names)
+        
+        self.add_hotwater_system(idf, mode, created_sources)
         
         # unconditioned zones
         if len(self.unconditioned_zones) > 0:

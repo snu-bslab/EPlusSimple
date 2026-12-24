@@ -62,6 +62,7 @@ from . import (
     PhotoVoltaicSystem,
     FuelCellSystem    ,
     Loop              ,
+    HotWaterLoop      ,
     # shape
     Surface                 ,
     Window                  ,
@@ -141,7 +142,7 @@ class GreenRetrofitModel:
         north_axis:int|float,
         zone      :list[Zone]=None,
         generators:list[GeneratorSystem]=None,
-        hotwater  :list[SourceSystem]=None,
+        hotwater  :list[HotWaterLoop]=None,
         ) -> None:
 
         # user properties
@@ -514,12 +515,15 @@ class GreenRetrofitModel:
     
     def get_unique_loops(self) -> dict[str, Loop]:
 
-        return {
+        loops = {
             supply.source.ID: supply.source
             for zone in self.zone
             for supply in zone.supply_systems
             if isinstance(supply.source, Loop)
         }
+        loops.update({loop.ID: loop for loop in self.hotwater})
+        
+        return loops
         
     def get_unique_sources(self) -> dict[str, SourceSystem]:
         
@@ -615,17 +619,19 @@ class GreenRetrofitModel:
             for zone_input  in floor_input.zones
         ]
         
-        # generators & hotwater system
+        # generators
         grm.generators = [
             generator_system_dict[assignment.id]
             for assignment in input.building.generation_system_assignments
             for _ in range(assignment.count)
         ]
-        grm.hotwater = list(
-            sys
-            for loop_id in input.building.hotwater_loop_ids
-            for sys in loop_dict[loop_id].systems
-        )
+        
+        # hot-water systems
+        for loop_id in dict.fromkeys(input.building.hotwater_loop_ids):
+            loop = loop_dict[loop_id]
+            if not isinstance(loop, HotWaterLoop) or not loop.systems:
+                raise ValueError(f"Expected a hot water loop with at least one source: {loop_id}")
+            grm.hotwater.append(loop)
         
         # assign adjacent-zone references
         zone_dict = {zone.ID: zone for zone in grm.zone}
@@ -938,6 +944,7 @@ class GreenRetrofitModel:
                 for zone in self.zone
             ],
             generators=generator_list,
+            hotwater=[loop_dict[loop.ID] for loop in self.hotwater],
         )
 
         return em
@@ -1008,18 +1015,65 @@ class GreenRetrofitResult:
     def area(self) -> float:
         return self.model.area
     
+    def _has_hotwater_load(self, result:idragon.EnergyPlusResult) -> bool:
+        # A completely inactive calendar also omits the fixtures and their meters.
+        if any(name.startswith("EPS_DHW_") for name in result.tbl):
+            return True
+        return any(
+            (zone.profile.domestic_hotwater or 0) > 0 and zone.get_area(self.model) > 0
+            and zone.profile._get_occupied_mask().max > 0
+            for zone in self.model.zone
+        )
+    
     def get_domestic_hotwater_energy(self) -> list[float]:
         
-        energy = [0] * 12
-        for zone in self.model.zone:
-            
-            zone_area = zone.get_area(self.model)
-            
-            for dayschedule, date in zip(zone.profile._get_occupied_mask().dayschedules, dragon.Schedule.TIME_TUPLE):
-                if dayschedule.has_positive:
-                    energy[date.month-1] += zone.profile.domestic_hotwater * zone_area * 1E-3
+        """Monthly fixture demand [kWh], or delivered heat for a use-only run."""
+        if self.result_demand is None:
+            return self.get_hotwater_use()["load"].tolist()
+        if not self._has_hotwater_load(self.result_demand):
+            return [0.0] * 12
+        return self.result_demand.get_monthly_table(
+            "EPS_DHW_MONTHLY",
+            {"load": "EPS_DHW_LOAD [kWh]"},
+        )["load"].tolist()
         
-        return energy
+    def get_hotwater_use(self) -> pd.DataFrame:
+        """Monthly heat delivered and plant inputs attributable to DHW [kWh]."""
+        usage = pd.DataFrame(0.0, index=range(1, 13), columns=["load", *Fuel.__members__])
+        if not self.model.hotwater or not self._has_hotwater_load(self.result_use):
+            return usage
+        heating_loops = {
+            supply.source.ID
+            for zone in self.model.conditioned_zones
+            for supply in zone.supply_systems
+            if isinstance(supply.source, HotWaterLoop)
+        }
+        for index, loop in enumerate(self.model.hotwater, start=1):
+            prefix = f"EPS_DHW_{index}"
+            columns = {
+                "load": f"{prefix}_LOAD [kWh]",
+                "heat": f"{prefix}_HEAT [kWh]",
+            }
+            for system in loop.systems:
+                if isinstance(system, DistrictHeating):
+                    columns[Fuel.DISTRICTHEATING.name] = f"{prefix}_DISTRICTHEATINGWATER [kWh]"
+                elif isinstance(system, Boiler):
+                    fuel = Fuel(system.fuel)
+                    columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
+                    columns[fuel.name] = f"{prefix}_{fuel.to_dragon().value.upper()} [kWh]"
+                elif isinstance(system, HydronicHeatPump):
+                    columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
+            table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", columns)
+            usage["load"] += table["load"]
+            # EPlusSimple allocation: a shared loop serves DHW and space heating.
+            # Limit the DHW share to the measured input, even with pump heat or carryover.
+            share = 1.0
+            if loop.ID in heating_loops:
+                heat = table["heat"]
+                share = (table["load"] / heat.where(heat > 0)).fillna(0).clip(0, 1)
+            for fuel in table.columns.drop(["load", "heat"]):
+                usage[fuel] += table[fuel] * share
+        return usage
     
     def get_fuel_cell_energy(self) -> dict[str, list[float]]:
         
@@ -1044,49 +1098,6 @@ class GreenRetrofitResult:
         ]
         
         return energy
-        
-    def calc_domestic_hotwater_site_energy(self) -> dict[str, list[float]]:
-        
-        hotwater_energy = {
-            fuel.name: [0.0] * 12
-            for fuel in Fuel
-        }
-        
-        dhw_servers = self.model.hotwater
-        
-        if len(dhw_servers) > 0:
-            
-            demand = self.get_domestic_hotwater_energy()
-            fuel_cell_energy = self.get_fuel_cell_energy()
-            demand_per_server = [
-                (v - heat) / self.area / len(dhw_servers)
-                for v, heat in zip(demand, fuel_cell_energy["hotwater"])
-            ]
-
-            for server in dhw_servers:
-                if isinstance(server, DistrictHeating):
-                    fuel = Fuel.DISTRICTHEATING.name
-                    efficiency = 1.0
-
-                elif isinstance(server, Boiler):
-                    fuel = Fuel(server.fuel).name
-                    efficiency = server.efficiency
-
-                elif isinstance(server, HydronicHeatPump):
-                    fuel = Fuel.ELECTRICITY.name
-                    efficiency = server.heating_cop
-
-                else:
-                    raise RuntimeError(
-                        f"Unsupported DHW server: {type(server).__name__}"
-                    )
-
-                hotwater_energy[fuel] = [
-                    round(v_org + v_add / efficiency, GreenRetrofitResult.VALID_DIGITS)
-                    for v_org, v_add in zip(hotwater_energy[fuel], demand_per_server)
-                ]
-        
-        return hotwater_energy
     
     def to_demands(self) -> pd.DataFrame | None:
         """Return monthly demand in kWh/m2.
@@ -1206,12 +1217,7 @@ class GreenRetrofitResult:
             fuel = fuel_type.name
             for use in df_site.columns:
                 target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
-                df_site.loc[fuel,use] = list(df[target_cols].sum(axis=1)[:12].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS)))
-        
-        # temporary calculation for the domestic hot water (DHW) energy consumption
-        hotwater_energy_dict = self.calc_domestic_hotwater_site_energy()
-        for fuel, energy in hotwater_energy_dict.items():
-            df_site.loc[fuel, "hotwater"] = energy
+                df_site.loc[fuel,use] = df[target_cols].sum(axis=1).iloc[:12].astype(float).tolist()
             
         # district heating and cooling
         table = self.result_use.tbl.get("EPS_DISTRICT_MONTHLY")
@@ -1226,22 +1232,29 @@ class GreenRetrofitResult:
                 if absorption_table is not None:
                     cooling = absorption_table["EPS_DISTRICT_ABSORPTION_COOLING [kWh]"].iloc[:12].astype(float)
 
-                df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = list(
-                    (total - cooling).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
-                )
-                df_site.loc[Fuel.DISTRICTHEATING.name, "cooling"] = list(
-                    cooling.map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
-                )
+                df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = (total - cooling).tolist()
+                df_site.loc[Fuel.DISTRICTHEATING.name, "cooling"] = cooling.tolist()
 
             column = "DISTRICTCOOLING:PLANT [kWh]"
             if column in table.columns:
-                df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = list(
-                    table[column].iloc[:12].astype(float).map(lambda v: round(v/self.area, GreenRetrofitResult.VALID_DIGITS))
-                )
+                df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = table[column].iloc[:12].astype(float).tolist()
+        # EnergyPlus 26.2 (Boilers.cc, PlantLoopHeatPumpEIR.cc): plant fuel is metered under Heating.
+        # EPlusSimple also assigns the district balance after absorption cooling to heating.
+        # Reclassify DHW before rounding. Pumps remain in circulation.
+        hotwater = self.get_hotwater_use()
+        fuel_cell_energy = self.get_fuel_cell_energy()
+        load = hotwater["load"]
+        recovered = pd.Series(fuel_cell_energy["hotwater"], index=load.index)
+        credit = (recovered / load.where(load > 0)).fillna(0).clip(0, 1)
+        for fuel in df_site.index:
+            heating = pd.Series(df_site.loc[fuel, "heating"], index=load.index)
+            water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
+            df_site.loc[fuel, "heating"] = (heating - hotwater[fuel]).clip(lower=0).tolist()
+            df_site.loc[fuel, "hotwater"] = (water + hotwater[fuel] * (1 - credit)).tolist()
+        df_site = df_site.map(lambda values: [round(v/self.area, self.VALID_DIGITS) for v in values])
 
         # fuel consumed by fuel cells
         if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
-            fuel_cell_energy = self.get_fuel_cell_energy()
             df_site.loc[Fuel.NATURALGAS.name, "generators"] = [
                 round(-value / self.area, GreenRetrofitResult.VALID_DIGITS)
                 for value in fuel_cell_energy["naturalgas"]

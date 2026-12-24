@@ -2076,9 +2076,13 @@ class SourceGroup:
         storage_supply:tuple=(),
         storage_demand:tuple=(),
         storage_setpoint:int|float|None=None,
+        dhw_design_flow:float|None=None,
         ) -> list[IdfObject]:
 
         ice_storage = isinstance(self, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in self.storages)
+
+        loop_flow    = "autosize" if dhw_design_flow is None else dhw_design_flow
+        distribution = "SequentialLoad" if ice_storage else "UniformLoad"
         
         if isinstance(self, HotWaterSourceGroup):
             fluid_name = "Water"
@@ -2092,6 +2096,13 @@ class SourceGroup:
                 if all(isinstance(system, DistrictHeating) for system in self.systems)
                 else 10
             )
+            # WaterUse:Connections registers peak draw flow for plant sizing (EnergyPlus WaterUse.cc).
+            if dhw_design_flow is not None:
+                temperature_difference = setpoint_temperature - DomesticHotWater.COLD_TEMPERATURE
+                # EnergyPlus Input Output Reference, PlantLoop, Load Distribution Scheme.
+                # Equal part-load ratios avoid overloading small parallel DHW branches.
+                if len(self.systems) > 1:
+                    distribution = "UniformPLR"
             maximum_temperature = 99.9
 
         elif isinstance(self, SteamSourceGroup):
@@ -2142,10 +2153,10 @@ class SourceGroup:
                 "Name": pump_name,
                 "Inlet Node Name" : f"{pump_name} {fluid_name} InletNode" ,
                 "Outlet Node Name": f"{pump_name} {fluid_name} OutletNode",
-                pump_flow_field: "autosize",
+                pump_flow_field: loop_flow,
                 "Motor Efficiency": pump_efficiency,
                 "Design Power Consumption": "autosize",
-                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply else {}),
+                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply or dhw_design_flow is not None else {}),
             }, ignore_default=False),
         ]
         
@@ -2491,7 +2502,7 @@ class SourceGroup:
                 "Loop Temperature Setpoint Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
                 "Minimum Loop Temperature": -10 if ice_storage else 0.1,
                 "Maximum Loop Temperature": maximum_temperature,
-                "Maximum Loop Flow Rate":"autosize",
+                "Maximum Loop Flow Rate": loop_flow,
                 "Plant Side Inlet Node Name" : f"{pump_name} {fluid_name} InletNode",
                 "Plant Side Outlet Node Name": f"{self.idf_loopname} Supply Outlet Pipe OutletNode",
                 "Plant Side Branch List Name": self.idf_supplybranchlistname,
@@ -2502,7 +2513,7 @@ class SourceGroup:
                 "Demand Side Connector List Name": f"{self.idf_loopname} Demand Connectors",
                 "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
                 "Fluid Type": "UserDefinedFluidType" if ice_storage else fluid_name,
-                "Load Distribution Scheme": "SequentialLoad" if ice_storage else "UniformLoad",
+                "Load Distribution Scheme": distribution,
                 **({
                     "User Defined Fluid Type": f"{self.idf_loopname} EthyleneGlycol40Percent",
                     "Common Pipe Simulation": "TwoWayCommonPipe",
@@ -3072,7 +3083,7 @@ class SupplySystemToIdfPostProcessor(ABC):
     
     @final
     def __init__(self,
-        supply:SupplySystem,
+        supply:SupplySystem|DomesticHotWater,
         zone  :Zone        ,
         ) -> None:
         
@@ -5509,20 +5520,22 @@ class ElectricRadiantFloor(SupplySystem):
 
 class DomesticHotWater:
     
-    HEAT_PER_LITER = 40   # Wh/L
+    HEAT_PER_LITER = 40 # Wh/L
+    COLD_TEMPERATURE = 10 # °C, NCM Modelling Guide (England, 2026), para. 55
+    # EnergyPlus 26.2 WaterUse.cc (calcH2ODensity, ReportWaterUse):
+    # density at InitConvTemp (5.05 °C) and Psychrometrics::CPHW, in kg/m3 and J/kgK.
+    TARGET_TEMPERATURE = COLD_TEMPERATURE + HEAT_PER_LITER * Unit.HOUR2SEC / (999.898 * Unit.L2M3 * 4180)
 
     def __init__(self,
-        name      :str,
-        fuel      :Fuel,
-        efficiency:int|float,
+        name    :str,
+        source  :HotWaterSourceGroup|None=None,
+        fraction:float=1.0,
         ) -> None:
         
         # user property
         self.name = name
-        
-        # fundamental properties
-        self.fuel       = fuel
-        self.efficiency = efficiency
+        self.source = source
+        self.fraction = fraction
         
     """ fundamental properties
     """
@@ -5549,10 +5562,82 @@ class DomesticHotWater:
     """ idf-related
     """
     
-    def to_idf_object(self) -> list[IdfObject]:
-        
-        return []
+    def idf_get_objname(self, zone:Zone) -> str:
+        return f"{self.name}_for_{zone.name}"
     
+    def idf_get_demandbranchname(self, zone:Zone) -> str:
+        return f"{self.source.idf_loopname} Demand Main_{self.idf_get_objname(zone)}"
+    
+    def idf_get_peak_flow_rate(self, zone:Zone) -> float:
+        
+        peak_flow = zone.profile.hotwater.max * zone.floor_area * self.fraction
+        return peak_flow * Unit.L2M3 / Unit.HOUR2SEC
+    
+    def to_idf_object(self, zone:Zone) -> list[IdfObject]:
+        # EnergyPlus Input Output Reference, WaterUse:Equipment and WaterUse:Connections.
+        # Stand-alone fixtures receive the target temperature in the demand run.
+        name = self.idf_get_objname(zone)
+        objects = [
+            IdfObject("WaterUse:Equipment", {
+                "Name": name,
+                "Peak Flow Rate": self.idf_get_peak_flow_rate(zone),
+                "Flow Rate Fraction Schedule Name": zone.profile.hotwater.name,
+                "Target Temperature Schedule Name": "DHW Target Temperature",
+                "Hot Water Supply Temperature Schedule Name": "DHW Target Temperature" if self.source is None else None,
+                "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+            }, ignore_default=True),
+        ]
+        if self.source is not None:
+            objects += [
+                IdfObject("WaterUse:Connections", {
+                    "Name": f"{name} Connections",
+                    "Inlet Node Name" : f"{name} InletNode",
+                    "Outlet Node Name": f"{name} OutletNode",
+                    "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+                    "Water Use Equipment 1 Name": name,
+                }, ignore_default=True),
+                IdfObject("Branch", {
+                    "Name": self.idf_get_demandbranchname(zone),
+                    "Component 1 Object Type": "WaterUse:Connections",
+                    "Component 1 Name": f"{name} Connections",
+                    "Component 1 Inlet Node Name" : f"{name} InletNode",
+                    "Component 1 Outlet Node Name": f"{name} OutletNode",
+                }, ignore_default=True),
+            ]
+        return objects
+    
+    def idf_get_outputvariables(self, zones:list[Zone]) -> dict[str, list[str]]:
+        # EnergyPlus 26.2 Input Output Reference: WaterUse:Equipment, Boiler:HotWater,
+        # HeatPump:PlantLoop:EIR:Heating and DistrictHeating:Water.
+        outputs = {"LOAD": []}
+        for zone in zones:
+            outputs["LOAD"].extend([self.idf_get_objname(zone), "Water Use Equipment Heating Energy"])
+        if self.source is None:
+            return outputs
+        outputs["HEAT"] = []
+        for index, system in enumerate(self.source.systems):
+            name = system.idf_get_objname(self.source, index)
+            if isinstance(system, Boiler):
+                fuel = system.fuel.value
+                heat = "Boiler Heating Energy"
+                energy = f"Boiler {fuel} Energy"
+                outputs.setdefault(Fuel.ELECTRICITY.value, []).extend([name, "Boiler Ancillary Electricity Energy"])
+                if system.fuel != Fuel.ELECTRICITY:
+                    outputs.setdefault(fuel, []).extend([name, f"Boiler Ancillary {fuel} Energy"])
+            elif isinstance(system, HydronicHeatPump):
+                fuel = Fuel.ELECTRICITY.value
+                heat = "Heat Pump Load Side Heat Transfer Energy"
+                energy = "Heat Pump Electricity Energy"
+                if isinstance(system, AirSourceHeatPump):
+                    outputs.setdefault(fuel, []).extend([name, "Heat Pump Defrost Electricity Energy"])
+            elif isinstance(system, DistrictHeating):
+                fuel = "DistrictHeatingWater"
+                heat = energy = "District Heating Water Energy"
+            else:
+                raise ValueError(f"Unsupported hot water source: {system}")
+            outputs["HEAT"].extend([name, heat])
+            outputs.setdefault(fuel, []).extend([name, energy])
+        return outputs
     
     """ representation
     """
