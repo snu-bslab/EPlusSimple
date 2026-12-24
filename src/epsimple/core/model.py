@@ -290,6 +290,23 @@ class GreenRetrofitModel:
                 zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0,
             ])
         )
+        
+    @property
+    def enduse_areas(self) -> dict[str, float]:
+        return {
+            "total"      : self.area,
+            "heating"    : self.heating_area,
+            "cooling"    : self.cooling_area,
+            "hotwater"   : self.hotwater_area,
+            "lighting"   : self.lighting_area,
+            "equipment"  : sum(zone.get_area(self) for zone in self.zone if (zone.profile.equipment or 0) > 0),
+            "circulation": sum(
+                zone.get_area(self) for zone in self.zone
+                if zone.is_conditioned or zone.ventilation_systems
+                or (self.hotwater and (zone.profile.domestic_hotwater or 0) > 0)
+            ),
+            "generation" : self.generation_area or self.area,
+        }
     
     @property
     def exteriorwalls(self) -> list[Surface]:
@@ -1154,8 +1171,6 @@ class GreenRetrofitResult:
         """
         if self.result_demand is None:
             return None
-        
-        model_area = self.area
 
         # 건물 전체 월별 냉난방 요구량 [kWh].
         demand = self.result_demand.get_demand_monthly(
@@ -1190,46 +1205,13 @@ class GreenRetrofitResult:
             )
 
         # 모든 용도를 한 번만 면적당 값으로 환산.
-        demand = demand / model_area
-
+        areas = self.model.enduse_areas
+        for use in demand.columns:
+            area = areas[use]
+            if area == 0 and demand[use].ne(0).any():
+                raise ValueError(f"Nonzero {use} demand with zero area.")
+            demand[use] = demand[use] / (area or 1)
         return demand
-    
-    def summarize_demands(
-            self,
-            demand: pd.DataFrame | None,
-            *,
-            gross: bool,
-        ) -> dict | None:
-        
-        """Summarize demand in kWh/m2 or building-total kWh."""
-        if demand is None:
-            return None
-
-        values = demand * self.area if gross else demand
-        monthly = values.sum(axis=1)
-
-        # 용도별 연간 합계.
-        summary = {
-            column: round(
-                float(values[column].sum()),
-                self.VALID_DIGITS,
-            )
-            for column in values.columns
-        }
-
-        # 전체 월별 합계.
-        summary["total_monthly"] = [
-            round(float(value), self.VALID_DIGITS)
-            for value in monthly
-        ]
-
-        # 전체 연간 합계.
-        summary["total_annual"] = round(
-            float(monthly.sum()),
-            self.VALID_DIGITS,
-        )
-
-        return summary
     
     def to_site_uses(self) -> pd.DataFrame:
         
@@ -1295,14 +1277,17 @@ class GreenRetrofitResult:
         for fuel in df_site.index:
             heating = pd.Series(df_site.loc[fuel, "heating"], index=load.index)
             water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
-            df_site.loc[fuel, "heating"] = (heating - hotwater[fuel]).clip(lower=0).tolist()
-            df_site.loc[fuel, "hotwater"] = (water + hotwater[fuel]).tolist()
-        df_site = df_site.map(lambda values: [round(v/self.area, self.VALID_DIGITS) for v in values])
+            dhw = hotwater[fuel]
+            # Standard and custom monthly tables differ in output precision.
+            if self.model.heating_area == 0 and self.model.hotwater:
+                dhw = dhw.where((heating - dhw).abs() > 0.0051, heating)
+            df_site.loc[fuel, "heating"] = (heating - dhw).clip(lower=0).tolist()
+            df_site.loc[fuel, "hotwater"] = (water + dhw).tolist()
 
         # fuel consumed by fuel cells
         if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
             df_site.loc[Fuel.NATURALGAS.name, "generators"] = [
-                round(-value / self.area, GreenRetrofitResult.VALID_DIGITS)
+                -value
                 for value in fuel_cell_energy["naturalgas"]
             ]
 
@@ -1318,10 +1303,19 @@ class GreenRetrofitResult:
             electricity_used_onsite = (electricity_produced - electricity_surplus).clip(lower=0.0)
 
             df_site.loc["ELECTRICITY","generators",] = [
-                round(value / self.area, GreenRetrofitResult.VALID_DIGITS,)
+                value
                 for value in electricity_used_onsite
             ]
         
+        areas = self.model.energy_areas
+        for use in df_site.columns:
+            area = areas["generation" if use == "generators" else use]
+            if area == 0 and any(abs(v) > 1e-9 for values in df_site[use] for v in values):
+                raise ValueError(f"Nonzero {use} energy with zero area.")
+            df_site[use] = df_site[use].map(
+                lambda values: [round(v / (area or 1), self.VALID_DIGITS) for v in values]
+            )
+
         return df_site
     
     def to_source_uses(self) -> pd.DataFrame:
@@ -1400,15 +1394,7 @@ class GreenRetrofitResult:
                 "version": PackageInfo.VERSION,
             },
             "building": {
-                "area": {
-                    "total"      : self.model.area,
-                    "heating"    : self.model.heating_area,
-                    "cooling"    : self.model.cooling_area,
-                    "hotwater"   : self.model.hotwater_area,
-                    "lighting"   : self.model.lighting_area,
-                    "circulation": self.model.conditioned_area,
-                    "generation" : self.model.generation_area,
-                },
+                "area": self.model.enduse_areas,
                 "specs": {
                     "averaged_exteriorwall_u" : rounded(self.model.averaged_exteriorwall_Uvalue,3),
                     "averaged_exteriorroof_u" : rounded(self.model.averaged_exteriorroof_Uvalue,3),
