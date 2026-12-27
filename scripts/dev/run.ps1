@@ -10,6 +10,7 @@
 # Usage:
 #   run
 #   run help
+#   run pull-all
 #   run setup [args...]
 #   run build-go [args...]
 #   run build-docs [args...]
@@ -21,7 +22,7 @@
 #   run path\to\script.py [args...]
 #
 # Design:
-#   - Common commands are exposed directly: setup, build-go, build-docs,
+#   - Common commands are exposed directly: pull-all, setup, build-go, build-docs,
 #     regression-test, and release.
 #   - Runtime Python is exposed as: run py / run python.
 #   - Stable Python scripts are registered in $DirectPythonScriptCommands.
@@ -45,6 +46,10 @@ $PowerShellExe = (Get-Command powershell.exe -ErrorAction Stop).Source
 # Direct PowerShell commands.
 # Add stable project-level PowerShell tasks here.
 $DirectPowerShellCommands = [ordered]@{
+    'pull-all' = @{
+        Path = 'scripts\dev\pull-all.ps1'
+        Description = 'Fast-forward all local branches from origin and create missing branches.'
+    }
     'setup' = @{
         Path = 'scripts\setup\setup.ps1'
         Description = 'Prepare the local runtime directory.'
@@ -80,6 +85,7 @@ function Write-Usage {
     Write-Host 'Usage:'
     Write-Host '  run'
     Write-Host '  run help'
+    Write-Host '  run pull-all'
     Write-Host '  run setup [args...]'
     Write-Host '  run build-go [args...]'
     Write-Host '  run build-docs [args...]'

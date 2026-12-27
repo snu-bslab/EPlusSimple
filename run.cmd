@@ -10,6 +10,7 @@ REM
 REM Usage:
 REM   run
 REM   run help
+REM   run pull-all
 REM   run setup [args...]
 REM   run build-go [args...]
 REM   run build-docs [args...]
