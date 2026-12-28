@@ -1,6 +1,43 @@
 
 \chapter{버전별 변경사항}
 
+\newversionsection{0.10.0}{2026-12-28}{
+    \begin{itemize}
+        \item 흡수식 냉온수기(\texttt{absorption\_chiller\_heater})를 냉,온수 생산설비로 추가. 냉방 COP와 용량, 난방 효율과 용량을 각각 입력. 천연가스, LPG 및 난방유를 연료로 사용 가능.
+        \item 태양열 집열기(\texttt{solar\_thermal\_collector})를 온수 생산설비로 추가. 집열기 1개의 면적, 효율, 방위각 및 경사각과 설치 대수를 입력하며, 순환수 온도와 유량에 따라 이용 가능한 집열량을 온수 루프에 공급.
+        \item 조명설비 종류를 추가. \texttt{lighting\_density}(조명밀도), \texttt{luminaire}(등기구당 소비전력), \texttt{prism}(프리즘 집광채광), \texttt{light\_duct}(광덕트)를 정의할 수 있음. 집광채광 설비는 집광 면적과 종합 광전달 효율로부터 자연채광량을 산정하여 인공조명 전력을 제어.
+        \item 재료의 종류(\texttt{type})에 따른 밀도 및 비열 기본값 적용 기능 추가. \texttt{heavyweight}, \texttt{lightweight}, \texttt{insulation}, \texttt{other}를 지정하며, 밀도 또는 비열을 \texttt{null}로 입력 가능.
+        \item GRR에 건물의 외피 열관류율, 조명밀도 및 운전시간·설정온도 가중평균값을 \texttt{building.specs}, \texttt{building.profiles}로 추가. 냉난방의 재실 중 미충족시간 및 해당 시간의 평균 설정온도 편차를 \texttt{hvac\_results}에 추가.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item GRR의 출력 구조 전면 변경. 전체 및 용도별 면적을 \texttt{building.area} 아래로 통합하고, 기기부하 면적을 추가. 월별 에너지요구량·소요량·1차에너지·온실가스 배출량·에너지 비용을 \texttt{energy\_results} 아래로 이동.
+        \item 용도별 단위면적당 에너지 산정 기준 변경. 난방·냉방·급탕·조명·기기부하·순환·발전을 각각 해당 용도별 면적으로 나누도록 변경. 순환 면적은 전열교환기 또는 공조기가 배치된 존의 면적이며, 발전 면적은 냉난방·조명·급탕 대상 존 면적의 합집합을 사용(해당 면적이 0이면 전체 바닥면적 사용). 전체 사용량을 산정할 때에는 각 용도별 면적을 곱하여 합산할 필요가 있음.
+        \item 바닥면적의 산정 시 개방면(\texttt{@open})을 제외하도록 변경. 냉난방 면적은 내부 개방면을 통해 연결되는 존을 포함.
+        \item 급탕부하를 일일 정해진 양만큼 재실시간에 분배하고, EnergyPlus의 급탕 기구 및 온수 루프로 모사하도록 변경.
+        \item 연료전지 회수열을 급탕 소요량에서 사후 차감하는 방식에서 급탕수 예열을 통해 시뮬레이션 중 급탕 생산부하를 감소시키는 방식으로 변경.
+        \item 흡수식 냉동기의 외부 보일러 효율(\texttt{boiler\_efficiency})에 \texttt{null} 입력 허용. 외부 보일러를 연동하는 흡수식 냉동기만 해당 속성 입력 (내장 또는 지역난방 사용시 미입력)
+        \item 외기와 접하는 벽의 `open` 구조체 사용 허용.
+        \item 팬 및 펌프의 전력사용량을 서비스하는 용도에 따라 난방·냉방·급탕·순환으로 구분하여 집계. 공조기 및 전열교환기의 팬 전력만 circulation으로 분류.
+        \item 국내 표준기상데이터를 TMY 2011--2025 자료로 갱신.
+        \item EPW 기상데이터를 활용, 지면접촉 바닥에 ISO 13370 기반 월별 지중 열손실 경계조건을 적용하고, 급탕 냉수 온도는 기상데이터 기반 EnergyPlus 상수도 온도 상관식을 사용. 수열 및 지열 히트펌프의 열원 측 온도도 기상데이터 활용.
+        \item 국내 대표 정격 시험조건에서 입력한 직팽식 히트펌프·공기열 히트펌프 및 냉동기의 정격 성능을 EnergyPlus 성능곡선과 기준조건에 맞게 환산하도록 변경.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 비재실 시간에도 외기도입량이 발생할 수 있던 문제 수정.
+        \item 직팽식 히트펌프의 크랭크케이스 히터 소비전력이 난방 운전 시에도 냉방으로 집계되던 문제 수정. 실제 운전 부하를 이용해 난방과 냉방으로 재분류하고, 정지 중 소비분도 월별(월별 부하가 없는 경우 연간) 냉난방 부하 비율을 적용하여 집계.
+        \item 냉방부하와 냉수 유량이 없는 직화식 흡수식 냉동기의 전용 냉각수 펌프가 불필요하게 운전하던 문제 수정.
+        \item 팬코일유닛 및 수축열 계통의 설비가 부하 없이도 연속 운전하던 문제 수정.
+        \item 온수식 흡수식 냉동기의 발생기 열량이 과대 산정되어 열원 루프 수온이 발산하던 문제 수정.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item GRM 존의 기존 \texttt{light\_density} 단일 입력 항목 제거. 조명밀도를 사용하는 경우에도 조명설비 정의 및 배치 방식으로 입력.
+        \item GRR의 기존 \texttt{summary\_per\_area}, \texttt{summary\_gross}, \texttt{constants} 출력 항목 제거. 월별 결과와 용도별 면적을 활용하여 집계하도록 변경.
+    \end{itemize}
+}
+
 \newversionsection{0.9.1}{2026-12-23}{
     \begin{itemize}
         \item GRR에 버전 정보(\texttt{meta.version})와 난방·냉방·급탕·조명·순환·발전 용도별 바닥면적을 \texttt{building}에 추가. 기존 \texttt{summary\_per\_area}의 에너지 지표는 전체 바닥면적 기준으로 유지.

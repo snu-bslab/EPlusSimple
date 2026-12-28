@@ -12,18 +12,18 @@ from idragon.common import Setting
 HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-ahu-mechanical-r6'
 
 DEFAULT_CAPACITIES = {
-    'ZoneTerminalUnitList': 1200,
-    'BranchList': 1200,
-    'Connector:Splitter': 1200,
-    'Connector:Mixer': 1200,
+    'ZoneTerminalUnitList': 2400,
+    'BranchList': 2400,
+    'Connector:Splitter': 2400,
+    'Connector:Mixer': 2400,
     'ZoneHVAC:EquipmentList': 80,
     'ZoneHVAC:LowTemperatureRadiant:SurfaceGroup': 600,
-    'NodeList': 600,
-    'OutdoorAir:NodeList': 600,
-    'Schedule:Compact': 600,
-    'Meter:Custom': 1200,
-    'Meter:CustomDecrement': 1200,
-    'EnergyManagementSystem:Program': 256,
+    'NodeList': 1200,
+    'OutdoorAir:NodeList': 1200,
+    'Schedule:Compact': 1200,
+    'Meter:Custom': 2400,
+    'Meter:CustomDecrement': 2400,
+    'EnergyManagementSystem:Program': 512,
 }
 
 class CapacityError(ValueError):
