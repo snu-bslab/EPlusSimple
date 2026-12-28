@@ -47,6 +47,7 @@ from .hvac import (
     FuelCell         ,
     ElectricStorage  ,
     EnergyPlusAutosizer,
+    EnergyPlusRotation,
 )
 from .profile import (
     Schedule    ,
@@ -1023,15 +1024,19 @@ class EnergyModel:
             self.add_iso_ground_boundary(idf, weather)
         check_idf(idf)
 
-        # Complete HVAC sizing as part of IDF conversion.
+        # Prepare the HVAC design before returning the IDF, not during IDF.run.
         if mode == "use" and weather is not None:
             autosizer = EnergyPlusAutosizer(idf)
             idf = autosizer.prepare(str(weather.path), ep_dir=ep_dir)
+            rotation = EnergyPlusRotation(idf, sizing=autosizer.sizing_data)
+            idf = rotation.prepare(str(weather.path), ep_dir=ep_dir)
             check_idf(idf)
 
             idf.autosizing_changes = autosizer.changes
             idf.autosizing_skipped = autosizer.skipped
             idf.autosizing_deferred = autosizer.deferred
+            idf.rotation_changes = rotation.changes
+            idf.rotation_skipped = rotation.skipped
 
         return idf
     
