@@ -1340,6 +1340,17 @@ class CoolingTower(ABC):
     def idf_get_supplymixername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
         return f"{self.idf_get_loopname(chiller, group, index)} Supply Mixer"
     
+    def idf_get_design_spray_water_flow_rate(self, chiller:Chiller) -> float:
+
+        # E+ 26.2 EvaporativeFluidCooler.idf: 0.002208 m3/s at 87921 W heat rejection.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/testfiles/EvaporativeFluidCooler.idf
+        # Spray flow affects drift/makeup water, not the heat transfer or fan power.
+        capacity = self.capacity
+        if capacity is None and chiller.capacity is not None:
+            capacity = chiller.capacity * (1 + 1 / chiller.cop)
+        if capacity is None:
+            capacity = 87921
+        return capacity * 0.002208 / 87921
     
     @property
     @abstractmethod
@@ -1537,6 +1548,9 @@ class CoolingTower(ABC):
             # setpoint
             IdfObject("SetpointManager:FollowOutdoorAirTemperature", {
                 "Name":  f"{self.idf_get_loopname(chiller, group, index)} SetpointManager",
+                # KDS 31 25 10:2026, Table 4.2-1
+                # https://www.kcsc.re.kr/standardCode/viewer/KDS%2031%2025%2010%3A2026-02-23
+                "Reference Temperature Type": "OutdoorAirWetBulb",
                 "Offset Temperature Difference": 1.5,
                 "Maximum Setpoint Temperature": 50,
                 "Minimum Setpoint Temperature": 20,
@@ -1626,55 +1640,66 @@ class OpenTwoSpeedCoolingTower(CoolingTower):
                 "Blowdown Makeup Water Usage Schedule Name": "ALLON"
             }, ignore_default=False)
         ]
+        
+        
 class ClosedSingleSpeedCoolingTower(CoolingTower):
-    
+
     @property
-    def idf_objtypename(self) -> str: 
-        return "FluidCooler:SingleSpeed"
-    
-    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
+    def idf_objtypename(self) -> str:
+        # KCS 31 25 10:2026, 2.2.3 (closed-circuit spray cooling).
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        return "EvaporativeFluidCooler:SingleSpeed"
+
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(chiller, group, index),
                 "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
                 "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
+                "Design Spray Water Flow Rate": self.idf_get_design_spray_water_flow_rate(chiller),
+                "Performance Input Method": "UFactorTimesAreaAndDesignWaterFlowRate",
                 "Design Air Flow Rate U-Factor Times Area Value": "autosize",
-                "Nominal Capacity": self.capacity if self.capacity is not None else (chiller.capacity if chiller.capacity is not None else 1E6),
-                "Design Entering Water Temperature": 35,
-                "Design Entering Air Temperature"  : 28,
-                "Design Entering Air WetBulb Temperature": 25.56,
                 "Design Water Flow Rate"          : "autosize",
                 "Design Air Flow Rate"            : "autosize",
                 "Design Air Flow Rate Fan Power"  : "autosize",
+                # EP 26.2 EvaporativeFluidCoolers.cc, CalculateWaterUsage().
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/EvaporativeFluidCoolers.cc#L2575-L2641
+                "Evaporation Loss Mode": "LossFactor",
             })
         ]
+
+
 class ClosedTwoSpeedCoolingTower(CoolingTower):
-    
+
     @property
-    def idf_objtypename(self) -> str: 
-        return "FluidCooler:TwoSpeed"
-    
-    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
+    def idf_objtypename(self) -> str:
+        # KCS 31 25 10:2026, 2.2.3 (closed-circuit spray cooling).
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        return "EvaporativeFluidCooler:TwoSpeed"
+
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(chiller, group, index),
                 "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
                 "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
+                "Design Spray Water Flow Rate": self.idf_get_design_spray_water_flow_rate(chiller),
                 "Performance Input Method": "UFactorTimesAreaAndDesignWaterFlowRate",
                 "High Fan Speed U-Factor Times Area Value": "autosize",
                 "Low Fan Speed U-Factor Times Area Value": "autocalculate",
-                "Design Entering Water Temperature": 35,
-                "Design Entering Air Temperature"  : 28,
-                "Design Entering Air Wet-Bulb Temperature": 25.56,
                 "Design Water Flow Rate"          : "autosize",
                 "High Fan Speed Air Flow Rate"            : "autosize",
                 "High Fan Speed Fan Power"                : "autosize",
                 "Low Fan Speed Air Flow Rate"            : "autocalculate",
                 "Low Fan Speed Fan Power"                : "autocalculate",
+                # EP 26.2 EvaporativeFluidCoolers.cc, CalculateWaterUsage().
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/EvaporativeFluidCoolers.cc#L2575-L2641
+                "Evaporation Loss Mode": "LossFactor",
             })
         ]
+
 
 class DirectFiredAbsorptionChiller(SourceSystem):
     
