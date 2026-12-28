@@ -355,6 +355,8 @@ class GreenRetrofitModel:
         UAsum   = 0
         for wall in self.exteriorwalls:
             
+            if wall.construction is OpenConstruction():
+                continue
             areasum += wall.area
             
             if wall.construction is VintageConstruction():
@@ -738,18 +740,34 @@ class GreenRetrofitModel:
         ) -> dict[str, list[dragon.Surface]]:
         
         # collect surfaces
+        # Exterior open walls remain in the GRM for the opening ratio, but
+        # Construction:AirBoundary is only valid at interior zone boundaries.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-surface-construction-elements.html
         MIN_WALL_WIDTH = 0.01  # m
-        surfaces_by_zone = {
-            zone.ID: [
-                copy(srf) for srf in zone.surface
-                if not (
+        surfaces_by_zone = {}
+        for zone in self.zone:
+            surfaces = []
+            for srf in zone.surface:
+                if (
+                    srf.boundary == SurfaceBoundaryCondition.OUTDOOR
+                    and srf.construction is OpenConstruction()
+                ):
+                    if srf.type != SurfaceType.WALL or srf.fenestrations:
+                        raise ValueError(
+                            f"Exterior open surface '{srf.ID}' must be a wall without fenestrations."
+                        )
+                    continue
+                if (
                     srf.type == SurfaceType.WALL
                     and srf.construction is not OpenConstruction()
-                    and srf.area < MIN_WALL_WIDTH * max(zone.height, srf.adjacent_zone.height if srf.adjacent_zone is not None else zone.height)
-                )
-            ]
-            for zone in self.zone
-        }
+                    and srf.area < MIN_WALL_WIDTH * max(
+                        zone.height,
+                        srf.adjacent_zone.height if srf.adjacent_zone is not None else zone.height,
+                    )
+                ):
+                    continue
+                surfaces.append(copy(srf))
+            surfaces_by_zone[zone.ID] = surfaces
         surface_dict = {
             surface.ID: surface
             for surface in sum(surfaces_by_zone.values(), start=[])
@@ -1011,7 +1029,7 @@ class GreenRetrofitModel:
                     zone.ID,
                     dragonized_surfaces[zone.ID],
                     profile_dict[zone.profile.ID],
-                    zone.infiltration * Unit.ACH50_TO_ACH,
+                    zone.get_infiltration_ach(self),
                     zone.get_lighting_density(self),
                     zone_supply_dict[zone.ID],
                     ventilator_dict[zone.ID],

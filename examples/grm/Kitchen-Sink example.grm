@@ -518,7 +518,82 @@
                                 "coolroof_reflectance": null
                             }
                         ]
-                    }
+                    },
+                    {
+                        "id": "ZONE-0x000009",
+                        "name": "1F 개방형 공간",
+                        "height": 3,
+                        "profile_id": "@부속공간",
+                        "lighting_system_assignments": [
+                            {
+                            "id": "LGHT-0x000000",
+                            "count": 1
+                            }
+                        ],
+                        "supply_system_ids": [],
+                        "ventilation_system_assignments": [],
+                        "surfaces": [
+                            {
+                            "id": "SURF-0x000032",
+                            "name": "1F 개방형 공간_floor_50",
+                            "type": "floor",
+                            "boundary_condition": "ground",
+                            "area": 36,
+                            "construction_id": "@current_regulation",
+                            "fenestrations": []
+                            },
+                            {
+                            "id": "SURF-0x000033",
+                            "name": "1F 개방형 공간_wall_51",
+                            "type": "wall",
+                            "boundary_condition": "outdoors",
+                            "area": 18,
+                            "construction_id": "@open",
+                            "fenestrations": [],
+                            "azimuth": 0
+                            },
+                            {
+                            "id": "SURF-0x000034",
+                            "name": "1F 개방형 공간_wall_52",
+                            "type": "wall",
+                            "boundary_condition": "outdoors",
+                            "area": 18,
+                            "construction_id": "@open",
+                            "fenestrations": [],
+                            "azimuth": 90
+                            },
+                            {
+                            "id": "SURF-0x000035",
+                            "name": "1F 개방형 공간_wall_53",
+                            "type": "wall",
+                            "boundary_condition": "outdoors",
+                            "area": 18,
+                            "construction_id": "@open",
+                            "fenestrations": [],
+                            "azimuth": 270
+                            },
+                            {
+                            "id": "SURF-0x000036",
+                            "name": "1F 개방형 공간_ceiling_54",
+                            "type": "ceiling",
+                            "boundary_condition": "outdoors",
+                            "area": 36,
+                            "construction_id": "CTSF-0x000002",
+                            "fenestrations": [],
+                            "coolroof_reflectance": null
+                            },
+                            {
+                            "id": "SURF-0x000037",
+                            "name": "1F 개방형 공간_wall_55",
+                            "type": "wall",
+                            "boundary_condition": "zone",
+                            "area": 18,
+                            "construction_id": "CTSF-0x000003",
+                            "fenestrations": [],
+                            "adjacent_zone_id": "ZONE-0x000004"
+                            }
+                        ]
+                        }
                 ]
             },
             {

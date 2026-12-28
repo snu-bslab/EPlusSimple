@@ -46,6 +46,11 @@ from .lighting import (
     Luminaire        ,
     DaylightingSystem,
 )
+from ..constants import (
+    SpecialTag,
+    Unit,
+    AUTOID_PREFIX ,
+)
 from idragon import dragon
 from idragon.dragon import (
     SurfaceType,
@@ -774,6 +779,49 @@ class Zone:
         
         else:
             return 0
+        
+    def get_outdoor_open_wall_ratio(self, model:GreenRetrofitModel) -> float:
+        
+        open_area = math.fsum(
+            surf.area for surf in self.surface
+            if (
+                surf.type == SurfaceType.WALL
+                and surf.boundary == SurfaceBoundaryCondition.OUTDOOR
+                and surf.construction is OpenConstruction()
+            )
+        )
+        if open_area <= 0:
+            return 0
+        
+        # GRM stores each interzone wall under one of its two zones.
+        wall_area = math.fsum(surf.area for surf in self.surface if surf.type == SurfaceType.WALL)
+        wall_area += math.fsum(
+            surf.area for zone in model.zone for surf in zone.surface
+            if (
+                surf.type == SurfaceType.WALL
+                and surf.boundary == SurfaceBoundaryCondition.ZONE
+                and surf.adjacent_zone == self
+            )
+        )
+        return open_area / wall_area
+
+    def get_infiltration_ach(self, model:GreenRetrofitModel) -> float:
+        
+        # ISO 13789:2017, 9.4 Table 7: unconditioned-space default air change
+        # rates 3/h (localized permanent openings), 10/h (large or numerous openings).
+        # https://www.iso.org/standard/65713.html
+        # Related unheated-space method: SEAI DEAP Manual v4.2.7, 3.3.
+        # https://www.seai.ie/sites/default/files/publications/DEAP_Manual.pdf
+        # The 50% split is an EPlusSimple convention inspired by the Korean
+        # Building Act Enforcement Decree, Art.119(1)3(c), not an ISO ACH threshold.
+        # https://www.law.go.kr/LSW/lsInfoR.do?lsiSeq=291715
+        ratio = self.get_outdoor_open_wall_ratio(model)
+        if ratio >= 0.5 or math.isclose(ratio, 0.5, rel_tol=0, abs_tol=1e-12):
+            return 10
+        if ratio > 0:
+            return 3
+        return self.infiltration * Unit.ACH50_TO_ACH
+
     
     @property
     def area(self) -> int|float:
