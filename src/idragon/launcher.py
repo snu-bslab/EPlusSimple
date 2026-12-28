@@ -92,17 +92,29 @@ class EnergyPlusResult:
     @staticmethod
     def parse_sizing(text: str) -> dict:
         """Extract the EP design loads (including user sizing factors) and component sizes."""
-        result = {"zones": {}, "components": {}}
+        result = {"zones": {}, "components": {}, "zone_details": {}, "pressure": None}
         for row in csv.reader(StringIO(text)):
             row = [value.strip() for value in row]
             if len(row) < 5:
+                continue
+            if row[0] == "Site:Location" and len(row) > 6:
+                try:
+                    result["pressure"] = float(row[6])
+                except ValueError:
+                    pass
                 continue
             try:
                 value = float(row[4])
             except ValueError:
                 continue
             if row[0] == "Zone Sizing Information":
-                result["zones"][(row[1].casefold(), row[2].casefold())] = value
+                key = (row[1].casefold(), row[2].casefold())
+                result["zones"][key] = value
+                if len(row) > 10:
+                    try:
+                        result["zone_details"][key] = (value, float(row[6]), float(row[9]), float(row[10]))
+                    except ValueError:
+                        pass
             elif row[0] == "Component Sizing Information":
                 result["components"][(row[1].casefold(), row[2].casefold(), row[3].casefold())] = value
         return result

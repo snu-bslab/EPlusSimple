@@ -22,7 +22,7 @@ from itertools import permutations
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from calendar import monthrange
-from collections import Counter
+from collections import Counter, defaultdict
 from typing  import (
     final        ,
     TYPE_CHECKING,
@@ -4180,7 +4180,7 @@ class SupplySystem(ABC):
         airflow_fraction:float=1.0,
         *,
         airflow_rate:int|float|None=None,
-        ) -> float:
+        ) -> float|str:
 
         outdoor_flow = outdoor_airflow_rate
 
@@ -4195,12 +4195,10 @@ class SupplySystem(ABC):
         if not 0 < airflow_fraction <= 1:
             raise ValueError("airflow_fraction must be in (0, 1].")
 
-        supply_flow = airflow_rate
-        if supply_flow is None:
-            supply_flow = max(0.01 * zone.floor_area * airflow_fraction, 2 * outdoor_flow, 1E-6)
-        else:
-            supply_flow *= airflow_fraction
+        if airflow_rate is None:
+            return "autosize"
 
+        supply_flow = airflow_rate * airflow_fraction
         if outdoor_flow > supply_flow:
             raise ValueError(
                 f"Outdoor airflow for {self.name!r} in {zone.name!r} "
@@ -4507,7 +4505,7 @@ class DXIndoorUnit(SupplySystem):
         if availability is None:
             availability = zone.profile.hvac_availability
         
-        supply_flow = "autosize" if for_heating and not for_cooling else self.idf_get_airflow_rate(zone)
+        supply_flow = self.idf_get_airflow_rate(zone)
         
         curve_obj = [
             IdfObject("Curve:Cubic", [
@@ -4598,23 +4596,6 @@ class DXIndoorUnit(SupplySystem):
                 } if for_heating else {}),
             })
         ]
-
-        if for_heating and not for_cooling:
-            # A heating-only terminal is sized from its heating coil load.
-            # E+ 26.2 Coil:Heating:DX:VariableRefrigerantFlow: rated flow
-            # should be 2.684e-5 to 8.056e-5 m3/s per W of rated capacity.
-            # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-heating-and-cooling-coils.html
-            sizing_name = f"Sizing_for_{self.idf_get_objname(zone)}"
-            component_obj.append(IdfObject("DesignSpecification:ZoneHVAC:Sizing", {
-                "Name": sizing_name,
-                "Cooling Supply Air Flow Rate Method": "None",
-                "No Load Supply Air Flow Rate Method": "None",
-                "Heating Supply Air Flow Rate Method": "FlowPerHeatingCapacity",
-                "Heating Supply Air Flow Rate Per Unit Heating Capacity": 5.0e-5,
-                "Heating Design Capacity Method": "HeatingDesignCapacity",
-                "Heating Design Capacity": "autosize",
-            }))
-            indoor_obj[0]["Design Specification ZoneHVAC Sizing Object Name"] = sizing_name
 
         component_obj = _configure_vrf_coils(
             component_obj,
@@ -4931,7 +4912,7 @@ class AirHandlingUnit(SupplySystem):
         zone:Zone,
         outdoor_airflow_rate:int|float,
         airflow_fraction:float=1.0,
-        ) -> float:
+        ) -> float|str:
 
         self.validate_properties()
         return super().idf_get_airflow_rate(
@@ -5138,6 +5119,7 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
 
         supply_flow = self.idf_get_airflow_rate(zone, outdoor_airflow_rate, airflow_fraction)
         outdoor_flow = float(outdoor_airflow_rate)
+        outdoor_ratio = outdoor_flow / supply_flow if isinstance(supply_flow, (int, float)) else 0
         control_method = (
             "ConstantFanVariableFlow"
             if self.airflow_type == "constant"
@@ -5206,8 +5188,8 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
                 "Availability Schedule Name": fan_availability.name,
                 "Capacity Control Method": control_method,
                 "Maximum Supply Air Flow Rate": supply_flow,
-                "Low Speed Supply Air Flow Ratio": max(0.5, outdoor_flow / supply_flow),
-                "Medium Speed Supply Air Flow Ratio": max(0.66, outdoor_flow / supply_flow),
+                "Low Speed Supply Air Flow Ratio": max(0.5, outdoor_ratio),
+                "Medium Speed Supply Air Flow Ratio": max(0.66, outdoor_ratio),
                 "Maximum Outdoor Air Flow Rate": outdoor_flow,
                 "Outdoor Air Schedule Name": outdoor_air_fraction.name,
                 "Supply Air Fan Operating Mode Schedule Name": "ALLON",
@@ -5319,6 +5301,7 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
             + nonusedloop_obj + control_obj + heatrecovery_obj,
             postprocessors,
         )
+        
 
 class RefrigerantAirHandlingUnit(AirHandlingUnit):
 
@@ -5525,7 +5508,7 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
 
     def to_idf_fan_object(self,
         zone:Zone,
-        supply_airflow_rate:int|float,
+        supply_airflow_rate:int|float|str,
         outdoor_airflow_rate:int|float,
         availability:Schedule,
         ) -> list[IdfObject]:
@@ -5545,7 +5528,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
                 "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
             })]
 
-        minimum_ratio = max(0.5, outdoor_airflow_rate / supply_airflow_rate)
+        outdoor_ratio = outdoor_airflow_rate / supply_airflow_rate if isinstance(supply_airflow_rate, (int, float)) else 0
+        minimum_ratio = max(0.5, outdoor_ratio)
         fields = {
             "Name": f"Fan_for_{name}",
             # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
@@ -5597,7 +5581,7 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
 
         supply_flow = self.idf_get_airflow_rate(zone, outdoor_airflow_rate, airflow_fraction)
         outdoor_flow = float(outdoor_airflow_rate)
-        if outdoor_flow >= supply_flow:
+        if isinstance(supply_flow, (int, float)) and outdoor_flow >= supply_flow:
             raise ValueError(
                 "A 100% outdoor-air refrigerant AHU requires a dedicated "
                 "outdoor-air coil model and explicit performance/sizing inputs. "
@@ -5605,8 +5589,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
             )
 
         no_load_flow = supply_flow
-        if self.airflow_type == "variable":
-            no_load_flow = max(0.5, outdoor_flow / supply_flow) * supply_flow
+        if self.airflow_type == "variable" and isinstance(supply_flow, (int, float)):
+            no_load_flow = max(0.5 * supply_flow, outdoor_flow)
 
         curve_obj = [
             IdfObject("Curve:Cubic", [
@@ -7186,7 +7170,11 @@ class EnergyPlusAutosizer:
 
     @property
     def requires_sizing(self):
-        return bool(self.groups) and bool(len(self.idf['SimulationControl'])) and _field(self.idf['SimulationControl'][0],'Run Simulation for Weather File Run Periods','No') == 'Yes'
+        return (
+            bool(self.groups or EnergyPlusAirflowSizer(self.idf).targets)
+            and bool(len(self.idf["SimulationControl"]))
+            and _field(self.idf["SimulationControl"][0], "Run Simulation for Weather File Run Periods", "No") == "Yes"
+        )
 
 
     def _plant_groups(self):
@@ -7256,7 +7244,38 @@ class EnergyPlusAutosizer:
                 groups.append(CapacityGroup('plant',_name(loop),mode,tuple(members)))
         return groups
 
+    def _primary_air_terminal(self, obj):
+        # Only the inlet-side mixer generated for a VRF AHU is a ventilation
+        # connection, not an independent conditioning device.
+        if _field(obj, "Air Terminal Object Type") != "AirTerminal:SingleDuct:Mixer":
+            return False
+        mixer = _find_idf_object(self.idf, "AirTerminal:SingleDuct:Mixer", _field(obj, "Air Terminal Name"))
+        if mixer is None or _field(mixer, "Mixer Connection Type") != "InletSide":
+            return False
+        name = _field(mixer, "ZoneHVAC Unit Object Name")
+        if _field(mixer, "ZoneHVAC Unit Object Type") != "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow" or not name:
+            return False
+        prefix = f"PrimaryAir_for_{name}"
+        if _name(obj) != f"{prefix} ADU" or _name(mixer) != f"{prefix} InletMixer":
+            return False
+        loop = _find_idf_object(self.idf, "AirLoopHVAC", f"{prefix} AirLoop")
+        if loop is None:
+            return False
+        branchlist = _find_idf_object(self.idf, "BranchList", _field(loop, "Branch List Name"))
+        if branchlist is None:
+            return False
+        branches = [_find_idf_object(self.idf, "Branch", n) for _, n in _numbered(branchlist, "Branch {} Name")]
+        return bool(branches) and all(
+            branch is not None and all(
+                kind in ("AirLoopHVAC:OutdoorAirSystem", "Fan:ConstantVolume")
+                for _, kind in _numbered(branch, "Component {} Object Type")
+            )
+            for branch in branches
+        )
+
     def _zone_member(self, kind, name, mode, obj):
+        if kind == "ZoneHVAC:AirDistributionUnit" and self._primary_air_terminal(obj):
+            return None, True
         if kind in DIRECT_HEATING_TYPES or kind == 'ZoneHVAC:LowTemperatureRadiant:VariableFlow':
             if mode == 'Cooling' and kind != 'ZoneHVAC:LowTemperatureRadiant:VariableFlow':
                 return None, True
@@ -7271,8 +7290,8 @@ class EnergyPlusAutosizer:
                 return None, False
             return CapacityMember(kind,name,field,field,mode,val), True
         if kind == 'ZoneHVAC:TerminalUnit:VariableRefrigerantFlow':
-            # A ventilation/primary-air terminal is not a peer recirculating DX unit.
-            if any(_field(obj,f,0) != 0 for f in ('Cooling Outdoor Air Flow Rate','Heating Outdoor Air Flow Rate','No Cooling Supply Air Flow Rate','No Heating Supply Air Flow Rate')):
+            # Native autosize airflow is reconciled after Q1 in EnergyPlusAirflowSizer.
+            if any(_field(obj,f,0) != 0 for f in ('Cooling Outdoor Air Flow Rate','Heating Outdoor Air Flow Rate','No Cooling Supply Air Flow Rate','No Heating Supply Air Flow Rate')) and not _auto(_field(obj, "Cooling Supply Air Flow Rate")):
                 return None, False
             coilkind = _field(obj,mode+' Coil Object Type')
             coilname = _field(obj,mode+' Coil Object Name')
@@ -7336,7 +7355,7 @@ class EnergyPlusAutosizer:
                         active+=1
                         # Conditioning-coil availability, not ventilation-fan availability.
                         mode_obj=_find_idf_object(self.idf, member.kind,member.name) if member.terminal_kind else obj
-                        availabilities.append(str(_field(mode_obj,'Availability Schedule Name',_field(obj,'Availability Schedule Name',_field(obj,'Zone Terminal Unit Availability Schedule','ALLON')))).casefold())
+                        availabilities.append(str(_field(mode_obj,'Availability Schedule Name',_field(mode_obj,'Availability Schedule',_field(obj,'Availability Schedule Name',_field(obj,'Terminal Unit Availability Schedule','ALLON'))))).casefold())
                         if member.terminal_kind:
                             spec=_find_idf_object(self.idf, 'DesignSpecification:ZoneHVAC:Sizing',_field(obj,'Design Specification ZoneHVAC Sizing Object Name'))
                             if spec is not None:
@@ -7402,10 +7421,11 @@ class EnergyPlusAutosizer:
             flow=data['components'].get((*prefix,'user-specified rated air flow rate [m3/s]'),data['components'].get((*prefix,'design size rated air flow rate [m3/s]')))
             terminal=_find_idf_object(self.idf, m.terminal_kind,m.terminal_name)
             fan=_find_idf_object(self.idf, _field(terminal,'Supply Air Fan Object Type'),_field(terminal,'Supply Air Fan Object Name'))
-            if not _positive(capacity) or not _positive(flow) or fan is None or 'Maximum Flow Rate' not in fan.allowed_keys:
+            fan_field = "Design Maximum Air Flow Rate" if fan is not None and "Design Maximum Air Flow Rate" in fan.allowed_keys else "Maximum Flow Rate"
+            if not _positive(capacity) or not _positive(flow) or fan is None or fan_field not in fan.allowed_keys:
                 self.skipped.append((group.name,group.mode,'missing linked VRF coil sizing data'))
                 return
-            vrf_sizes[m.name]=(capacity,flow,terminal,fan)
+            vrf_sizes[m.name] = (capacity, flow, terminal, fan, fan_field)
         for m,share in zip(group.members,shares):
             if not m.autosized or math.isclose(share,1,rel_tol=1e-6):
                 continue
@@ -7414,13 +7434,13 @@ class EnergyPlusAutosizer:
                 obj[m.capacity]=total*share
                 self.changes.append((group.level,group.name,group.mode,m.kind,m.name,m.value,total*share))
             elif m.name in vrf_sizes:
-                capacity,flow,terminal,fan=vrf_sizes[m.name]
+                capacity, flow, terminal, fan, fan_field = vrf_sizes[m.name]
                 obj[m.capacity]=capacity*share
                 obj['Rated Air Flow Rate']=flow*share
                 terminal[m.mode+' Supply Air Flow Rate']=flow*share
                 # Fixed fan size cannot be less than either mode's nominal flow.
                 mode_flows=[_field(terminal,mode+' Supply Air Flow Rate',0) for mode in ('Heating','Cooling')]
-                fan['Maximum Flow Rate']='autosize' if any(_auto(v) for v in mode_flows) else max(mode_flows)
+                fan[fan_field] = "autosize" if any(_auto(v) for v in mode_flows) else max(mode_flows)
                 self.changes.append((group.level,group.name,group.mode,m.kind,m.name,m.value,capacity*share))
             else:
                 terminal=_find_idf_object(self.idf, m.terminal_kind,m.terminal_name)
@@ -7469,7 +7489,12 @@ class EnergyPlusAutosizer:
             self.skipped.append(('all','all','initial sizing failed or incomplete'))
             return self.idf
         resized = EnergyPlusAutosizer(sizing_idf)
-        resized.apply_sizing(first.sizing, level='zone')
+        airflow = EnergyPlusAirflowSizer(sizing_idf)
+        zone_data = airflow.apply(first.sizing)
+        resized.apply_sizing(zone_data, level="zone")
+        airflow.reconcile()
+        resized.changes.extend(airflow.changes)
+        resized.skipped.extend(airflow.skipped)
         plant_data = first.sizing
         if resized.changes:
             # The plant design flow depends on the newly allocated terminal loads.
@@ -8013,7 +8038,240 @@ class EnergyPlusRotation:
             ])
             self.changes.append(('zone', zone, mode, 'nominal minimum count; sequential residual; comfort recovery'))
 
-    
-    
-    
-    
+
+# ---------------------------------------------------------------------------- #
+#                             HVAC AIRFLOW SIZING                              #
+# ---------------------------------------------------------------------------- #
+
+class EnergyPlusAirflowSizer:
+
+    # EnergyPlus 26.2, DataHVACGlobals.hh: regular DX rated airflow per unit
+    # of total capacity [m3/s/W], not the wider operating-flow warning range.
+    # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/DataHVACGlobals.hh#L349-L350
+    MIN_RATED_FLOW_RATIO = 0.00004027
+    MAX_RATED_FLOW_RATIO = 0.00006041
+    MODES = ("Heating", "Cooling")
+    VRF = "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"
+    FCU = "ZoneHVAC:FourPipeFanCoil"
+
+    def __init__(self, idf:IDF) -> None:
+
+        self.idf = idf
+        self.targets = []
+        self.changes = []
+        self.skipped = []
+        self.applied = []
+
+        for connection in idf["ZoneHVAC:EquipmentConnections"]:
+            zone = connection["Zone Name"]
+            equipment = _find_idf_object(self.idf, "ZoneHVAC:EquipmentList", connection["Zone Conditioning Equipment List Name"])
+            if equipment is None:
+                continue
+            for idx, kind in _numbered(equipment, "Zone Equipment {} Object Type"):
+                if kind not in (self.VRF, self.FCU):
+                    continue
+                terminal = _find_idf_object(self.idf, kind, equipment[f"Zone Equipment {idx} Name"])
+                fan = _find_idf_object(self.idf, _field(terminal, "Supply Air Fan Object Type"), _field(terminal, "Supply Air Fan Object Name", _field(terminal, "Supply Air Fan Name")))
+                subcategory = _field(fan, "End-Use Subcategory", "") if fan else ""
+                if kind == self.FCU:
+                    # Ordinary FCU already has native Autosize; only AHUs need
+                    # linked outside-air and fan-speed reconciliation.
+                    target = subcategory == "EPS_CIRCULATION" and _auto(terminal["Maximum Supply Air Flow Rate"])
+                else:
+                    target = subcategory in ("EPS_DX_INDOOR", "EPS_HEATING", "EPS_COOLING", "EPS_CIRCULATION") and all(
+                        _auto(terminal[f"{mode} Supply Air Flow Rate"]) for mode in self.MODES
+                    )
+                if target:
+                    self.targets.append((zone, terminal, fan))
+
+        self.sources = defaultdict(list)
+        for source in idf["AirConditioner:VariableRefrigerantFlow"]:
+            terminal_list = _find_idf_object(self.idf, "ZoneTerminalUnitList", source["Zone Terminal Unit List Name"])
+            if terminal_list is not None:
+                for _, name in _numbered(terminal_list, "Zone Terminal Unit Name {}"):
+                    self.sources[name].append(source)
+
+
+    @staticmethod
+    def _component_size(data:dict, obj:IdfObject, field:str, unit:str) -> float|None:
+
+        return _component_size(
+            data, obj.idd.name, _name(obj), field, unit,
+            ("user-specified ", "user-specified (scaled by flow / capacity) ", "design size "),
+        )
+
+    @staticmethod
+    def _wetbulb(temperature:float, humidity_ratio:float, pressure:float) -> float:
+        # Thermodynamic wet bulb from dry bulb, humidity ratio and pressure.
+        # ASHRAE Fundamentals (Psychrometrics); same two-phase energy balance
+        # as EP Psychrometrics.cc, PsyTwbFnTdbWPb.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/Psychrometrics.cc
+        lower, upper = -100.0, temperature
+        for _ in range(50):
+            t = (lower + upper) / 2
+            if t >= 0:
+                saturation = 611.21 * math.exp((18.678 - t/234.5) * t/(257.14+t))
+                a, b, c = 2501, 2.326, 4.186
+            else:
+                saturation = 611.15 * math.exp((23.036 - t/333.7) * t/(279.82+t))
+                a, b, c = 2830, 0.24, 2.1
+            w_sat = 0.621945*saturation/(pressure-saturation)
+            w = ((a-b*t)*w_sat - 1.006*(temperature-t))/(a+1.86*temperature-c*t)
+            if w < humidity_ratio:
+                lower = t
+            else:
+                upper = t
+        return (lower + upper) / 2
+
+    def _heating_setpoint(self, zone:str) -> float:
+
+        thermostat = next((obj for obj in self.idf["ZoneControl:Thermostat"] if obj["Zone or ZoneList Name"] == zone), None)
+        if thermostat is None:
+            return 21.11  # EP rated heating inlet temperature.
+        setpoint = _find_idf_object(self.idf, thermostat["Control 1 Object Type"], thermostat["Control 1 Name"])
+        schedule_name = _field(setpoint, "Heating Setpoint Temperature Schedule Name") if setpoint else None
+        compact = _find_idf_object(self.idf, "Schedule:Compact", schedule_name)
+        constant = _find_idf_object(self.idf, "Schedule:Constant", schedule_name)
+        if constant:
+            return float(constant["Hourly Value"])
+        values = []
+        if compact:
+            for _, value in _numbered(compact, "Field {}"):
+                try:
+                    values.append(float(value))
+                except (ValueError, TypeError):
+                    continue
+        return max(values, default=21.11)
+
+    def _heating_capacity(self, zone:str, source:IdfObject, data:dict) -> float:
+
+        load, _, outdoor, humidity = data["zone_details"][(zone.casefold(), "heating")]
+        indoor = self._heating_setpoint(zone)
+        if source["Heating Performance Curve Outdoor Temperature Type"] == "WetBulbTemperature":
+            outdoor = self._wetbulb(outdoor, humidity, data["pressure"])
+        boundary = _find_idf_object(self.idf, "Curve:Cubic", source["Heating Capacity Ratio Boundary Curve Name"])
+        region = "High" if outdoor > _evaluate_rating_curve(boundary, indoor) else "Low"
+        curve = _find_idf_object(self.idf, "Curve:Biquadratic", source[f"Heating Capacity Ratio Modifier Function of {region} Temperature Curve Name"])
+        modifier = _evaluate_rating_curve(curve, indoor, outdoor)
+        if not _positive(modifier):
+            raise ValueError("Invalid VRF capacity modifier at the design condition.")
+        return load / modifier
+
+    def _outdoor_flow(self, terminal:IdfObject) -> float:
+
+        if terminal.idd.name == self.FCU:
+            return float(terminal["Maximum Outdoor Air Flow Rate"])
+        name = _name(terminal).casefold()
+        return sum(
+            obj["Maximum Outdoor Air Flow Rate"]
+            for obj in self.idf["Controller:OutdoorAir"]
+            if name in _name(obj).casefold()
+        )
+
+    def _coils(self, terminal:IdfObject) -> list[tuple]:
+
+        return [
+            (mode, coil, "Gross Rated Heating Capacity" if mode == "Heating" else "Gross Rated Total Cooling Capacity")
+            for mode in self.MODES
+            for coil in [_find_idf_object(self.idf, _field(terminal, f"{mode} Coil Object Type"), _field(terminal, f"{mode} Coil Object Name"))]
+            if coil is not None
+        ]
+
+    def _set_flow(self, terminal:IdfObject, fan:IdfObject, flow:float, outdoor:float) -> None:
+
+        if terminal.idd.name == self.FCU:
+            terminal["Maximum Supply Air Flow Rate"] = flow
+            terminal["Low Speed Supply Air Flow Ratio"] = max(0.5, outdoor/flow)
+            terminal["Medium Speed Supply Air Flow Ratio"] = max(0.66, outdoor/flow)
+        else:
+            for mode in self.MODES:
+                terminal[f"{mode} Supply Air Flow Rate"] = flow
+                # Recirculating DX indoor units cycle off; AHUs ventilate even
+                # when no conditioning load remains.
+                if fan["End-Use Subcategory"] == "EPS_CIRCULATION":
+                    terminal[f"No {mode} Supply Air Flow Rate"] = (
+                        max(0.5*flow, outdoor) if fan.idd.name == "Fan:SystemModel" else flow
+                    )
+        if fan.idd.name == "Fan:SystemModel":
+            fan["Design Maximum Air Flow Rate"] = flow
+            low = max(0.5, outdoor/flow)
+            for idx, ratio in enumerate((low, (low+1)/2, 1.0), 1):
+                fan[f"Speed {idx} Flow Fraction"] = ratio
+                fan[f"Speed {idx} Electric Power Fraction"] = ratio**3
+        else:
+            fan["Maximum Flow Rate"] = flow
+
+    def _set_vrf(self, terminal:IdfObject, fan:IdfObject, capacity:float, flow:float, outdoor:float) -> tuple[float, float]:
+
+        # Keep the existing mixed-air assumption (minimum 50% recirculation).
+        # Do not impose an extra nominal airflow-per-watt target.
+        flow = max(flow, 2*outdoor, self.MIN_RATED_FLOW_RATIO*capacity)
+        capacity = max(capacity, flow/self.MAX_RATED_FLOW_RATIO)
+        self._set_flow(terminal, fan, flow, outdoor)
+        for _, coil, field in self._coils(terminal):
+            coil[field] = capacity
+            coil["Rated Air Flow Rate"] = flow
+        terminal["Rated Heating Capacity Sizing Ratio"] = None
+        for source in self.sources[_name(terminal)]:
+            if _auto(source["Gross Rated Heating Capacity"]):
+                source["Rated Heating Capacity Sizing Ratio"] = None
+        return capacity, flow
+
+    def apply(self, original:dict) -> dict:
+
+        data = deepcopy(original)
+        for zone, terminal, fan in self.targets:
+            outdoor = self._outdoor_flow(terminal)
+            name = _name(terminal)
+            if terminal.idd.name == self.FCU:
+                flow = self._component_size(data, terminal, "Maximum Supply Air Flow Rate", "m3/s")
+                if not _positive(flow):
+                    self.skipped.append((zone, "Supply", "missing AHU design airflow: "+name))
+                    continue
+                flow = max(flow, 2*outdoor)
+                self._set_flow(terminal, fan, flow, outdoor)
+            else:
+                coils = self._coils(terminal)
+                if not coils or any(not _auto(coil[field]) for _, coil, field in coils):
+                    self.skipped.append((zone, "Supply", "no active Auto DX coil or explicit coil rating: "+name))
+                    continue
+                details = [data["zone_details"].get((zone.casefold(), mode.casefold())) for mode, _, _ in coils]
+                capacities = [self._component_size(data, coil, field, "W") for _, coil, field in coils]
+                if any(detail is None for detail in details) or any(not _positive(c) for c in capacities):
+                    self.skipped.append((zone, "Supply", "missing DX design airflow/capacity: "+name))
+                    continue
+                if any(mode == "Heating" for mode, _, _ in coils):
+                    try:
+                        if not self.sources[name]:
+                            raise ValueError("Missing VRF outdoor-unit connection.")
+                        capacities.extend(self._heating_capacity(zone, source, data) for source in self.sources[name])
+                    except (TypeError, ValueError, KeyError, AttributeError):
+                        self.skipped.append((zone, "Heating", "missing DX design condition or capacity curve: "+name))
+                        continue
+                capacity, flow = self._set_vrf(terminal, fan, max(capacities), max(d[1] for d in details), outdoor)
+                # Q1 reads the same full-design rating and scales it by its
+                # already-defined zone capacity share. This is not an input
+                # override in the caller's IDF.
+                for _, coil, field in coils:
+                    key = (coil.idd.name.casefold(), _name(coil).casefold())
+                    data["components"][(*key, f"design size {field.lower()} [w]")] = capacity
+                    data["components"][(*key, "design size rated air flow rate [m3/s]")] = flow
+            self.applied.append((zone, terminal, fan))
+        return data
+
+    def reconcile(self) -> None:
+
+        # Q1 may reduce a terminal's cooling and heating shares independently.
+        # Install one physically consistent final coil rating and fan flow.
+        for zone, terminal, fan in self.applied:
+            if terminal.idd.name == self.VRF:
+                coils = self._coils(terminal)
+                capacities = [coil[field] for _, coil, field in coils]
+                flows = [terminal[f"{mode} Supply Air Flow Rate"] for mode in self.MODES]
+                if capacities and all(_positive(v) for v in capacities + flows):
+                    capacity, flow = self._set_vrf(terminal, fan, max(capacities), max(flows), self._outdoor_flow(terminal))
+                    for mode, coil, field in coils:
+                        self.changes.append(("airflow", zone, mode, coil.idd.name, _name(coil), "autosize", capacity))
+            flow_field = "Maximum Supply Air Flow Rate" if terminal.idd.name == self.FCU else "Heating Supply Air Flow Rate"
+            self.changes.append(("airflow", zone, "Supply", terminal.idd.name, _name(terminal), "autosize", terminal[flow_field]))
+
