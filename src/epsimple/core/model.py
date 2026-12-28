@@ -11,6 +11,7 @@ import json
 import math
 from types    import SimpleNamespace
 from typing   import Literal
+from pathlib  import Path
 from datetime import datetime
 from copy     import (
     copy    ,
@@ -46,17 +47,22 @@ from . import (
     # profile
     Profile           ,
     KoreanUsageProfile,
+    # lighting
+    LightingSystem,
     # hvac
     Fuel,
     RadiantFloor      ,
     ElectricRadiantFloor,
     SourceSystem      ,
     Boiler            ,
+    AbsorptionChillerHeater,
+    SolarThermalCollector,
     HydronicHeatPump  ,
     DistrictHeating   ,
     DistrictCooling   ,
     HeatStorageSystem ,
     SupplySystem      ,
+    AirHandlingUnit   ,
     VentilationSystem ,
     GeneratorSystem   ,
     PhotoVoltaicSystem,
@@ -253,25 +259,54 @@ class GreenRetrofitModel:
     def area(self) -> float:
         return sum(zone.get_area(self) for zone in self.zone)
     
+    def _get_open_connected_zones(self, zones:list[Zone]) -> set[Zone]:
+
+        # Only reporting-area classification; do not change zone HVAC assignments.
+        # GRM stores an interzone surface on one side, so connect both directions.
+        adjacency = {zone: set() for zone in self.zone}
+        for zone in self.zone:
+            for surface in zone.surface:
+                if (
+                    surface.boundary == SurfaceBoundaryCondition.ZONE
+                    and surface.construction is OpenConstruction()
+                    and surface.adjacent_zone in adjacency
+                ):
+                    adjacency[zone].add(surface.adjacent_zone)
+                    adjacency[surface.adjacent_zone].add(zone)
+
+        # Traverse all reachable zones, including chains and cycles.
+        connected = set(zones)
+        pending = list(zones)
+        while pending:
+            for adjacent in adjacency[pending.pop()] - connected:
+                connected.add(adjacent)
+                pending.append(adjacent)
+
+        return connected
+
     @property
     def conditioned_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_conditioned)
-    
+        zones = self._get_open_connected_zones(self.conditioned_zones)
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
+
     @property
     def unconditioned_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if not zone.is_conditioned)
-    
+        zones = self._get_open_connected_zones(self.conditioned_zones)
+        return sum(zone.get_area(self) for zone in self.zone if zone not in zones)
+
     @property
     def heating_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_heatable)
-    
+        zones = self._get_open_connected_zones([zone for zone in self.zone if zone.is_heatable])
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
+
     @property
     def cooling_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_coolable)
+        zones = self._get_open_connected_zones([zone for zone in self.zone if zone.is_coolable])
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
     
     @property
     def lighting_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.light_density is not None and zone.light_density > 0)
+        return sum(zone.get_area(self) for zone in self.zone if zone.get_lighting_density(self) > 0)
     
     @property
     def hotwater_area(self) -> float:
@@ -279,16 +314,34 @@ class GreenRetrofitModel:
     
     @property
     def generation_area(self) -> float:
+        zones = self._get_open_connected_zones(self.conditioned_zones)
         return sum(
             zone.get_area(self)
             for zone in self.zone
             if any([
-                zone.is_heatable,
-                zone.is_coolable,
-                zone.light_density is not None and zone.light_density > 0,
+                zone in zones,
+                zone.get_lighting_density(self) > 0,
                 zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0,
             ])
         )
+        
+    @property
+    def enduse_areas(self) -> dict[str, float]:
+        return {
+            "total"      : self.area,
+            "heating"    : self.heating_area,
+            "cooling"    : self.cooling_area,
+            "hotwater"   : self.hotwater_area,
+            "lighting"   : self.lighting_area,
+            "equipment"  : sum(zone.get_area(self) for zone in self.zone if (zone.profile.equipment or 0) > 0),
+            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+            "circulation": sum(
+                zone.get_area(self) for zone in self.zone
+                if zone.ventilation_systems
+                or any(isinstance(system, AirHandlingUnit) for system in zone.supply_systems)
+            ),
+            "generation" : self.generation_area or self.area,
+        }
     
     @property
     def exteriorwalls(self) -> list[Surface]:
@@ -334,6 +387,8 @@ class GreenRetrofitModel:
         UAsum   = 0
         for wall in self.exteriorwalls:
             
+            if wall.construction is OpenConstruction():
+                continue
             areasum += wall.area
             
             if wall.construction is VintageConstruction():
@@ -456,13 +511,56 @@ class GreenRetrofitModel:
         for zone in self.zone:
             zone_area = zone.get_area(self)
             areasum += zone_area
-            lightdensity_areasum += zone.light_density * zone_area if zone.light_density is not None else 0
+            lightdensity_areasum += zone.get_lighting_density(self) * zone_area
         
         if areasum > 0:
             return lightdensity_areasum / areasum
         else:
             return 0
+
+    @property
+    def averaged_operational_hours(self) -> float|None:
+        
+        areasum = 0
+        hours_areasum = 0
+        for zone in self.zone:
+            zone_area = zone.get_area(self)
+            areasum += zone_area
+            hours_areasum += zone.profile.occupied_hours * zone_area
+        
+        if areasum > 0:
+            return hours_areasum / areasum
+        else:
+            return None
     
+    @property
+    def averaged_conditioned_zone_heating_setpoint(self) -> float|None:
+
+        # Setpoint statistics use only zones with actual heating equipment.
+        zones = [zone for zone in self.zone if zone.is_heatable]
+        areasum = sum(zone.get_area(self, include_open=True) for zone in zones)
+        if areasum > 0:
+            return sum(
+                zone.profile.heating_setpoint * zone.get_area(self, include_open=True)
+                for zone in zones
+            ) / areasum
+        else:
+            return None
+
+    @property
+    def averaged_conditioned_zone_cooling_setpoint(self) -> float|None:
+
+        # Setpoint statistics use only zones with actual cooling equipment.
+        zones = [zone for zone in self.zone if zone.is_coolable]
+        areasum = sum(zone.get_area(self, include_open=True) for zone in zones)
+        if areasum > 0:
+            return sum(
+                zone.profile.cooling_setpoint * zone.get_area(self, include_open=True)
+                for zone in zones
+            ) / areasum
+        else:
+            return None
+
     @property
     def averaged_infiltration(self) -> float:
         
@@ -470,7 +568,7 @@ class GreenRetrofitModel:
         infiltration_volsum = 0
         
         for zone in self.zone:
-            zone_volume = zone.get_area(self) * zone.height
+            zone_volume = zone.get_area(self, include_open=True) * zone.height
             volsum += zone_volume
             infiltration_volsum += zone.infiltration * zone_volume
         
@@ -563,6 +661,20 @@ class GreenRetrofitModel:
             for profile_input in input.resources.profiles
         }
         
+        # lighting
+        lighting_system_dict = {}
+        for sys_type, sys_list in vars(input.resources.lighting_systems).items():
+            if sys_type not in LightingSystem.TYPE_MAPPER or not isinstance(sys_list, list):
+                raise ValueError(f"Invalid lighting system group: {sys_type}.")
+            for sys_item in sys_list:
+                sys_id = getattr(sys_item, "id", None)
+                if not isinstance(sys_id, str) or not sys_id or sys_id in lighting_system_dict:
+                    raise ValueError(f"Invalid or duplicate lighting system ID: {sys_id}.")
+                try:
+                    lighting_system_dict[sys_id] = LightingSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
+                except (AttributeError, TypeError, ValueError) as err:
+                    raise ValueError(f"Invalid {sys_type} {sys_id}: {err}") from err
+
         # system
         source_system_dict = {
             sys_item.id: SourceSystem.TYPE_MAPPER[sys_type].from_json(sys_item)
@@ -614,6 +726,7 @@ class GreenRetrofitModel:
                 profile_dict                  ,
                 supply_system_dict            ,
                 ventilation_system_dict       ,
+                lighting_system_dict          ,
             )
             for floor_input in input.building.floors
             for zone_input  in floor_input.zones
@@ -663,18 +776,34 @@ class GreenRetrofitModel:
         ) -> dict[str, list[dragon.Surface]]:
         
         # collect surfaces
+        # Exterior open walls remain in the GRM for the opening ratio, but
+        # Construction:AirBoundary is only valid at interior zone boundaries.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-surface-construction-elements.html
         MIN_WALL_WIDTH = 0.01  # m
-        surfaces_by_zone = {
-            zone.ID: [
-                copy(srf) for srf in zone.surface
-                if not (
+        surfaces_by_zone = {}
+        for zone in self.zone:
+            surfaces = []
+            for srf in zone.surface:
+                if (
+                    srf.boundary == SurfaceBoundaryCondition.OUTDOOR
+                    and srf.construction is OpenConstruction()
+                ):
+                    if srf.type != SurfaceType.WALL or srf.fenestrations:
+                        raise ValueError(
+                            f"Exterior open surface '{srf.ID}' must be a wall without fenestrations."
+                        )
+                    continue
+                if (
                     srf.type == SurfaceType.WALL
                     and srf.construction is not OpenConstruction()
-                    and srf.area < MIN_WALL_WIDTH * max(zone.height, srf.adjacent_zone.height if srf.adjacent_zone is not None else zone.height)
-                )
-            ]
-            for zone in self.zone
-        }
+                    and srf.area < MIN_WALL_WIDTH * max(
+                        zone.height,
+                        srf.adjacent_zone.height if srf.adjacent_zone is not None else zone.height,
+                    )
+                ):
+                    continue
+                surfaces.append(copy(srf))
+            surfaces_by_zone[zone.ID] = surfaces
         surface_dict = {
             surface.ID: surface
             for surface in sum(surfaces_by_zone.values(), start=[])
@@ -936,10 +1065,11 @@ class GreenRetrofitModel:
                     zone.ID,
                     dragonized_surfaces[zone.ID],
                     profile_dict[zone.profile.ID],
-                    zone.infiltration * Unit.ACH50_TO_ACH,
-                    zone.light_density,
+                    zone.get_infiltration_ach(self),
+                    zone.get_lighting_density(self),
                     zone_supply_dict[zone.ID],
                     ventilator_dict[zone.ID],
+                    effective_daylight_area=zone.effective_daylight_area,
                 )
                 for zone in self.zone
             ],
@@ -949,10 +1079,15 @@ class GreenRetrofitModel:
 
         return em
     
-    def to_idf(self, mode: Literal["use","demand"]="use") -> idragon.IDF:
-        
+    def to_idf(self,
+        mode:Literal["use","demand"]="use",
+        *,
+        epw_path:str|Path|None=None,
+        ) -> idragon.IDF:
+
         em  = self.to_dragon()
-        idf = em.to_idf(mode=mode)
+        weather = dragon.EnergyPlusWeather(epw_path) if epw_path is not None else None
+        idf = em.to_idf(mode=mode, weather=weather)
         
         return idf
         
@@ -962,17 +1097,19 @@ class GreenRetrofitModel:
     def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
         
         em = self.to_dragon()
-        
+        epw_path = str(self.weather_filepath)
+        weather = dragon.EnergyPlusWeather(epw_path)
+
         # calculate demand        
         if calculate_demand:
-            idf_demand  = em.to_idf(mode="demand")
-            result_demand = idf_demand.run(str(self.weather_filepath))
+            idf_demand = em.to_idf(mode="demand", weather=weather)
+            result_demand = idf_demand.run(epw_path)
         else:
             result_demand = None
         
         # calculate use
-        idf_use  = em.to_idf(mode="use")
-        result_use = idf_use.run(str(self.weather_filepath))
+        idf_use = em.to_idf(mode="use", weather=weather)
+        result_use = idf_use.run(epw_path)
         
         return GreenRetrofitResult(
             self  ,
@@ -1020,7 +1157,7 @@ class GreenRetrofitResult:
         if any(name.startswith("EPS_DHW_") for name in result.tbl):
             return True
         return any(
-            (zone.profile.domestic_hotwater or 0) > 0 and zone.get_area(self.model) > 0
+            (zone.profile.domestic_hotwater or 0) > 0 and zone.get_area(self.model, include_open=True) > 0
             and zone.profile._get_occupied_mask().max > 0
             for zone in self.model.zone
         )
@@ -1057,14 +1194,18 @@ class GreenRetrofitResult:
             for system in loop.systems:
                 if isinstance(system, DistrictHeating):
                     columns[Fuel.DISTRICTHEATING.name] = f"{prefix}_DISTRICTHEATINGWATER [kWh]"
-                elif isinstance(system, Boiler):
-                    fuel = Fuel(system.fuel)
+                    
+                elif isinstance(system, (Boiler, AbsorptionChillerHeater)):
+                    fuel = Fuel(system.fuel) if isinstance(system, Boiler) else system.boiler_fuel
                     columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
                     columns[fuel.name] = f"{prefix}_{fuel.to_dragon().value.upper()} [kWh]"
+                    
                 elif isinstance(system, HydronicHeatPump):
                     columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
+                    
             table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", columns)
             usage["load"] += table["load"]
+            
             # EPlusSimple allocation: a shared loop serves DHW and space heating.
             # Limit the DHW share to the measured input, even with pump heat or carryover.
             share = 1.0
@@ -1074,6 +1215,29 @@ class GreenRetrofitResult:
             for fuel in table.columns.drop(["load", "heat"]):
                 usage[fuel] += table[fuel] * share
         return usage
+    
+    def get_solar_thermal_energy(self) -> dict[str, dict[str, list[float]]]:
+
+        # Monthly heat at the loop [kWh]. It already reduces the load seen by the other sources.
+        energy = {}
+        for loop in self.model.get_unique_loops().values():
+            if not any(isinstance(system, SolarThermalCollector) for system in loop.systems):
+                continue
+
+            prefix = f"EPS_SOLAR_{loop.ID}"
+            # No plant is generated for a DHW-only loop with an inactive draw schedule.
+            if loop in self.model.hotwater and not self._has_hotwater_load(self.result_use):
+                if not any(supply.source is loop for zone in self.model.zone for supply in zone.supply_systems):
+                    continue
+
+            table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", {
+                "available": f"{prefix}_AVAILABLE [kWh]",
+                "used"     : f"{prefix}_USED [kWh]",
+            })
+            table["unused"] = (table["available"] - table["used"]).clip(lower=0)
+            energy[loop.ID] = table.round(6).to_dict(orient="list")
+
+        return energy
     
     def get_fuel_cell_energy(self) -> dict[str, list[float]]:
         
@@ -1101,7 +1265,73 @@ class GreenRetrofitResult:
         else:
             energy["hotwater"] = [0.0] * 12
         return energy
-    
+
+    def get_auxiliary_uses(self) -> pd.DataFrame:
+        """Fan and pump electricity [kWh], split by the served end use."""
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240.
+        uses = pd.DataFrame(0.0, index=range(1, 13), columns=[
+            "heating", "cooling", "hotwater", "circulation",
+        ])
+        for report in self.result_use.tbl:
+            if report != "EPS_AUXILIARY_MONTHLY" and not re.fullmatch(
+                r"EPS_AUX_(DX|SHARED)_\d+_MONTHLY", report,
+            ):
+                continue
+            columns = {
+                column.removesuffix(" [kWh]"): column
+                for column in self.result_use.tbl[report].columns
+                if column.startswith("EPS_AUX_") and column.endswith(" [kWh]")
+            }
+            table = self.result_use.get_monthly_table(report, columns)
+            if report == "EPS_AUXILIARY_MONTHLY":
+                for use in uses.columns:
+                    name = f"EPS_AUX_{use.upper()}"
+                    if name in table:
+                        uses[use] += table[name]
+                continue
+
+            # Allocate standby after the system-timestep active split.
+            # Monthly shares when active; annual shares for entirely idle months.
+            name = report.removesuffix("_MONTHLY")
+            other = "hotwater" if "_SHARED_" in name else "cooling"
+            heating = table[f"{name}_HEATING"]
+            remaining = table[f"{name}_{other.upper()}"]
+            idle = table[f"{name}_IDLE"]
+            active = heating + remaining
+            annual = active.sum()
+            default = (
+                heating.sum() / annual if annual > 0
+                else float(any(zone.is_heatable for zone in self.model.zone))
+            )
+            ratio = heating.div(active.where(active > 0)).fillna(default)
+            uses["heating"] += heating + idle * ratio
+            uses[other] += remaining + idle * (1 - ratio)
+
+        return uses    
+
+    def get_crankcase_heating_use(self) -> pd.Series:
+        """VRF crankcase electricity [kWh] to move from native Cooling to Heating."""
+        heating = pd.Series(0.0, index=range(1, 13))
+        for report in self.result_use.tbl:
+            if not re.fullmatch(r"EPS_CRANKCASE_\d+_MONTHLY", report):
+                continue
+            prefix = report.removesuffix("_MONTHLY")
+            uses = ("HEATING", "IDLE", "LOAD_HEATING", "LOAD_COOLING")
+            columns = {use: f"{prefix}_{use} [kWh]" for use in uses}
+            table = self.result_use.get_monthly_table(report, columns)
+
+            # There is no actual mode while idle. Allocate by this unit's
+            # monthly delivered heat/cool ratio; annual ratio if month is idle.
+            # If never active all year, keep the existing native Cooling label.
+            load = table["LOAD_HEATING"] + table["LOAD_COOLING"]
+            annual = load.sum()
+            default = table["LOAD_HEATING"].sum() / annual if annual > 0 else 0.0
+            ratio = table["LOAD_HEATING"].div(load.where(load > 0)).fillna(default)
+            heating += table["HEATING"] + table["IDLE"] * ratio
+
+        return heating
+
     def to_demands(self) -> pd.DataFrame | None:
         """Return monthly demand in kWh/m2.
 
@@ -1110,8 +1340,6 @@ class GreenRetrofitResult:
         """
         if self.result_demand is None:
             return None
-        
-        model_area = self.area
 
         # 건물 전체 월별 냉난방 요구량 [kWh].
         demand = self.result_demand.get_demand_monthly(
@@ -1146,55 +1374,22 @@ class GreenRetrofitResult:
             )
 
         # 모든 용도를 한 번만 면적당 값으로 환산.
-        demand = demand / model_area
-
+        areas = self.model.enduse_areas
+        for use in demand.columns:
+            area = areas[use]
+            if area == 0 and demand[use].ne(0).any():
+                raise ValueError(f"Nonzero {use} demand with zero area.")
+            demand[use] = demand[use] / (area or 1)
         return demand
-    
-    def summarize_demands(
-            self,
-            demand: pd.DataFrame | None,
-            *,
-            gross: bool,
-        ) -> dict | None:
-        
-        """Summarize demand in kWh/m2 or building-total kWh."""
-        if demand is None:
-            return None
-
-        values = demand * self.area if gross else demand
-        monthly = values.sum(axis=1)
-
-        # 용도별 연간 합계.
-        summary = {
-            column: round(
-                float(values[column].sum()),
-                self.VALID_DIGITS,
-            )
-            for column in values.columns
-        }
-
-        # 전체 월별 합계.
-        summary["total_monthly"] = [
-            round(float(value), self.VALID_DIGITS)
-            for value in monthly
-        ]
-
-        # 전체 연간 합계.
-        summary["total_annual"] = round(
-            float(monthly.sum()),
-            self.VALID_DIGITS,
-        )
-
-        return summary
     
     def to_site_uses(self) -> pd.DataFrame:
         
         usecol_map = {
             "heating"    : ["HEATING"],
-            "cooling"    : ["COOLING"],
+            "cooling"    : ["COOLING","HEATREJECTION"],
             "lighting"   : ["INTERIORLIGHTS","EXTERIORLIGHTS"],
             "equipment"  : ["INTERIOREQUIPMENT"],
-            "circulation": ["FANS","PUMPS","HEATRECOVERY","HEATREJECTION"],
+            "circulation": ["FANS","PUMPS","HEATRECOVERY"],
             "hotwater"   : ["WATERSYSTEMS"],
             "generators" : []
         }
@@ -1222,6 +1417,30 @@ class GreenRetrofitResult:
                 target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
                 df_site.loc[fuel,use] = df[target_cols].sum(axis=1).iloc[:12].astype(float).tolist()
             
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240.
+        # Reclassify electricity before applying end-use area normalization.
+        # Custom meters report more digits than the standard monthly table.
+        aux = self.get_auxiliary_uses()
+        fuel = Fuel.ELECTRICITY.name
+        native = pd.Series(df_site.loc[fuel, "circulation"], index=aux.index)
+        if (native - aux.sum(axis=1)).abs().max() > 0.03:
+            raise ValueError("Fan/pump electricity balance mismatch; rerun with auxiliary output meters.")
+        for use in ("heating", "cooling", "hotwater"):
+            df_site.loc[fuel, use] = (
+                pd.Series(df_site.loc[fuel, use], index=aux.index) + aux[use]
+            ).tolist()
+        df_site.loc[fuel, "circulation"] = aux["circulation"].tolist()
+        
+        # Native VRF crankcase electricity is already part of Cooling.
+        crankcase = self.get_crankcase_heating_use()
+        df_site.loc[fuel, "heating"] = (
+            pd.Series(df_site.loc[fuel, "heating"], index=crankcase.index) + crankcase
+        ).tolist()
+        df_site.loc[fuel, "cooling"] = (
+            pd.Series(df_site.loc[fuel, "cooling"], index=crankcase.index) - crankcase
+        ).tolist()
+
         # district heating and cooling
         table = self.result_use.tbl.get("EPS_DISTRICT_MONTHLY")
         if table is not None:
@@ -1244,21 +1463,24 @@ class GreenRetrofitResult:
 
         # EnergyPlus 26.2 (Boilers.cc, PlantLoopHeatPumpEIR.cc): plant fuel is metered under Heating.
         # EPlusSimple also assigns the district balance after absorption cooling to heating.
-        # Reclassify DHW before rounding. Pumps remain in circulation.
+        # Reclassify DHW source energy before rounding; pumps were split above.
         hotwater = self.get_hotwater_use()
         fuel_cell_energy = self.get_fuel_cell_energy()
         load = hotwater["load"]
         for fuel in df_site.index:
             heating = pd.Series(df_site.loc[fuel, "heating"], index=load.index)
             water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
-            df_site.loc[fuel, "heating"] = (heating - hotwater[fuel]).clip(lower=0).tolist()
-            df_site.loc[fuel, "hotwater"] = (water + hotwater[fuel]).tolist()
-        df_site = df_site.map(lambda values: [round(v/self.area, self.VALID_DIGITS) for v in values])
+            dhw = hotwater[fuel]
+            # Standard and custom monthly tables differ in output precision.
+            if not any(zone.is_heatable for zone in self.model.zone) and self.model.hotwater:
+                dhw = dhw.where((heating - dhw).abs() > 0.0051, heating)
+            df_site.loc[fuel, "heating"] = (heating - dhw).clip(lower=0).tolist()
+            df_site.loc[fuel, "hotwater"] = (water + dhw).tolist()
 
         # fuel consumed by fuel cells
         if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
             df_site.loc[Fuel.NATURALGAS.name, "generators"] = [
-                round(-value / self.area, GreenRetrofitResult.VALID_DIGITS)
+                -value
                 for value in fuel_cell_energy["naturalgas"]
             ]
 
@@ -1274,10 +1496,19 @@ class GreenRetrofitResult:
             electricity_used_onsite = (electricity_produced - electricity_surplus).clip(lower=0.0)
 
             df_site.loc["ELECTRICITY","generators",] = [
-                round(value / self.area, GreenRetrofitResult.VALID_DIGITS,)
+                value
                 for value in electricity_used_onsite
             ]
         
+        areas = self.model.enduse_areas
+        for use in df_site.columns:
+            area = areas["generation" if use == "generators" else use]
+            if area == 0 and any(abs(v) > 1e-9 for values in df_site[use] for v in values):
+                raise ValueError(f"Nonzero {use} energy with zero area.")
+            df_site[use] = df_site[use].map(
+                lambda values: [round(v / (area or 1), self.VALID_DIGITS) for v in values]
+            )
+
         return df_site
     
     def to_source_uses(self) -> pd.DataFrame:
@@ -1306,113 +1537,101 @@ class GreenRetrofitResult:
             df_cost.loc[idx] = df_cost.loc[idx].map(lambda l: [round(v*coeff,GreenRetrofitResult.VALID_DIGITS) for v in l])
         
         return df_cost
-    
-    def summarize(self, df:pd.DataFrame, *, gross:bool) -> dict:
-        
-        # 컬럼 구분
-        use_cols = ["heating", "cooling", "lighting", "equipment", "circulation", "hotwater"]
-        gen_cols = ["generators"]
-        
-        # total
-        monthly_use = [
-            round(sum(x),GreenRetrofitResult.VALID_DIGITS)
-            for x in zip(*list(df[use_cols].values.flatten()))
-        ]
-        monthly_gen = [
-            round(sum(x),GreenRetrofitResult.VALID_DIGITS)
-            for x in zip(*list(df[gen_cols].values.flatten()))
-        ]
-        monthly_sum = [use-gen for use, gen in zip(monthly_use, monthly_gen)]
 
-        # fuel sum
-        fuel_sum = df.apply(
-            lambda row: (
-                sum(sum(row[c]) for c in use_cols) -  # 소비 용도 합산
-                sum(sum(row[c]) for c in gen_cols)    # 발전 용도 차감
-            ), 
-            axis=1
-        ).to_dict()
-        fuel_sum_gross = {k: round(v*self.area, GreenRetrofitResult.VALID_DIGITS) for k,v in fuel_sum.items()}
-        
-        # usage sum
-        usage_sum = df.apply(lambda col: sum(sum(x) for x in col), axis=0).to_dict()
-        usage_sum_gross = {k: round(v*self.area, GreenRetrofitResult.VALID_DIGITS) for k,v in usage_sum.items()}
-        
-        if gross:
-            summary = fuel_sum_gross|usage_sum_gross|{
-                "total_monthly": [round(v*self.area,GreenRetrofitResult.VALID_DIGITS) for v in monthly_sum]           ,
-                "total_annual" : round(sum(monthly_sum)*self.area, GreenRetrofitResult.VALID_DIGITS)        ,
-            }
+    def get_averaged_unmet(self, mode:Literal["heating", "cooling"]) -> tuple[float|None, float|None]:
+
+        if mode == "heating":
+            zones = [zone for zone in self.model.zone if zone.is_heatable]
+        elif mode == "cooling":
+            zones = [zone for zone in self.model.zone if zone.is_coolable]
         else:
-            summary = fuel_sum|usage_sum|{
-                "total_monthly": monthly_sum,
-                "total_annual" : round(sum(monthly_sum), GreenRetrofitResult.VALID_DIGITS),
-        } 
-               
-        return summary
+            raise ValueError(f"Unknown HVAC mode: {mode}")
+
+        areas = pd.Series({
+            zone.ID.upper(): zone.get_area(self.model)
+            for zone in zones
+            if zone.get_area(self.model) > 0
+        }, dtype=float)
+
+        table = self.result_use.tbl.get("EPS_UNMET_ANNUAL")
+        if areas.empty or table is None:
+            return None, None
+
+        table = table.loc[areas.index]
+        hours = table[f"{mode}_hours"].astype(float)
+        if any(not math.isfinite(value) or value < 0 for value in hours):
+            raise ValueError(f"Invalid {mode} unmet hours.")
+
+        weights = hours * areas
+        weight_sum = weights.sum()
+        if weight_sum == 0:
+            return 0.0, None
+
+        # Average temperature deviation only over affected area-hours.
+        active = weights > 0
+        temperature = table.loc[active, f"{mode}_temperature"].astype(float)
+        setpoint = table.loc[active, f"{mode}_setpoint"].astype(float)
+        deltaT = setpoint - temperature if mode == "heating" else temperature - setpoint
+        if any(not math.isfinite(value) for value in deltaT):
+            raise ValueError(f"Invalid {mode} unmet temperature deviation.")
+
+        return (
+            float(weight_sum / areas.sum()),
+            float((deltaT * weights[active]).sum() / weight_sum),
+        )
+
+
     
     def to_dict(self) -> dict:
+        
+        def rounded(value, digit=self.VALID_DIGITS):
+            return round(value, digit) if value is not None else None
+        
+        df_demands = self.to_demands()
+        df_site = self.to_site_uses()
+        df_source = self.to_source_uses()
+        df_co2 = self.to_co2()
+        df_cost = self.to_cost()
+        unmet_heating_hours, unmet_heating_deltaT = self.get_averaged_unmet("heating")
+        unmet_cooling_hours, unmet_cooling_deltaT = self.get_averaged_unmet("cooling")
         
         # convert result dataframe to a dictionary tree
         result_dict = {
             "meta": {
-                "version" : PackageInfo.VERSION,
+                "version": PackageInfo.VERSION,
             },
             "building": {
-                "total_area":self.area,
-                "heating_area"    : self.model.heating_area    , 
-                "cooling_area"    : self.model.cooling_area    ,
-                "hotwater_area"   : self.model.hotwater_area   ,
-                "lighting_area"   : self.model.lighting_area   ,
-                "circulation_area": self.model.conditioned_area,
-                "generation_area" : self.model.generation_area ,
+                "area": self.model.enduse_areas,
+                "specs": {
+                    "averaged_exteriorwall_u" : rounded(self.model.averaged_exteriorwall_Uvalue,3),
+                    "averaged_exteriorroof_u" : rounded(self.model.averaged_exteriorroof_Uvalue,3),
+                    "averaged_exteriorfloor_u": rounded(self.model.averaged_exteriorfloor_Uvalue,3),
+                    "averaged_window_u"       : rounded(self.model.averaged_window_Uvalue,3),
+                    "averaged_light_density"  : rounded(self.model.averaged_lightdensity,2),
+                },
+                "profiles": {
+                    "averaged_operational_hours": rounded(self.model.averaged_operational_hours,1),
+                    "averaged_conditioned_zone_heating_setpoint": rounded(self.model.averaged_conditioned_zone_heating_setpoint,2),
+                    "averaged_conditioned_zone_cooling_setpoint": rounded(self.model.averaged_conditioned_zone_cooling_setpoint,2),
+                },
             },
-            "constants":{
-                key:{
-                    str(fuel): getattr(enum, fuel.name)
-                    for fuel in tuple(Fuel)
-                }
-                for enum, key in zip(
-                    [Site2Source  , Site2CO2  , Site2Cost  ],
-                    ["site2source", "site2co2", "site2cost"],
-                )
-            }
+            "energy_results": {
+                "demands"    : df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None,
+                "site_uses"  : df_site.to_dict(),
+                "source_uses": df_source.to_dict(),
+                "co2"        : df_co2.to_dict(),
+                "cost"       : df_cost.to_dict(),
+            },
+            "hvac_results": {
+                "averaged_heating_unmet_hours": rounded(unmet_heating_hours),
+                "averaged_cooling_unmet_hours": rounded(unmet_cooling_hours),
+                "averaged_heating_unmet_deltaT": rounded(unmet_heating_deltaT),
+                "averaged_cooling_unmet_deltaT": rounded(unmet_cooling_deltaT),
+            },
         }
-        
-        # demand
-        df_demands = self.to_demands()
-        result_dict["demands"] = df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None
-
-        # site uses
-        df_site = self.to_site_uses()
-        result_dict["site_uses"] = df_site.to_dict()
-        
-        # source uses
-        df_source = self.to_source_uses()
-        result_dict["source_uses"] = df_source.to_dict()
-        
-        # co2
-        df_co2 = self.to_co2()
-        result_dict["co2"] = df_co2.to_dict()
-                
-        # cost
-        df_cost = self.to_cost()
-        result_dict["cost"] = df_cost.to_dict()
-        
-        # summary
-        result_dict["summary_per_area"] = {
-            name: self.summarize(df, gross=False)
-            for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }
-        result_dict["summary_gross"] = {
-            name: self.summarize(df, gross=True)
-            for name, df in zip(["site_uses","source_uses","co2","cost"],[df_site, df_source, df_co2, df_cost])
-        }      
-        
-        result_dict["summary_per_area"]["demands"] = self.summarize_demands(df_demands, gross=False)
-        result_dict["summary_gross"]["demands"]    = self.summarize_demands(df_demands, gross=True)  
         
         return result_dict
+
     
     def write(self,
         filepath:str

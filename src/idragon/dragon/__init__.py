@@ -64,6 +64,7 @@ from .hvac import (
     Boiler,
     SteamBoiler,
     DistrictHeating,
+    SolarThermalCollector,
     DistrictCooling,
     SourceGroup,
     HotWaterSourceGroup,
@@ -91,4 +92,6 @@ from .hvac import (
     FuelCell                ,
     ElectricStorage         ,
 )
-    
+from .weather import (
+    EnergyPlusWeather,
+)

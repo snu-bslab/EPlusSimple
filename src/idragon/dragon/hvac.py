@@ -12,6 +12,8 @@ from abc    import (
 )
 from copy    import copy
 from enum    import Enum
+from calendar import monthrange
+from collections import Counter
 from typing  import (
     final        ,
     TYPE_CHECKING,
@@ -41,6 +43,7 @@ from .construction import (
     Material,
     Layer,
 )
+from ..common import Setting
 
 # settings
 if TYPE_CHECKING:
@@ -66,6 +69,59 @@ class Fuel(str, Enum):
     
     def __str__(self) -> str:
         return self.value  
+
+
+def _evaluate_rating_curve(
+    curve:IdfObject,
+    x:int|float,
+    y:int|float|None=None,
+    ) -> float:
+
+    # EnergyPlus 26.2 CurveManager: input and output limits of polynomial curves.
+    # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-performance-curves.html
+    x = min(max(x, curve["Minimum Value of x"]), curve["Maximum Value of x"])
+    terms = {
+        "Coefficient1 Constant": 1,
+        "Coefficient2 x": x,
+    }
+    if curve.idd.name != "Curve:Linear":
+        terms["Coefficient3 x**2"] = x**2
+
+    if curve.idd.name == "Curve:Cubic":
+        terms["Coefficient4 x**3"] = x**3
+    elif curve.idd.name == "Curve:Biquadratic":
+        y = min(max(y, curve["Minimum Value of y"]), curve["Maximum Value of y"])
+        terms.update({
+            "Coefficient4 y": y,
+            "Coefficient5 y**2": y**2,
+            "Coefficient6 x*y": x*y,
+        })
+
+    value = sum(curve[key] * term for key, term in terms.items())
+    if curve["Minimum Curve Output"] is not None:
+        value = max(value, curve["Minimum Curve Output"])
+    if curve["Maximum Curve Output"] is not None:
+        value = min(value, curve["Maximum Curve Output"])
+
+    return value
+
+
+def _convert_rating(
+    capacity:int|float|None,
+    cop:int|float,
+    capacity_modifier:float,
+    eir_modifier:float,
+    ) -> tuple[int|float|None, float]:
+
+    # Q(test) = Q(ref) * capacity_modifier
+    # P(test) = Q(test) / COP(ref) * eir_modifier
+    if not all(math.isfinite(value) and value > 0 for value in (capacity_modifier, eir_modifier)):
+        raise ValueError("Invalid capacity or EIR modifier at the prescribed rating condition.")
+
+    return (
+        capacity / capacity_modifier if capacity is not None else None,
+        cop * eir_modifier,
+    )
 
 
 class SourceSystem(ABC):
@@ -210,6 +266,45 @@ class HeatPump(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "AirConditioner:VariableRefrigerantFlow"
     
+    def convert_rating(self,
+        mode:str,
+        indoor_temperature:int|float,
+        outdoor_temperature:int|float,
+        outdoor_wetbulb_temperature:int|float|None=None,
+        ) -> tuple[int|float|None, float]:
+
+        # EnergyPlus 26.2, HVACVariableRefrigerantFlow.cc:
+        # choose the low-/high-temperature branch independently for CAPFT and EIRFT.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc
+        group = RefrigerantSourceGroup(self.name, [self])
+        objects = self.to_idf_main_object(group, 0)
+        curves = {
+            obj["Name"].rsplit(":", 1)[-1]: obj
+            for obj in objects if obj.idd.name.startswith("Curve:")
+        }
+        component = next(obj for obj in objects if obj.idd.name == self.idf_objtypename)
+
+        if mode == "Heating":
+            capacity, cop = self.heating_capacity, self.heating_cop
+            if component["Heating Performance Curve Outdoor Temperature Type"] == "WetBulbTemperature":
+                if outdoor_wetbulb_temperature is None:
+                    raise ValueError("Heating rating requires outdoor wet-bulb temperature.")
+                outdoor_temperature = outdoor_wetbulb_temperature
+        elif mode == "Cooling":
+            capacity, cop = self.cooling_capacity, self.cooling_cop
+        else:
+            raise ValueError(f"Unexpected heat pump rating mode: {mode}.")
+
+        def get_modifier(kind:str) -> float:
+            boundary = _evaluate_rating_curve(curves[f"{mode}{kind}Boundary"], indoor_temperature)
+            region = "HighTemp" if outdoor_temperature > boundary else "LowTemp"
+            return _evaluate_rating_curve(curves[f"{mode}{kind}MF_{region}"], indoor_temperature, outdoor_temperature)
+
+        return _convert_rating(
+            capacity, cop, get_modifier("Capa"),
+            get_modifier("EIR") * _evaluate_rating_curve(curves[f"{mode}EIRMF_LowPLR"], 1),
+        )
+
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
     
         curve_obj = [
@@ -499,6 +594,35 @@ class AirSourceHeatPump(HydronicHeatPump):
 
         return curves
 
+    def convert_heating_rating(self,
+        load_temperature:int|float,
+        outdoor_temperature:int|float,
+        ) -> tuple[int|float|None, float]:
+
+        group = HotWaterSourceGroup(self.name, [self])
+        curves = {
+            obj["Name"].rsplit(":", 1)[-1]: obj
+            for obj in self.to_idf_curve_object(group, 0)
+        }
+
+        # EP 26.2 PlantLoopHeatPumpEIR.cc, EIRPlantLoopHeatPump::doDefrost/calcPowerUsage.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/PlantLoopHeatPumpEIR.cc
+        # Match total metered electricity (compressor + defrost) and load-side heat.
+        capacity_modifier = _evaluate_rating_curve(curves["CapacityTemp"], load_temperature, outdoor_temperature)
+        eir_modifier = (
+            _evaluate_rating_curve(curves["EIRTemp"], load_temperature, outdoor_temperature)
+            * _evaluate_rating_curve(curves["EIRPLR"], 1)
+        )
+        # Current TimedEmpirical control uses this curve's upper outdoor limit.
+        if outdoor_temperature <= curves["DefrostLoad"]["Maximum Value of x"]:
+            frequency = _evaluate_rating_curve(curves["DefrostFrequency"], outdoor_temperature)
+            load = _evaluate_rating_curve(curves["DefrostLoad"], outdoor_temperature)
+            energy = _evaluate_rating_curve(curves["DefrostEnergy"], outdoor_temperature)
+            capacity_modifier *= 1 + frequency * load
+            eir_modifier = eir_modifier * (1 + load) + energy * frequency / capacity_modifier
+
+        return _convert_rating(self.heating_capacity, self.heating_cop, capacity_modifier, eir_modifier)
+
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         objname = self.idf_get_objname(group, index)
@@ -599,7 +723,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
 
         return curves
 
-    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def to_idf_main_object(self, group:SourceGroup, index:int, *, source_temperature:int|float|tuple[float,...]|None=None) -> list[IdfObject]:
 
         objname = self.idf_get_objname(group, index)
         mode = self.idf_get_mode(group)
@@ -607,7 +731,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
         cop = self.idf_get_cop(group)
         source_flow_rate = self.idf_get_source_flow_rate(group)
 
-        return self.to_idf_curve_object(group, index) + self.to_idf_source_loop_object(group, index) + [
+        return self.to_idf_curve_object(group, index) + self.to_idf_source_loop_object(group, index, source_temperature=source_temperature) + [
             IdfObject(self.idf_get_objtypename(group), {
                 "Name": objname,
                 "Source Side Inlet Node Name": f"{objname} Source InletNode",
@@ -648,7 +772,41 @@ class WaterSourceHeatPump(HydronicHeatPump):
             1000 * 4180 * temperature_difference
         )
 
-    def to_idf_source_loop_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def idf_get_source_temperature_schedule_name(self, group:SourceGroup, index:int) -> str:
+
+        return f"{self.idf_get_objname(group, index)}:SourceTemperature"
+
+    def to_idf_source_temperature_schedule(self,
+        group:SourceGroup,
+        index:int,
+        temperature:int|float|tuple[float, ...]|None=None,
+        ) -> IdfObject:
+
+        # EnergyPlus 26.2 I/O Reference, PlantComponent:TemperatureSource:
+        # Scheduled temperatures represent actual fluid supply, not the rating condition.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-plant-equipment.html
+        name = self.idf_get_source_temperature_schedule_name(group, index)
+        mode = self.idf_get_mode(group)
+        if temperature is None:
+            temperature = self.SOURCE_TEMPERATURE_HEATING if mode == "Heating" else self.SOURCE_TEMPERATURE_COOLING
+
+        if isinstance(temperature, (int, float)):
+            return IdfObject("Schedule:Constant", [
+                name, ScheduleType.TEMPERATURE.idf_objname, temperature,
+            ])
+
+        if len(temperature) != 12 or any(not math.isfinite(t) for t in temperature):
+            raise ValueError("Source temperature requires twelve finite monthly values.")
+
+        fields = [name, ScheduleType.TEMPERATURE.idf_objname]
+        for month, value in enumerate(temperature, start=1):
+            fields.extend([
+                f"Through: {month}/{monthrange(Setting.DEFAULT_YEAR, month)[1]}",
+                "For: AllDays", "Until: 24:00", value,
+            ])
+        return IdfObject("Schedule:Compact", fields)
+
+    def to_idf_source_loop_object(self, group:SourceGroup, index:int, *, source_temperature:int|float|tuple[float,...]|None=None) -> list[IdfObject]:
 
         objname = self.idf_get_objname(group, index)
         loopname = f"SourceLoop_for_{objname}"
@@ -657,8 +815,11 @@ class WaterSourceHeatPump(HydronicHeatPump):
         flow_rate = self.idf_get_source_flow_rate(group)
 
         components = self.to_idf_heat_exchanger_object(group, index) + [
+            self.to_idf_source_temperature_schedule(group, index, source_temperature),
             IdfObject("Pump:VariableSpeed", {
                 "Name": pump_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 223–225.
+                "End-Use Subcategory": f"EPS_{self.idf_get_mode(group).upper()}",
                 "Inlet Node Name": f"{loopname} Supply InletNode",
                 "Outlet Node Name": f"{exchanger_name} InletNode",
                 "Design Maximum Flow Rate": flow_rate,
@@ -715,26 +876,34 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Control Scheme 1 Name": f"{loopname} Operation",
                 "Control Scheme 1 Schedule Name": "ALLON",
             }, ignore_default=False),
-            IdfObject("Schedule:Constant", {
-                "Name": f"{loopname} SetpointTemperature",
-                "Hourly Value": 20,
-            }, ignore_default=False),
             IdfObject("SetpointManager:Scheduled", {
                 "Name": f"{loopname} SetpointManager",
                 "Control Variable": "Temperature",
-                "Schedule Name": f"{loopname} SetpointTemperature",
+                "Schedule Name": self.idf_get_source_temperature_schedule_name(group, index),
                 "Setpoint Node or NodeList Name": f"{exchanger_name} OutletNode",
             }, ignore_default=False),
         ]
 
+        # EPW-driven water/ground source loop only: antifreeze for low source temperatures.
+        # ASHRAE Fundamentals 2017, Ch. 31, Table 5.
+        # https://handbook.ashrae.org/Handbooks/F17/SI/f17_ch31/f17_ch31_si.aspx
+        fluid_name = "EPS_Source_PropyleneGlycol30Percent"
+        if source_temperature is not None:
+            components.append(IdfObject("FluidProperties:GlycolConcentration", {
+                "Name": fluid_name,
+                "Glycol Type": "PropyleneGlycol",
+                "Glycol Concentration": 0.3,
+            }))
+
         loop = [
             IdfObject("PlantLoop", {
                 "Name": loopname,
-                "Fluid Type": "Water",
+                "Fluid Type": "Water" if source_temperature is None else "UserDefinedFluidType",
+                **({"User Defined Fluid Type": fluid_name} if source_temperature is not None else {}),
                 "Plant Equipment Operation Scheme Name": f"{loopname} OperationScheme",
                 "Loop Temperature Setpoint Node Name": f"{exchanger_name} OutletNode",
                 "Maximum Loop Temperature": 60,
-                "Minimum Loop Temperature": 0.1,
+                "Minimum Loop Temperature": 0.1 if source_temperature is None else -10,
                 "Maximum Loop Flow Rate": flow_rate,
                 "Minimum Loop Flow Rate": 0,
                 "Plant Loop Volume": "autocalculate",
@@ -774,12 +943,8 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Inlet Node": f"{exchanger_name} InletNode",
                 "Outlet Node": f"{exchanger_name} OutletNode",
                 "Design Volume Flow Rate": self.idf_get_source_flow_rate(group),
-                "Temperature Specification Type": "Constant",
-                "Source Temperature": (
-                    self.SOURCE_TEMPERATURE_HEATING
-                    if isinstance(group, HotWaterSourceGroup)
-                    else self.SOURCE_TEMPERATURE_COOLING
-                ),
+                "Temperature Specification Type": "Scheduled",
+                "Source Temperature Schedule Name": self.idf_get_source_temperature_schedule_name(group, index),
             }, ignore_default=False),
         ]
 
@@ -805,16 +970,21 @@ class CompressorType(str, Enum):
         index:int=0,
         ) -> list[IdfObject]:
         
+        # EnergyPlus v26.2.0, datasets/Chillers.idf (Chiller:Electric:EIR).
+        # The following are the original reference curve coefficients and domains;
+        # Chiller.to_idf_main_object normalizes their outputs at its rating point.
         match self.value:
             case "turbo"        : return [
+                # DOE-2 Centrifugal/5.50COP
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L11168-L11246
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.257183345, 0.038794102, -0.00021648, 0.046738887, -0.000940235, -0.000342491,
+                    0.257896, 0.0389016, -0.00021708, 0.0468684, -0.00094284, -0.00034344,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.933678591, -0.058199196, 0.00449937, 0.002429466, 0.000485893, -0.001214733,
+                    0.933884, -0.058212, 0.00450036, 0.00243, 0.000486, -0.001215,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
@@ -825,40 +995,45 @@ class CompressorType(str, Enum):
             ]
             
             case "screw"        : return [
+                # ElectricEIRChiller York YS 781kW/5.42COP/Valve (screw, slide valve)
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L12065-L12145
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.907133913, 0.029260566, -0.00036511, -0.000971992, -0.0000906018, 0.000252984,
-                    0, 10, 0, 50,
+                    1.002148, 0.03300191, 0.000374167, -0.005925358, -0.00002599267, -0.0002172126,
+                    4.44, 8.89, 15.56, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.392011698, -0.024908656, -0.001031643, 0.01429376, 0.000406631, -0.000765035,
-                    0, 20, 0, 50,
+                    0.4475957, -0.01054652, 0.000712687, 0.01158632, 0.000515151, -0.0009831355,
+                    4.44, 8.89, 15.56, 35,
                 ]),
-                IdfObject("Curve:Bicubic", [
+                IdfObject("Curve:Quadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
-                    0.044612112, 0.023594163, 0.0000619872, -0.353684198, 1.797965254, -0.0272333223, 0, -0.467387755, 0, 0,
-                    14.56, 34.97, 0.18, 1.03,
+                    0.2519108, 0.2756914, 0.4725826,
+                    0.09, 1.01,
                 ]),
             ]
             
             case "reciprocating": return [
+                # DOE-2 Reciprocating/3.67COP
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L11330-L11408
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.9441897, 0.03371079, 0.00009756685, -0.003220573, -0.00004917369, -0.0001775717,
-                    5.56, 10, 23.89, 35,
+                    0.507883, 0.145228, -0.00625644, -0.0011178, -0.0001296, -0.00028188,
+                    5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.727387, -0.01189276, 0.0005411677, 0.001879294, 0.0004734664, -0.000711485,
-                    5.56, 10, 23.89, 35,
+                    1.03076, -0.103536, 0.00710208, 0.0093186, 0.00031752, -0.00104328,
+                    5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
-                    0.04146742, 0.6543795, 0.3044125,
-                    0.25, 1.01,
+                    0.088065, 1.137742, -0.225806,
+                    0, 1,
                 ]),
             ]
+            
     
 class Chiller(SourceSystem):
     
@@ -903,6 +1078,8 @@ class Chiller(SourceSystem):
     
     def to_idf_air_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
+        # ElectricEIRChiller Trane CGAM60 199kW/3.02COP (air-cooled scroll; common air-cooled shape)
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/AirCooledChiller.idf#L4524-L4615
         name = self.idf_get_objname(group, index)
 
         return [
@@ -926,6 +1103,39 @@ class Chiller(SourceSystem):
                 0.25, 1,
             ], ignore_default=True),
         ]
+
+    @staticmethod
+    def normalize_idf_curve_object(
+        curve:IdfObject,
+        x:int|float,
+        y:int|float|None=None,
+        ) -> None:
+
+        # Electric:EIR requires temperature modifiers at rated temperatures
+        # and the EIRFPLR modifier at PLR=1 to equal 1.0.
+        # F_normalized(x,y) = F_original(x,y) / F_original(x_ref,y_ref).
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/ChillerElectricEIR.cc#L654-L684
+        terms = {
+            "Coefficient1 Constant": 1,
+            "Coefficient2 x": x,
+            "Coefficient3 x**2": x**2,
+        }
+        if y is not None:
+            terms.update({
+                "Coefficient4 y": y,
+                "Coefficient5 y**2": y**2,
+                "Coefficient6 x*y": x*y,
+            })
+
+        reference_value = sum(curve[key] * term for key, term in terms.items())
+        if reference_value <= 0:
+            raise ValueError(f"Invalid reference value of chiller curve {curve['Name']}.")
+
+        for key in terms:
+            curve[key] /= reference_value
+        for key in ("Minimum Curve Output", "Maximum Curve Output"):
+            if curve[key] is not None:
+                curve[key] /= reference_value
 
     def to_idf_ice_curve_control_object(self,
         group:ChilledWaterSourceGroup,
@@ -984,7 +1194,36 @@ class Chiller(SourceSystem):
             ]),
         ]
 
+    def convert_rating(self,
+        chilled_water_temperature:int|float,
+        condenser_temperature:int|float,
+        ) -> tuple[int|float|None, float]:
+
+        # Evaluate the normalized Q1 curves used by the actual Electric:EIR object.
+        group = ChilledWaterSourceGroup(self.name, [self], [], "variable")
+        objects = self.to_idf_main_object(group, 0)
+        curves = {obj["Name"]: obj for obj in objects if obj.idd.name.startswith("Curve:")}
+        component = next(obj for obj in objects if obj.idd.name == self.idf_objtypename)
+        capacity_curve = curves[component["Cooling Capacity Function of Temperature Curve Name"]]
+        eir_curve = curves[component["Electric Input to Cooling Output Ratio Function of Temperature Curve Name"]]
+        plr_curve = curves[component["Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name"]]
+
+        # Cooling-tower fans and loop pumps are outside the Reference COP.
+        # Air-cooled condenser fan power is already included in the Q1 curves.
+        # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/chillers.html
+        return _convert_rating(
+            self.capacity, self.cop,
+            _evaluate_rating_curve(capacity_curve, chilled_water_temperature, condenser_temperature),
+            _evaluate_rating_curve(eir_curve, chilled_water_temperature, condenser_temperature)
+            * _evaluate_rating_curve(plr_curve, 1),
+        )
+
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # Common Electric:EIR rating conditions (water: DOE-2; air: Trane CGAM60).
+        # Reference temperatures are rating points, not actual loop setpoints.
+        reference_chilled_water_temperature = 6.67
+        reference_condenser_temperature = 35 if self.condenser_type == "air" else 29.4
 
         ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(
             isinstance(storage, IceStorage) for storage in group.storages
@@ -994,6 +1233,10 @@ class Chiller(SourceSystem):
             if self.condenser_type == "air"
             else self.compressor.to_idf_curve_object(self, group, index)
         )
+        for curve in curve_obj[:2]:
+            self.normalize_idf_curve_object(curve, reference_chilled_water_temperature, reference_condenser_temperature)
+        self.normalize_idf_curve_object(curve_obj[2], 1)
+
         if ice_storage:
             curve_obj += self.to_idf_ice_curve_control_object(group, index, curve_obj[:2])
 
@@ -1002,8 +1245,6 @@ class Chiller(SourceSystem):
         if self.condenser_type == "air":
             component_obj = []
             condenser_properties = {
-                "Reference Leaving Chilled Water Temperature": 6.67,
-                "Reference Entering Condenser Fluid Temperature": 35,
                 "Minimum Part Load Ratio": 0.15,
                 "Maximum Part Load Ratio": 1,
                 "Optimum Part Load Ratio": 1,
@@ -1017,7 +1258,17 @@ class Chiller(SourceSystem):
             }
         else:
             component_obj = self.coolingtower.to_idf_object(self, group, index)
+            # Minimum/maximum PLR and unloading from the same DOE-2/York curve sets.
+            minimum_plr, maximum_plr, minimum_unloading = {
+                CompressorType.TURBO:         (0.10, 1.00, 0.20),
+                CompressorType.SCREW:         (0.09, 1.01, 0.09),
+                CompressorType.RECIPROCATING: (0.10, 1.00, 0.20),
+            }[self.compressor]
             condenser_properties = {
+                "Minimum Part Load Ratio": minimum_plr,
+                "Maximum Part Load Ratio": maximum_plr,
+                "Optimum Part Load Ratio": 1,
+                "Minimum Unloading Ratio": minimum_unloading,
                 "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
                 "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
@@ -1028,6 +1279,8 @@ class Chiller(SourceSystem):
             "Sizing Factor": group.sizing_factor(index),
             "Reference Capacity": self.capacity if self.capacity is not None else "autosize",
             "Reference COP"     : self.cop,
+            "Reference Leaving Chilled Water Temperature": reference_chilled_water_temperature,
+            "Reference Entering Condenser Fluid Temperature": reference_condenser_temperature,
             "Reference Chilled Water Flow Rate"  : "autosize",
             "Reference Condenser Fluid Flow Rate": "autosize",
             "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaTemp",
@@ -1040,6 +1293,7 @@ class Chiller(SourceSystem):
         }, ignore_default=True))
 
         return curve_obj + component_obj
+
 
 class CoolingTower(ABC):
     
@@ -1086,6 +1340,17 @@ class CoolingTower(ABC):
     def idf_get_supplymixername(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> str:
         return f"{self.idf_get_loopname(chiller, group, index)} Supply Mixer"
     
+    def idf_get_design_spray_water_flow_rate(self, chiller:Chiller) -> float:
+
+        # E+ 26.2 EvaporativeFluidCooler.idf: 0.002208 m3/s at 87921 W heat rejection.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/testfiles/EvaporativeFluidCooler.idf
+        # Spray flow affects drift/makeup water, not the heat transfer or fan power.
+        capacity = self.capacity
+        if capacity is None and chiller.capacity is not None:
+            capacity = chiller.capacity * (1 + 1 / chiller.cop)
+        if capacity is None:
+            capacity = 87921
+        return capacity * 0.002208 / 87921
     
     @property
     @abstractmethod
@@ -1100,6 +1365,8 @@ class CoolingTower(ABC):
         component_obj = self.to_idf_main_object(chiller, group, index) + [
             IdfObject("Pump:VariableSpeed",{
                 "Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+                "End-Use Subcategory": "EPS_COOLING",
                 "Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water InletNode" ,
                 "Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Maximum Flow Rate": "autosize",
@@ -1111,11 +1378,6 @@ class CoolingTower(ABC):
         
         non_functional_pipes = [
             # supply
-            IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
             IdfObject("Pipe:Adiabatic",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe",
                 "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe InletNode",
@@ -1149,13 +1411,6 @@ class CoolingTower(ABC):
                 "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
                 "Component 1 Object Type": self.idf_objtypename,
                 "Component 1 Name": self.idf_get_objname(chiller, group, index),
@@ -1173,9 +1428,8 @@ class CoolingTower(ABC):
             IdfObject("BranchList", {
                "Name": self.idf_get_supplybranchlistname(chiller, group, index),
                "Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
+               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
+               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
             }, ignore_default=False),
             # demand
             IdfObject("Branch",{
@@ -1222,13 +1476,11 @@ class CoolingTower(ABC):
                 "Name": self.idf_get_supplysplittername(chiller, group, index),
                 "Inlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
                 "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("Connector:Mixer", {
                 "Name": self.idf_get_supplymixername(chiller, group, index),
                 "Outlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
                 "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("ConnectorList",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Connectors",
@@ -1281,6 +1533,9 @@ class CoolingTower(ABC):
             # setpoint
             IdfObject("SetpointManager:FollowOutdoorAirTemperature", {
                 "Name":  f"{self.idf_get_loopname(chiller, group, index)} SetpointManager",
+                # KDS 31 25 10:2026, Table 4.2-1
+                # https://www.kcsc.re.kr/standardCode/viewer/KDS%2031%2025%2010%3A2026-02-23
+                "Reference Temperature Type": "OutdoorAirWetBulb",
                 "Offset Temperature Difference": 1.5,
                 "Maximum Setpoint Temperature": 50,
                 "Minimum Setpoint Temperature": 20,
@@ -1370,55 +1625,66 @@ class OpenTwoSpeedCoolingTower(CoolingTower):
                 "Blowdown Makeup Water Usage Schedule Name": "ALLON"
             }, ignore_default=False)
         ]
+        
+        
 class ClosedSingleSpeedCoolingTower(CoolingTower):
-    
+
     @property
-    def idf_objtypename(self) -> str: 
-        return "FluidCooler:SingleSpeed"
-    
-    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
+    def idf_objtypename(self) -> str:
+        # KCS 31 25 10:2026, 2.2.3 (closed-circuit spray cooling).
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        return "EvaporativeFluidCooler:SingleSpeed"
+
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(chiller, group, index),
                 "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
                 "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
+                "Design Spray Water Flow Rate": self.idf_get_design_spray_water_flow_rate(chiller),
+                "Performance Input Method": "UFactorTimesAreaAndDesignWaterFlowRate",
                 "Design Air Flow Rate U-Factor Times Area Value": "autosize",
-                "Nominal Capacity": self.capacity if self.capacity is not None else (chiller.capacity if chiller.capacity is not None else 1E6),
-                "Design Entering Water Temperature": 35,
-                "Design Entering Air Temperature"  : 28,
-                "Design Entering Air WetBulb Temperature": 25.56,
                 "Design Water Flow Rate"          : "autosize",
                 "Design Air Flow Rate"            : "autosize",
                 "Design Air Flow Rate Fan Power"  : "autosize",
+                # EP 26.2 EvaporativeFluidCoolers.cc, CalculateWaterUsage().
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/EvaporativeFluidCoolers.cc#L2575-L2641
+                "Evaporation Loss Mode": "LossFactor",
             })
         ]
+
+
 class ClosedTwoSpeedCoolingTower(CoolingTower):
-    
+
     @property
-    def idf_objtypename(self) -> str: 
-        return "FluidCooler:TwoSpeed"
-    
-    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]: 
+    def idf_objtypename(self) -> str:
+        # KCS 31 25 10:2026, 2.2.3 (closed-circuit spray cooling).
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        return "EvaporativeFluidCooler:TwoSpeed"
+
+    def to_idf_main_object(self, chiller:Chiller, group:SourceGroup|None=None, index:int=0) -> list[IdfObject]:
 
         return [
             IdfObject(self.idf_objtypename, {
                 "Name": self.idf_get_objname(chiller, group, index),
                 "Water Inlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water InletNode",
                 "Water Outlet Node Name": f"{self.idf_get_objname(chiller, group, index)} Water OutletNode",
+                "Design Spray Water Flow Rate": self.idf_get_design_spray_water_flow_rate(chiller),
                 "Performance Input Method": "UFactorTimesAreaAndDesignWaterFlowRate",
                 "High Fan Speed U-Factor Times Area Value": "autosize",
                 "Low Fan Speed U-Factor Times Area Value": "autocalculate",
-                "Design Entering Water Temperature": 35,
-                "Design Entering Air Temperature"  : 28,
-                "Design Entering Air Wet-Bulb Temperature": 25.56,
                 "Design Water Flow Rate"          : "autosize",
                 "High Fan Speed Air Flow Rate"            : "autosize",
                 "High Fan Speed Fan Power"                : "autosize",
                 "Low Fan Speed Air Flow Rate"            : "autocalculate",
                 "Low Fan Speed Fan Power"                : "autocalculate",
+                # EP 26.2 EvaporativeFluidCoolers.cc, CalculateWaterUsage().
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/EvaporativeFluidCoolers.cc#L2575-L2641
+                "Evaporation Loss Mode": "LossFactor",
             })
         ]
+
 
 class DirectFiredAbsorptionChiller(SourceSystem):
     
@@ -1449,6 +1715,63 @@ class DirectFiredAbsorptionChiller(SourceSystem):
     @property
     def idf_objtypename(self) -> str:
         return "ChillerHeater:Absorption:DirectFired"
+
+    def to_idf_condenser_pump_control_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # EnergyPlus 26.2 ChillerGasAbsorption.cc: initialize() can request
+        # design condenser flow before calculateChiller() resolves zero load.
+        # Keep native flow during the first HVAC iteration, then stop the
+        # dedicated pump only when both the evaporator and source loop are idle.
+        name = self.idf_get_objname(group, index)
+        prefix = "AbsCondenser_" + "".join(
+            character
+            if character.isascii() and character.isalnum()
+            else f"_{ord(character):x}_"
+            for character in name
+        )
+        pump_name = f"VSDPump_for_{self.coolingtower.idf_get_objname(self, group, index)}"
+
+        return [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Cooling", name, "Chiller Heater Evaporator Cooling Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Flow", f"{name} ChilledWater InletNode", "System Node Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_LoopLoad", group.idf_loopname, "Plant Supply Side Cooling Demand Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_LoopFlow", f"{group.idf_loopname} Supply Outlet Pipe OutletNode", "System Node Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Pump", pump_name, "Pump", "Pump Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:GlobalVariable", [f"{prefix}_Iteration"]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Reset",
+                f"SET {prefix}_Iteration = 0",
+                f"SET {prefix}_Pump = Null",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_ResetManager", "AfterPredictorAfterHVACManagers", f"{prefix}_Reset",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Control",
+                f"SET {prefix}_Iteration = {prefix}_Iteration + 1",
+                f"SET {prefix}_Pump = Null",
+                f"IF (WarmupFlag == 0) && ({prefix}_Iteration > 1)",
+                f"  IF ({prefix}_Cooling <= 1) && ({prefix}_Flow <= 0.000001)",
+                f"    IF ({prefix}_LoopLoad <= 1) && ({prefix}_LoopFlow <= 0.000001)",
+                f"      SET {prefix}_Pump = 0",
+                "    ENDIF",
+                "  ENDIF",
+                "ENDIF",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_ControlManager", "InsideHVACSystemIterationLoop", f"{prefix}_Control",
+            ]),
+        ]
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
@@ -1481,7 +1804,7 @@ class DirectFiredAbsorptionChiller(SourceSystem):
                 "Sizing Factor": group.sizing_factor(index),
                 "Nominal Cooling Capacity": self.capacity if self.capacity is not None else "autosize",
                 "Heating to Cooling Capacity Ratio": 0,
-                "Fuel Input to Cooling Output Ratio": 1 / (self.cop * self.heatsource.efficiency),
+                "Fuel Input to Cooling Output Ratio": 1 / self.cop,
                 "Fuel Input to Heating Output Ratio": 1 / self.heatsource.efficiency,
                 "Electric Input to Cooling Output Ratio": 0.0045,
                 "Electric Input to Heating Output Ratio": 0,
@@ -1583,7 +1906,9 @@ class DirectFiredAbsorptionChiller(SourceSystem):
 
         subloop_obj = nonusedloop_obj + self.coolingtower.to_idf_object(self, group, index)
 
-        return curve_obj+component_obj+control_obj+subloop_obj
+        return (curve_obj + component_obj + control_obj + subloop_obj
+                + self.to_idf_condenser_pump_control_object(group, index))
+        
 
 class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
@@ -1613,9 +1938,27 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
     @property
     def idf_objtypename(self) -> str:
-        return "Chiller:Absorption"
+        return "Chiller:Absorption:Indirect"
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # The indirect model applies cycling once, to the full-load heat input
+        # ratio multiplied by nominal capacity (EnergyPlus 26.2 ChillerIndirectAbsorption.cc).
+        name = self.idf_get_objname(group, index)
+        curve_obj = [
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:GeneratorHeatInputPLR",
+                0.03303 / self.cop, 0.6852 / self.cop, 0.2818 / self.cop,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:PumpElectricInputPLR",
+                1, 0, 0,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+        ]
 
         component_obj = [
             IdfObject(self.idf_objtypename, {
@@ -1633,12 +1976,8 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
                 "Design Condenser Inlet Temperature": 35,
                 "Design Chilled Water Flow Rate"  : "autosize",
                 "Design Condenser Water Flow Rate": "autosize",
-                "Coefficient 1 of the Hot Water or Steam Use Part Load Ratio Curve": 0.03303 / self.cop,
-                "Coefficient 2 of the Hot Water or Steam Use Part Load Ratio Curve": 0.6852  / self.cop,
-                "Coefficient 3 of the Hot Water or Steam Use Part Load Ratio Curve": 0.2818 / self.cop,
-                "Coefficient 1 of the Pump Electric Use Part Load Ratio Curve": 1,
-                "Coefficient 2 of the Pump Electric Use Part Load Ratio Curve": 0,
-                "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0,
+                "Generator Heat Input Function of Part Load Ratio Curve Name": f"Curve_for_{name}:GeneratorHeatInputPLR",
+                "Pump Electric Input Function of Part Load Ratio Curve Name": f"Curve_for_{name}:PumpElectricInputPLR",
                 "Chilled Water Outlet Temperature Lower Limit": 5,
                 "Generator Inlet Node Name" : f"{self.idf_get_objname(group, index)} Generator InletNode",
                 "Generator Outlet Node Name": f"{self.idf_get_objname(group, index)} Generator OutletNode",
@@ -1649,7 +1988,7 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
         subloop_obj = self.to_idf_generator_object(group, index) + self.coolingtower.to_idf_object(self, group, index)
 
-        return component_obj+subloop_obj
+        return curve_obj+component_obj+subloop_obj
 
     def to_idf_generator_object(self,
         group:SourceGroup|None=None,
@@ -1661,6 +2000,11 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
             [self.heatsource],
         )
         subloop_obj = subloop.to_idf_object()
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+        # The generator loop serves absorption cooling, not space heating.
+        for obj in subloop_obj:
+            if obj.idd.name in ("Pump:VariableSpeed", "Pump:ConstantSpeed"):
+                obj["End-Use Subcategory"] = "EPS_COOLING"
 
         generatorbranch_name = f"{subloop.idf_loopname} Demand MainGenerator"
         generatorbranch_obj = [
@@ -1691,6 +2035,7 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
         subloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
 
         return subloop_obj + generatorbranch_obj
+
 
 class Boiler(SourceSystem):
     
@@ -1735,7 +2080,131 @@ class Boiler(SourceSystem):
         ]
 
         return components
-    
+
+
+class SolarThermalCollector(SourceSystem):
+
+    pump_efficiency = 0.9
+
+    def __init__(self,
+        name:str,
+        area      :int|float,
+        tilt      :int|float,
+        azimuth   :int|float, # deg, clockwise from north
+        efficiency:int|float,
+        ) -> None:
+
+        self.name = name
+        if any(isinstance(value, bool) or not math.isfinite(value) for value in (area, tilt, azimuth, efficiency)):
+            raise ValueError("Collector properties must be finite numbers.")
+        if area <= 0 or not 0 < efficiency <= 1 or not 0 <= tilt <= 90 or not 0 <= azimuth < 360:
+            raise ValueError("Invalid collector area, efficiency, tilt or azimuth.")
+
+        self.area       = area
+        self.tilt       = tilt
+        self.azimuth    = azimuth
+        self.efficiency = efficiency
+
+    """ idf-related
+    """
+
+    @property
+    def idf_objtypename(self) -> str:
+        return "PlantComponent:UserDefined"
+
+    @property
+    def idf_fluidname(self) -> str:
+        return "Water"
+
+    def to_idf_main_object(self,
+        group:HotWaterSourceGroup,
+        index:int,
+        *,
+        inlet_node_name:str|None=None,
+        ) -> list[IdfObject]:
+
+        # EnergyPlus 26.2 EMS Application Guide, User-Defined Plant Component.
+        # See ExampleFiles/EMSUserDefined5ZoneAirCooled.idf for the connection actuators.
+        name = self.idf_get_objname(group, index)
+        prefix = "ST_" + group.name.encode().hex()
+        inlet = inlet_node_name or self.idf_get_inletnodename(group, index)
+        objects = [
+            IdfObject(self.idf_objtypename, [
+                name, None, 1, inlet, self.idf_get_outletnodename(group, index),
+                "MeetsLoadWithPassiveCapacity", "ReceivesWhateverFlowAvailable",
+                f"{prefix}_InitManager", f"{prefix}_Manager",
+            ]),
+            IdfObject("EnergyManagementSystem:InternalVariable", [
+                f"{prefix}_Design", group.idf_loopname, "Plant Design Volume Flow Rate",
+            ]),
+        ]
+        for key, field in (("Tin", "Temperature"), ("Flow", "Mass Flow Rate"), ("Cp", "Specific Heat")):
+            objects.append(IdfObject("EnergyManagementSystem:InternalVariable", [
+                f"{prefix}_{key}", name, f"Inlet {field} for Plant Connection 1",
+            ]))
+        for key, field in (("Tout", "Outlet Temperature"), ("MaxFlow", "Maximum Mass Flow Rate"),
+                           ("MinFlow", "Minimum Mass Flow Rate"), ("Request", "Mass Flow Rate")):
+            objects.append(IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_{key}", name, "Plant Connection 1", field,
+            ]))
+
+        # KS B 8295, gross area. Daily heat gain / irradiation at reference conditions.
+        # Lee et al. (2024), sec. 3.2 and Table 1, doi:10.7836/kses.2024.44.5.011.
+        lines = ["SET QAvailable = 0"]
+        for i, (collector, count) in enumerate(Counter(group.collectors).items()):
+            surface = f"Shading4Collector:{collector.name}"
+            sensor = f"{prefix}_I{i}"
+            side = math.sqrt(collector.area)
+            objects += [
+                IdfObject("Shading:Site", [surface, collector.azimuth, collector.tilt, 0,0,10, side,side]),
+                IdfObject("EnergyManagementSystem:Sensor", [
+                    sensor, surface, "Surface Outside Face Incident Solar Radiation Rate per Area",
+                ]),
+            ]
+            area = collector.area * count
+            lines.append(f"SET QAvailable = QAvailable + {sensor} * {area * collector.efficiency}")
+
+        # The plant resolves actual flow. Never calculate heat from requested flow.
+        # EPlusSimple: no storage. Heat the circulating water up to the loop setpoint.
+        lines += [
+            f"SET {prefix}_Request = {prefix}_MaxFlow",
+            f"SET {prefix}_Tout = {prefix}_Tin",
+            f"SET Cdot = {prefix}_Flow * {prefix}_Cp",
+            f"SET DeltaT = @Max 0 ({group.setpoint_temperature} - {prefix}_Tin)",
+            "SET QUsed = @Min QAvailable (Cdot * DeltaT)",
+            "IF Cdot > 0",
+            f"  SET {prefix}_Tout = {prefix}_Tin + QUsed / Cdot",
+            "ENDIF",
+            "SET EUsed = QUsed * SystemTimeStep * 3600",
+            "SET EAvailable = QAvailable * SystemTimeStep * 3600",
+        ]
+        objects += [
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Init",
+                f"SET {prefix}_MinFlow = 0",
+                f"SET {prefix}_MaxFlow = {prefix}_Design * 1000",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_InitManager", "UserDefinedComponentModel", f"{prefix}_Init",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [f"{prefix}_Model", *lines]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_Manager", "UserDefinedComponentModel", f"{prefix}_Model",
+            ]),
+        ]
+
+        table = [f"EPS_SOLAR_{group.name}_MONTHLY", 6]
+        for key, variable in (("AVAILABLE", "EAvailable"), ("USED", "EUsed")):
+            meter = f"EPS_SOLAR_{group.name}_{key}"
+            objects += [
+                IdfObject("EnergyManagementSystem:OutputVariable", [
+                    f"{meter} Energy", variable, "Summed", "SystemTimestep", f"{prefix}_Model", "J",
+                ]),
+                IdfObject("Meter:Custom", [meter, "Generic", "EMS", f"{meter} Energy"]),
+            ]
+            table.extend([meter, "SumOrAverage"])
+        return objects + [IdfObject("Output:Table:Monthly", table)]
+
 
 class SteamBoiler(SourceSystem):
     
@@ -2077,6 +2546,7 @@ class SourceGroup:
         storage_demand:tuple=(),
         storage_setpoint:int|float|None=None,
         dhw_design_flow:float|None=None,
+        source_temperatures:dict|None=None,
         ) -> list[IdfObject]:
 
         ice_storage = isinstance(self, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in self.storages)
@@ -2146,17 +2616,25 @@ class SourceGroup:
         
         components = []
         for index, system in enumerate(self.systems):
-            components += system.to_idf_main_object(self, index)
+            if isinstance(system, WaterSourceHeatPump):
+                temperatures = (source_temperatures or {}).get(type(system))
+                temperature = None if temperatures is None else temperatures[0 if isinstance(self, HotWaterSourceGroup) else 1]
+                components += system.to_idf_main_object(self, index, source_temperature=temperature)
+            else:
+                components += system.to_idf_main_object(self, index)
 
         components += [
             IdfObject(pump_type,{
                 "Name": pump_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 223–225.
+                "End-Use Subcategory": "EPS_COOLING" if isinstance(self, ChilledWaterSourceGroup) else "EPS_HEATING",
                 "Inlet Node Name" : f"{pump_name} {fluid_name} InletNode" ,
                 "Outlet Node Name": f"{pump_name} {fluid_name} OutletNode",
                 pump_flow_field: loop_flow,
                 "Motor Efficiency": pump_efficiency,
                 "Design Power Consumption": "autosize",
-                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply or dhw_design_flow is not None else {}),
+                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply or storage_demand or dhw_design_flow is not None else {}),
+
             }, ignore_default=False),
         ]
         
@@ -2193,6 +2671,8 @@ class SourceGroup:
             demand_flow_field = "Design Flow Rate" if self.pump_type == "constant" else "Design Maximum Flow Rate"
             components.append(IdfObject(demand_inlet_type, {
                 "Name": demand_inlet_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+                "End-Use Subcategory": "EPS_COOLING",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
                 demand_flow_field: "autosize",
@@ -2224,6 +2704,16 @@ class SourceGroup:
                 "Component 1 Outlet Node Name": f"{self.idf_loopname} Supply Bypass Pipe OutletNode",
             }, ignore_default=False),
         ]
+
+        # Solar heat is delivered before the splitter. Other sources see only the residual load.
+        if isinstance(self, HotWaterSourceGroup) and self.preheater is not None:
+            collector = self.preheater
+            inlet = branches[0]["Component 1 Outlet Node Name"]
+            components += collector.to_idf_main_object(self, 0, inlet_node_name=inlet)
+            branches[0]["Component 2 Object Type"] = collector.idf_objtypename
+            branches[0]["Component 2 Name"] = collector.idf_get_objname(self, 0)
+            branches[0]["Component 2 Inlet Node Name"] = inlet
+            branches[0]["Component 2 Outlet Node Name"] = collector.idf_get_outletnodename(self, 0)
 
         ice_components = []
         if ice_storage:
@@ -2532,9 +3022,10 @@ class SourceGroup:
 class HotWaterSourceGroup(SourceGroup):
 
     supported_sources = (
-        Boiler          ,
-        DistrictHeating ,
-        HydronicHeatPump,
+        Boiler               ,
+        DistrictHeating      ,
+        HydronicHeatPump     ,
+        SolarThermalCollector,
         )
 
     def __init__(self,
@@ -2544,7 +3035,11 @@ class HotWaterSourceGroup(SourceGroup):
         pump_type:str|None=None,
         ) -> None:
 
-        super().__init__(name, systems)
+        self.collectors = [system for system in systems if isinstance(system, SolarThermalCollector)]
+        auxiliary = [system for system in systems if not isinstance(system, SolarThermalCollector)]
+        # A collector field occupies one branch on its own, or preheats the common inlet.
+        self.preheater = self.collectors[0] if auxiliary and self.collectors else None
+        super().__init__(name, auxiliary or self.collectors[:1])
         self.pump_type = "variable" if pump_type is None else pump_type
 
     @property
@@ -2557,6 +3052,7 @@ class HotWaterSourceGroup(SourceGroup):
         if all(isinstance(system, DistrictHeating) for system in self.systems):
             return DistrictHeating.SETPOINT_TEMPERATURE_DEFAULT
         return 60
+
 
 
 class SteamSourceGroup(SourceGroup):
@@ -2661,6 +3157,8 @@ class ChilledWaterSourceGroup(SourceGroup):
 
     def to_idf_chilled_water_storage_object(self,
         charging_group:ChilledWaterSourceGroup|None=None,
+        *,
+        source_temperatures:dict|None=None,
         ) -> list[IdfObject]:
 
         ice_only = charging_group is not None and not self.storages
@@ -2707,16 +3205,19 @@ class ChilledWaterSourceGroup(SourceGroup):
                 charging_group,
                 storage_demand=[("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode")],
                 storage_setpoint=self.setpoint_temperature-1.5,
+                source_temperatures=source_temperatures,
             )
 
         return components + SourceGroup.to_idf_object(
             primary, storage_supply=primary_supply, storage_demand=primary_demand,
             storage_setpoint=self.setpoint_temperature-1,
+            source_temperatures=source_temperatures,
         ) + SourceGroup.to_idf_object(
             secondary, storage_supply=secondary_supply,
             storage_setpoint=self.setpoint_temperature,
+            source_temperatures=source_temperatures,
         )
-        
+
     def to_idf_ice_storage_control_object(self,
         setpoint_temperature:int|float,
         ) -> list[IdfObject]:
@@ -2855,7 +3356,7 @@ class ChilledWaterSourceGroup(SourceGroup):
             ]),
         ]
         
-    def to_idf_mixed_storage_object(self) -> list[IdfObject]:
+    def to_idf_mixed_storage_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
 
         ice_group = self.idf_get_ice_storage_group()
         water_group = ChilledWaterSourceGroup(
@@ -2865,13 +3366,18 @@ class ChilledWaterSourceGroup(SourceGroup):
             self.pump_type,
         )
 
-        return water_group.to_idf_chilled_water_storage_object(ice_group)
+        return water_group.to_idf_chilled_water_storage_object(ice_group, source_temperatures=source_temperatures)
 
     def to_idf_direct_chilled_water_storage_object(self,
         storage:ChilledWaterStorage,
         chiller:Chiller,
         ) -> list[IdfObject]:
 
+        # KCS 31 25 10:2026, 2.12.1(2): direct or separate water circuits.
+        # EnergyPlus 26.2 I/O Reference, Cold Thermal Storage Objects:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-water-heaters.html#cold-thermal-storage-objects
+        # Retain the existing chiller-downstream layout and temperature offsets;
+        # these offsets are model assumptions, not prescribed reference values.
         charge_temperature = self.setpoint_temperature - 1
         storage_temperature = self.setpoint_temperature - 0.5
         tank_name = storage.idf_get_objname(self, 0)
@@ -2889,6 +3395,9 @@ class ChilledWaterSourceGroup(SourceGroup):
         ):
             tank[field] = None
 
+        # EnergyPlus 26.2 IDD, LoadProfile:Plant: specify zero thermal load
+        # and a nonzero peak flow; the fraction schedule requests circulation.
+        # Peak Flow Rate is not autosizable in this object.
         recirculation_name = f"{self.idf_loopname} StorageChargeRecirculation"
         recirculation_inlet = f"{recirculation_name} InletNode"
         recirculation_outlet = f"{recirculation_name} OutletNode"
@@ -2915,8 +3424,19 @@ class ChilledWaterSourceGroup(SourceGroup):
             and obj["Name"] == f"VSDPump_for_{self.idf_objname}")
         pump["Pump Control Type"] = "Intermittent"
 
-        # 0.35 L/s at 12 kW in the direct-water experiment.
-        charge_flow_rate = 0.00035 * chiller.capacity / 12000
+        # EnergyPlus 26.2 Engineering Reference, Autosizing Plant Connection Flow Rates:
+        # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/water-thermal-tanks-includes-water-heaters.html#autosizing-plant-connection-flow-rates
+        # Adapt its mixed-tank recovery formula (effectiveness = 1) to our
+        # existing 23:00-09:00 charging window, 4 K nominal storage temperature
+        # span, and charge stop tolerance of 0.1 K. The temperatures and hours
+        # are the existing internal model assumptions, not standard defaults.
+        recovery_time = 10 * Unit.HOUR2SEC
+        start_temperature = storage_temperature + 4
+        stop_temperature = storage_temperature + 0.1
+        charge_flow_rate = storage.volume / recovery_time * math.log(
+            (start_temperature - charge_temperature)
+            / (stop_temperature - charge_temperature)
+        )
         prefix = f"WaterTES_{self.name.encode('utf-8').hex()}"
         charge_schedule = f"{self.idf_loopname} StorageCharging"
         loop_setpoint = f"{self.idf_loopname} SetpointTemperature"
@@ -2954,7 +3474,7 @@ class ChilledWaterSourceGroup(SourceGroup):
                 f"{prefix}_Program",
                 f"SET {prefix}_ChargeFlow = 0",
                 f"SET {prefix}_LoopSetpoint = {self.setpoint_temperature:g}",
-                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({prefix}_TankTemperature > {storage_temperature + 0.1:g})",
+                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({prefix}_TankTemperature > {stop_temperature:g})",
                 f"  SET {prefix}_ChargeFlow = 1",
                 f"  SET {prefix}_LoopSetpoint = {charge_temperature:g}",
                 "ENDIF",
@@ -2965,10 +3485,10 @@ class ChilledWaterSourceGroup(SourceGroup):
             ]),
         ] + self.to_idf_storage_schedule_object(storage_temperature)
 
-    def to_idf_object(self) -> list[IdfObject]:
+    def to_idf_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
 
         if not self.storages:
-            return super().to_idf_object()
+            return super().to_idf_object(source_temperatures=source_temperatures)
 
         has_ice = any(isinstance(storage, IceStorage) for storage in self.storages)
         has_water = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
@@ -2978,24 +3498,25 @@ class ChilledWaterSourceGroup(SourceGroup):
 
         if has_ice:
             if has_water or any(not isinstance(system, Chiller) for system in self.systems):
-                return self.to_idf_mixed_storage_object()
-            return super().to_idf_object()
+                return self.to_idf_mixed_storage_object(source_temperatures=source_temperatures)
+            return super().to_idf_object(source_temperatures=source_temperatures)
 
+        # KCS 31 25 10:2026, 2.12.1 and 2.12.5:
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        # Direct water storage need not depend on compressor, condenser, or
+        # whether the capacity is specified. Keep this implementation's tested
+        # scope of one chiller, one tank, variable pump, and 6 C supply.
         if len(self.storages) == 1 and len(self.systems) == 1:
             storage = self.storages[0]
             chiller = self.systems[0]
             if (
                 isinstance(storage, ChilledWaterStorage)
                 and isinstance(chiller, Chiller)
-                and chiller.condenser_type == "water"
-                and chiller.compressor is CompressorType.TURBO
-                and chiller.capacity is not None
                 and self.pump_type == "variable"
                 and self.setpoint_temperature == 6
             ):
                 return self.to_idf_direct_chilled_water_storage_object(storage, chiller)
-        return self.to_idf_chilled_water_storage_object()
-
+        return self.to_idf_chilled_water_storage_object(source_temperatures=source_temperatures)
     
 
 class RefrigerantSourceGroup(SourceGroup):
@@ -3967,8 +4488,10 @@ class DXIndoorUnit(SupplySystem):
                 "Heating Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
                 "Heating Capacity Modifier Function of Flow Fraction Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaFlow",
             }),
-            IdfObject("Fan:ConstantVolume", {
+            IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 193–194.
+                "End-Use Subcategory": "EPS_DX_INDOOR",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -3986,13 +4509,16 @@ class DXIndoorUnit(SupplySystem):
                 "Terminal Unit Air Inlet Node Name": self.idf_get_airinletnodename(zone),
                 "Terminal Unit Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
                 "Cooling Supply Air Flow Rate"   : supply_flow,
-                "No Cooling Supply Air Flow Rate": supply_flow,
+                "No Cooling Supply Air Flow Rate": 0,
                 "Heating Supply Air Flow Rate"   : supply_flow,
-                "No Heating Supply Air Flow Rate": supply_flow,
+                "No Heating Supply Air Flow Rate": 0,
                 "Cooling Outdoor Air Flow Rate": 0,
                 "Heating Outdoor Air Flow Rate": 0,
                 "No Load Outdoor Air Flow Rate": 0,
-                "Supply Air Fan Operating Mode Schedule Name": "ALLON",
+                # E+ 26.2 I/O Reference, ZoneHVAC:TerminalUnit:VariableRefrigerantFlow.
+                # Schedule value 0 selects cycling fan operation (not fan lockout).
+                "Supply Air Fan Operating Mode Schedule Name": "ALLOFF",
+                "Supply Air Fan Object Type": "Fan:OnOff",
                 "Supply Air Fan Placement": "DrawThrough",
                 "Supply Air Fan Object Name": f"Fan_for_{self.idf_get_objname(zone)}",
                 "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
@@ -4102,6 +4628,8 @@ class FanCoilUnit(SupplySystem):
             ]),
             IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 193–194.
+                "End-Use Subcategory": "EPS_HEATING" if for_heating else "EPS_COOLING",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4134,7 +4662,8 @@ class FanCoilUnit(SupplySystem):
             IdfObject("ZoneHVAC:FourPipeFanCoil", {
                 "Name": self.idf_get_objname(zone),
                 "Availability Schedule Name": availability.name,
-                "Capacity Control Method": "ConstantFanVariableFlow",
+                # FCU has no outdoor-air supply; cycle the native OnOff fan with coil load.
+                "Capacity Control Method": "CyclingFan",
                 "Maximum Supply Air Flow Rate": "autosize",
                 "Maximum Outdoor Air Flow Rate": 0,
                 "Air Inlet Node Name": self.idf_get_airinletnodename(zone),
@@ -4548,6 +5077,8 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
             ]),
             IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
                 "Availability Schedule Name": fan_availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4832,7 +5363,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
                 "Motor In Airstream Fraction": 0,
                 "Air Inlet Node Name": f"{objname} MixedNode",
                 "Air Outlet Node Name": f"{objname} SupplyOutlet",
-                "End-Use Subcategory": "AHU primary air transport",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
             }),
             IdfObject("Branch", [
                 f"{objname} MainBranch", None,
@@ -4909,6 +5441,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
         if self.airflow_type == "constant":
             return [IdfObject("Fan:ConstantVolume", {
                 "Name": f"Fan_for_{name}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4921,6 +5455,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
         minimum_ratio = max(0.5, outdoor_airflow_rate / supply_airflow_rate)
         fields = {
             "Name": f"Fan_for_{name}",
+            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+            "End-Use Subcategory": "EPS_CIRCULATION",
             "Availability Schedule Name": availability.name,
             "Air Inlet Node Name": f"{name} HeatingCoil2Fan Air MiddleNode",
             "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
@@ -5525,6 +6061,8 @@ class DomesticHotWater:
     # EnergyPlus 26.2 WaterUse.cc (calcH2ODensity, ReportWaterUse):
     # density at InitConvTemp (5.05 °C) and Psychrometrics::CPHW, in kg/m3 and J/kgK.
     TARGET_TEMPERATURE = COLD_TEMPERATURE + HEAT_PER_LITER * Unit.HOUR2SEC / (999.898 * Unit.L2M3 * 4180)
+    TARGET_TEMPERATURE_SCHEDULE_NAME = "DHW Target Temperature"
+    COLDWATER_TEMPERATURE_SCHEDULE_NAME = "DHW Cold Temperature"
 
     def __init__(self,
         name    :str,
@@ -5573,18 +6111,35 @@ class DomesticHotWater:
         peak_flow = zone.profile.hotwater.max * zone.floor_area * self.fraction
         return peak_flow * Unit.L2M3 / Unit.HOUR2SEC
     
-    def to_idf_object(self, zone:Zone) -> list[IdfObject]:
-        # EnergyPlus Input Output Reference, WaterUse:Equipment and WaterUse:Connections.
+    def to_idf_object(self,
+        zone:Zone,
+        *,
+        coldwater_temperature:int|float|None=COLD_TEMPERATURE,
+        ) -> list[IdfObject]:
+        # EnergyPlus I/O Reference: WaterUse:Equipment and WaterUse:Connections.
+        # Blank cold-water schedule uses Site:WaterMainsTemperature (native EPW correlation).
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-water-systems.html
         # Stand-alone fixtures receive the target temperature in the demand run.
         name = self.idf_get_objname(zone)
+        coldwater_schedule_name = self.COLDWATER_TEMPERATURE_SCHEDULE_NAME if coldwater_temperature is not None else None
         objects = [
+            IdfObject("Schedule:Constant", [
+                self.TARGET_TEMPERATURE_SCHEDULE_NAME, ScheduleType.TEMPERATURE.idf_objname, self.TARGET_TEMPERATURE,
+            ]),
+        ]
+        if coldwater_temperature is not None:
+            objects.append(IdfObject("Schedule:Constant", [
+                coldwater_schedule_name, ScheduleType.TEMPERATURE.idf_objname, coldwater_temperature,
+            ]))
+
+        objects += [
             IdfObject("WaterUse:Equipment", {
                 "Name": name,
                 "Peak Flow Rate": self.idf_get_peak_flow_rate(zone),
                 "Flow Rate Fraction Schedule Name": zone.profile.hotwater.name,
-                "Target Temperature Schedule Name": "DHW Target Temperature",
-                "Hot Water Supply Temperature Schedule Name": "DHW Target Temperature" if self.source is None else None,
-                "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+                "Target Temperature Schedule Name": self.TARGET_TEMPERATURE_SCHEDULE_NAME,
+                "Hot Water Supply Temperature Schedule Name": self.TARGET_TEMPERATURE_SCHEDULE_NAME if self.source is None else None,
+                "Cold Water Supply Temperature Schedule Name": coldwater_schedule_name,
             }, ignore_default=True),
         ]
         if self.source is not None:
@@ -5593,7 +6148,7 @@ class DomesticHotWater:
                     "Name": f"{name} Connections",
                     "Inlet Node Name" : f"{name} InletNode",
                     "Outlet Node Name": f"{name} OutletNode",
-                    "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+                    "Cold Water Supply Temperature Schedule Name": coldwater_schedule_name,
                     "Water Use Equipment 1 Name": name,
                 }, ignore_default=True),
                 IdfObject("Branch", {
@@ -5615,7 +6170,12 @@ class DomesticHotWater:
         if self.source is None:
             return outputs
         outputs["HEAT"] = []
+        # Count solar heat in the shared loop total, without charging any fuel.
+        if self.source.collectors:
+            outputs["HEAT"].extend(["EMS", f"EPS_SOLAR_{self.source.name}_USED Energy"])
         for index, system in enumerate(self.source.systems):
+            if isinstance(system, SolarThermalCollector):
+                continue
             name = system.idf_get_objname(self.source, index)
             if isinstance(system, Boiler):
                 fuel = system.fuel.value

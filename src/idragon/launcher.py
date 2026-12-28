@@ -126,7 +126,7 @@ class EnergyPlusResult:
         
         match extension:
             case "csv":
-                reports = re.finditer(r"\nREPORT:,(?P<reportname>\w+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
+                reports = re.finditer(r"\nREPORT:,(?P<reportname>[^,\r\n]+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
                         
                 tbl=dict()
                 for report_match in reports:
@@ -136,6 +136,21 @@ class EnergyPlusResult:
                     df.index.name = "index"
                     tbl[report_match.group("reportname")] = df
                     
+                # Annual zone-level unmet hours and conditional temperatures.
+                report = re.search(
+                    r"(?ms)^REPORT:,EPS_UNMET_ANNUAL\nFOR:,Entire Facility\nCustom Annual Report\n\n(?P<body>,,.+?)\n,+\n",
+                    text,
+                )
+                if report is not None:
+                    df = pd.read_csv(StringIO(report.group("body")), usecols=range(1, 8), index_col=0, keep_default_na=False)
+                    df.index.name = "index"
+                    df.columns = [
+                        "heating_hours", "heating_temperature", "heating_setpoint",
+                        "cooling_hours", "cooling_temperature", "cooling_setpoint",
+                    ]
+                    tbl["EPS_UNMET_ANNUAL"] = df
+
+                
             case _:
                 pass
         

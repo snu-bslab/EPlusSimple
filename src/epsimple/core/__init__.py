@@ -4,6 +4,7 @@
 # ---------------------------------------------------------------------------- #
 
 from .construction import (
+    MaterialType            ,
     Material                ,
     SurfaceConstruction     ,
     OpenConstruction        ,
@@ -46,6 +47,8 @@ from .hvac import (
     GroundSourceHeatPump,
     Chiller             ,
     AbsorptionChiller   ,
+    AbsorptionChillerHeater,
+    SolarThermalCollector,
     DistrictHeating     ,
     DistrictCooling     ,
     Boiler              ,
@@ -58,6 +61,14 @@ from .hvac import (
     WindTurbineSystem    ,
     FuelCellSystem       ,
     ElectricStorageSystem,
+)
+from .lighting import (
+    LightingSystem   ,
+    LightingDensity  ,
+    Luminaire        ,
+    DaylightingSystem,
+    Prism            ,
+    LightDuct        ,
 )
 from .shape import (
     Surface  ,

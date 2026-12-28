@@ -175,6 +175,8 @@ class AUTOID_PREFIX(str, Enum):
     ELECTRIC_STORAGE = "ESTR"
     FUEL_CELL        = "FLCL"
     
+    # lighting
+    LIGHTING_SYSTEM = "LGHT"
     # shape
     SURFACE      = "SURF"
     FENESTRATION = "FNST"

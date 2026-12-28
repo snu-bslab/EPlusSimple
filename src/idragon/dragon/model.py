@@ -7,6 +7,7 @@
 from __future__ import annotations
 from enum   import Enum
 from typing import Literal
+import warnings
 
 # third-party modules
 
@@ -33,7 +34,9 @@ from .shape import (
 )
 from .hvac import (   
     ChilledWaterSourceGroup,
-    HotWaterSourceGroup,    
+    HotWaterSourceGroup,
+    WaterSourceHeatPump,
+    GroundSourceHeatPump,
     DomesticHotWater  ,
     DemandBranchAppender,
     FanCoilUnit       ,
@@ -49,11 +52,12 @@ from .profile import (
     ScheduleType,
     Profile     ,
 )
+from .weather import (
+    EnergyPlusWeather,
+)
 from ..constants import (
     THERMAL
 )
-
-
 
 # ---------------------------------------------------------------------------- #
 #                                    CLASSES                                   #
@@ -125,6 +129,10 @@ class EnergyModel:
         idf["RunPeriod"].append(["Year-Round", 1, 1, Setting.DEFAULT_YEAR, 12, 31, Setting.DEFAULT_YEAR])
         idf["GlobalGeometryRules"][0] =IdfObject("GlobalGeometryRules", ["UpperLeftCorner", "CounterClockwise", "Relative"])
         
+        # EnergyPlus 26.2 HVACSystemRootFindingAlgorithm:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-simulation-parameters.html
+        idf["HVACSystemRootFindingAlgorithm"].append(["RegulaFalsiThenBisection", 5])
+        
         # global objects
         for schedule_type in ScheduleType:
             idf.append(schedule_type.to_idf_object())
@@ -146,6 +154,19 @@ class EnergyModel:
             "EndUseEnergyConsumptionGasolineMonthly"   ,
             "EndUseEnergyConsumptionOtherFuelsMonthly" ,
         ])
+        
+        # Occupied unmet hours and mean temperatures during those hours.
+        idf["OutputControl:ReportingTolerances"].append([0.5, 0.5])
+
+        table = ["EPS_UNMET_ANNUAL", None, None]
+        for mode in ("Heating", "Cooling"):
+            table += [
+                f"Zone {mode} Setpoint Not Met While Occupied Time", "HoursNonZero", 6,
+                "Zone Mean Air Temperature", "SumOrAverageDuringHoursShown", 6,
+                f"Zone Thermostat {mode} Setpoint Temperature", "SumOrAverageDuringHoursShown", 6,
+            ]
+        idf["Output:Table:Annual"].append(table)
+
         
         idf["Output:Table:Monthly"].append([
             "ElectricityBalanceMonthly",
@@ -296,18 +317,20 @@ class EnergyModel:
 
         idf["Output:Table:Monthly"].append(table)
     
-    def add_hotwater_system(self, idf:IDF, mode:str, created_sources:set) -> None:
+    def add_hotwater_system(self,
+        idf:IDF,
+        mode:str,
+        created_sources:set,
+        *,
+        coldwater_temperature:int|float|None=DomesticHotWater.COLD_TEMPERATURE,
+        source_temperatures:dict|None=None,
+        ) -> None:
         zones = [
             zone for zone in self.zone
             if zone.profile.hotwater is not None and zone.profile.hotwater.max > 0 and zone.floor_area > 0
         ]
         if not zones or (mode == "use" and not self.hotwater):
             return
-        for name, temperature in (
-            ("DHW Cold Temperature", DomesticHotWater.COLD_TEMPERATURE),
-            ("DHW Target Temperature", DomesticHotWater.TARGET_TEMPERATURE),
-        ):
-            idf["Schedule:Constant"].append([name, ScheduleType.TEMPERATURE.idf_objname, temperature])
         if mode == "demand":
             systems = [DomesticHotWater("DHW")]
         else:
@@ -322,10 +345,10 @@ class EnergyModel:
             if source is not None and source not in created_sources:
                 # Size the dedicated pump and loop for all fixtures, even with parallel sources.
                 flow = sum(system.idf_get_peak_flow_rate(zone) for zone in zones)
-                idf.append(*source.to_idf_object(dhw_design_flow=flow))
+                idf.append(*source.to_idf_object(dhw_design_flow=flow, source_temperatures=source_temperatures))
                 created_sources.add(source)
             for zone in zones:
-                idf.append(*system.to_idf_object(zone))
+                idf.append(*system.to_idf_object(zone, coldwater_temperature=coldwater_temperature))
                 if source is not None:
                     DemandBranchAppender(system, zone).run(idf)
             table = [f"EPS_{system.name}_MONTHLY", 6]
@@ -340,7 +363,7 @@ class EnergyModel:
         systems:list[FuelCell],
         ) -> None:
         
-        if not systems or not self.hotwater or "DHW Cold Temperature" not in idf["Schedule:Constant"].names:
+        if not systems or not self.hotwater or DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME not in idf["Schedule:Constant"].names:
             return
         
         zones = [
@@ -352,20 +375,31 @@ class EnergyModel:
         
         # Equivalent DHW preheat: no thermal storage or distribution loss.
         # E+ 26.2: WaterUse.cc and MicroturbineElectricGenerator.cc.
-        cold = DomesticHotWater.COLD_TEMPERATURE
-        delta = DomesticHotWater.TARGET_TEMPERATURE - cold
+        # Site:WaterMainsTemperature uses 10°C by default or the native EPW correlation.
+        # EnergyPlus 26.2 I/O Reference, Site Mains Water Temperature:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-location-climate-weather-file-access.html#site-mains-water-temperature-c
+        cpv = DomesticHotWater.HEAT_PER_LITER * 3600000 / (
+            DomesticHotWater.TARGET_TEMPERATURE - DomesticHotWater.COLD_TEMPERATURE
+        )
+        idf["EnergyManagementSystem:Sensor"].append([
+            "DHWMains", "Environment", "Site Mains Water Temperature",
+        ])
         fixture = DomesticHotWater("DHW")
         flows = {}
         for zone in zones:
             name = zone.profile.hotwater.name
             flows[name] = flows.get(name, 0) + fixture.idf_get_peak_flow_rate(zone)
         
-        lines = ["SET QDHW = 0", "SET QAvailable = 0"]
+        lines = [
+            f"SET DeltaT = @Max 0 ({DomesticHotWater.TARGET_TEMPERATURE} - DHWMains)",
+            "SET QDHW = 0",
+            "SET QAvailable = 0",
+        ]
         for index, (name, flow) in enumerate(flows.items(), start=1):
             sensor = f"DHWDraw{index}"
             idf["EnergyManagementSystem:Sensor"].append([sensor, name, "Schedule Value"])
-            # W at target temperature; flow in m3/s, 40 Wh/L.
-            lines.append(f"SET QDHW = QDHW + {sensor} * {flow * DomesticHotWater.HEAT_PER_LITER * 3600000}")
+            # Heat demand [W] = draw flow [m3/s] * volumetric heat capacity [J/m3-K] * actual delta T [K].
+            lines.append(f"SET QDHW = QDHW + {sensor} * {flow * cpv} * DeltaT")
         
         for index, system in enumerate(systems, start=1):
             sensor = f"DHWFC{index}"
@@ -375,18 +409,19 @@ class EnergyModel:
             lines.append(f"SET QAvailable = QAvailable + {sensor} * {system.heat_recovery_efficiency / system.electric_efficiency}")
         
         idf["EnergyManagementSystem:Sensor"].append([
-            "DHWColdPrevious", "DHW Cold Temperature", "Schedule Value",
+            "DHWColdPrevious", DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME, "Schedule Value",
         ])
         idf["EnergyManagementSystem:Actuator"].append([
-            "DHWColdAct", "DHW Cold Temperature", "Schedule:Constant", "Schedule Value",
+            "DHWColdAct", DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME, "Schedule:Constant", "Schedule Value",
         ])
         report_lines = lines.copy()
+        # Use current recovery only. No storage transfers heat between draws.
         lines += [
             "IF QDHW > 0",
             "SET QRecovery = @Min QDHW QAvailable",
-            f"SET DHWColdAct = 0.5 * DHWColdPrevious + 0.5 * ({cold} + QRecovery / QDHW * {delta})",
+            "SET DHWColdAct = DHWMains + QRecovery / QDHW * DeltaT",
             "ELSE",
-            f"SET DHWColdAct = {cold}",
+            "SET DHWColdAct = DHWMains",
             "ENDIF",
         ]
         idf["EnergyManagementSystem:Program"].append(["DHWPreheat", *lines])
@@ -395,7 +430,10 @@ class EnergyModel:
         ])
         
         report_lines += [
-            f"SET QApplied = QDHW * (DHWColdPrevious - {cold}) / {delta}",
+            "SET QApplied = 0",
+            "IF DeltaT > 0",
+            "SET QApplied = QDHW * (DHWColdPrevious - DHWMains) / DeltaT",
+            "ENDIF",
             "SET QRequested = @Min QDHW QAvailable",
             "SET EApplied = QApplied * SystemTimeStep * 3600",
             "SET EOver = (@Max 0 (QApplied - QRequested)) * SystemTimeStep * 3600",
@@ -416,7 +454,7 @@ class EnergyModel:
             idf["Meter:Custom"].append([meter, "Generic", "EMS", output])
             table.extend([meter, "SumOrAverage"])
         idf["Output:Table:Monthly"].append(table)
-    
+
     @staticmethod
     def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
         
@@ -489,7 +527,277 @@ class EnergyModel:
             meter,
             "SumOrAverage",
         ])
-    
+
+    def add_auxiliary_outputs(self, idf:IDF) -> None:
+        """Report fan/pump electricity by the end use each device serves."""
+
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240:
+        # AHU/ERV fans belong to ventilation; HVAC and DHW auxiliaries follow their load.
+        # https://www.codil.or.kr/filebank/original/RK/OTKCRK180189/OTKCRK180189.pdf
+        # EnergyPlus 26.2 I/O Reference: Meter:Custom, EMS Sensor and OutputVariable.
+        # Custom meters classify existing electricity, not additional Facility consumption.
+        pumps = {
+            obj["Name"]: obj
+            for kind in ("Pump:VariableSpeed", "Pump:ConstantSpeed", "Pump:VariableSpeed:Condensate")
+            for obj in idf[kind]
+        }
+        fans = {
+            obj["Name"]: obj
+            for kind in ("Fan:OnOff", "Fan:ConstantVolume", "Fan:SystemModel")
+            for obj in idf[kind]
+        }
+        table = ["EPS_AUXILIARY_MONTHLY", 6]
+        fields = {use: [] for use in ("HEATING", "COOLING", "HOTWATER", "CIRCULATION")}
+
+        def add_meter(report, name, pairs):
+            if pairs:
+                idf["Meter:Custom"].append([name, "Generic", *pairs])
+                report.extend([name, "SumOrAverage"])
+
+        def add_split_table(prefix, outputs):
+            report = [f"{prefix}_MONTHLY", 6]
+            for use, pairs in outputs.items():
+                add_meter(report, f"{prefix}_{use}", pairs)
+            idf["Output:Table:Monthly"].append(report)
+
+        def add_split(prefix, power_sensors, heating_sensors, other_sensors, other_use, report_load=False):
+            # Allocate actual system-timestep electric energy by coil rate (DX)
+            # or branch mass flow (shared heating/DHW plant).
+            # Report idle energy separately so the GRR can allocate it without loss.
+            def add_sensors(label, sensors):
+                names = []
+                for index, (key, variable) in enumerate(sensors, start=1):
+                    name = f"{prefix}_{label}{index}"
+                    idf["EnergyManagementSystem:Sensor"].append([name, key, variable])
+                    names.append(name)
+                # Keep Erl lines short even with hundreds of demand branches.
+                lines = [f"SET {label} = 0"]
+                for start in range(0, len(names), 8):
+                    group = " + ".join(names[start:start + 8])
+                    lines.append(f"SET {label} = {label} + {group}")
+                return lines
+
+            sensor_lines = (
+                add_sensors("P", power_sensors)
+                + add_sensors("H", heating_sensors)
+                + add_sensors("O", other_sensors)
+            )
+            program = f"{prefix}_Report"
+            idf["EnergyManagementSystem:Program"].append([
+                program,
+                *sensor_lines,
+                "SET H = @Max 0 H",
+                "SET O = @Max 0 O",
+                "SET E = P * SystemTimeStep * 3600",
+                *([
+                    "SET ELoadHeat = H * SystemTimeStep * 3600",
+                    "SET ELoadOther = O * SystemTimeStep * 3600",
+                ] if report_load else []),
+                "SET EHeat = 0",
+                "SET EOther = 0",
+                "SET EIdle = 0",
+                "IF H + O > 0",
+                "SET EHeat = E * H / (H + O)",
+                "SET EOther = E - EHeat",
+                "ELSE",
+                "SET EIdle = E",
+                "ENDIF",
+            ])
+            idf["EnergyManagementSystem:ProgramCallingManager"].append([
+                f"{program}_Manager", "EndOfSystemTimestepBeforeHVACReporting", program,
+            ])
+            outputs = {}
+            variables = [("HEATING", "EHeat"), (other_use, "EOther"), ("IDLE", "EIdle")]
+            if report_load:
+                variables += [("LOAD_HEATING", "ELoadHeat"), (f"LOAD_{other_use}", "ELoadOther")]
+            for use, variable in variables:
+                output = f"{prefix}_{use} Energy"
+                idf["EnergyManagementSystem:OutputVariable"].append([
+                    output, variable, "Summed", "SystemTimestep", program, "J",
+                ])
+                outputs[use] = ["EMS", output]
+            return outputs
+
+        # DHW pumps: inspect actual demand branches after DHW is appended.
+        # The source-side pump of a water/ground HP follows the same load-side split.
+        for index, source in enumerate(self.hotwater, start=1):
+            if source.idf_loopname not in idf["PlantLoop"].names:
+                continue
+
+            branches = idf["BranchList"][source.idf_demandbranchlistname]
+            heating_nodes = []
+            hotwater_nodes = []
+            for key, name in branches.items():
+                if not key.startswith("Branch ") or not name:
+                    continue
+                branch = idf["Branch"][name]
+                kind = branch["Component 1 Object Type"]
+                node = branch["Component 1 Inlet Node Name"]
+                if kind == "WaterUse:Connections":
+                    hotwater_nodes.append(node)
+                elif not kind.startswith(("Pipe:", "Pump:")):
+                    heating_nodes.append(node)
+            if not hotwater_nodes:
+                continue
+
+            names = [
+                f"VSDPump_for_{source.idf_objname}",
+                f"ConstantPump_for_{source.idf_objname}",
+                *[
+                    f"VSDPump_for_SourceLoop_for_{system.idf_get_objname(source, i)}"
+                    for i, system in enumerate(source.systems)
+                ],
+            ]
+            names = [name for name in names if name in pumps]
+            if not heating_nodes:
+                for name in names:
+                    pumps[name]["End-Use Subcategory"] = "EPS_HOTWATER"
+            elif names:
+                for name in names:
+                    pumps[name]["End-Use Subcategory"] = "EPS_SHARED_HOTWATER"
+                prefix = f"EPS_AUX_SHARED_{index}"
+                outputs = add_split(
+                    prefix,
+                    [(name, "Pump Electricity Rate") for name in names],
+                    [(node, "System Node Mass Flow Rate") for node in heating_nodes],
+                    [(node, "System Node Mass Flow Rate") for node in hotwater_nodes],
+                    "HOTWATER",
+                )
+                add_split_table(prefix, outputs)
+
+        # VRF/DX indoor fans: cooling/heating mode is determined by actual coil load.
+        # Their fan mode is cycling, so EIdle should be negligible.
+        index = 0
+        batch = 0
+        dx_outputs = {"HEATING": [], "COOLING": [], "IDLE": []}
+        for terminal in idf["ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"]:
+            fan = terminal["Supply Air Fan Object Name"]
+            if fans[fan]["End-Use Subcategory"] != "EPS_DX_INDOOR":
+                continue
+            index += 1
+            outputs = add_split(
+                f"EPS_DX_{index}",
+                [(fan, "Fan Electricity Rate")],
+                [(terminal["Heating Coil Object Name"], "Heating Coil Heating Rate")],
+                [(terminal["Cooling Coil Object Name"], "Cooling Coil Total Cooling Rate")],
+                "COOLING",
+            )
+            for use, pairs in outputs.items():
+                dx_outputs[use].extend(pairs)
+            # Existing IDD hotfix supports 1200 key/variable pairs per custom meter.
+            if index % 1000 == 0:
+                batch += 1
+                add_split_table(f"EPS_AUX_DX_{batch}", dx_outputs)
+                dx_outputs = {"HEATING": [], "COOLING": [], "IDLE": []}
+        if any(dx_outputs.values()):
+            add_split_table(f"EPS_AUX_DX_{batch + 1}", dx_outputs)
+
+        # EP 26.2 HVACVariableRefrigerantFlow.cc registers crankcase heater
+        # electricity under Cooling even during heating. Separate it by VRF
+        # outdoor unit actual mode; retain idle as its own metered quantity.
+        for index, outdoor in enumerate(idf["AirConditioner:VariableRefrigerantFlow"], start=1):
+            name = outdoor["Heat Pump Name"]
+            prefix = f"EPS_CRANKCASE_{index}"
+            outputs = add_split(
+                prefix,
+                [(name, "VRF Heat Pump Crankcase Heater Electricity Rate")],
+                [(name, "VRF Heat Pump Total Heating Rate")],
+                [(name, "VRF Heat Pump Total Cooling Rate")],
+                "COOLING",
+                report_load=True,
+            )
+            add_split_table(prefix, outputs)
+
+        # Remaining fans/pumps have an explicit fixed end use set in their builders.
+        for objects, enduse in ((fans, "Fans"), (pumps, "Pumps")):
+            categories = {obj["End-Use Subcategory"] for obj in objects.values()}
+            for category in categories:
+                if category in ("EPS_DX_INDOOR", "EPS_SHARED_HOTWATER"):
+                    continue
+                use = category.removeprefix("EPS_")
+                # Native subcategory meter aggregates all objects of this category.
+                fields[use].extend([None, f"{category}:{enduse}:Electricity"])
+
+        # The present ERV representation is ZoneVentilation:DesignFlowRate.
+        # Its fan electricity is reported by zone, not by ventilation object name.
+        for zone in {
+            obj["Zone or ZoneList or Space or SpaceList Name"]
+            for obj in idf["ZoneVentilation:DesignFlowRate"]
+            if obj["Ventilation Type"] != "Natural"
+        }:
+            fields["CIRCULATION"].extend([zone, "Zone Ventilation Fan Electricity Energy"])
+
+        for use, pairs in fields.items():
+            add_meter(table, f"EPS_AUX_{use}", pairs)
+
+        if len(table) > 2:
+            idf["Output:Table:Monthly"].append(table)
+
+    def add_iso_ground_boundary(self, idf:IDF, weather:EnergyPlusWeather) -> None:
+
+        ground_geometry = weather.get_iso_ground_geometry(self.zone)
+        if ground_geometry is None:
+            if any(srf["Outside Boundary Condition"] == "Ground" for srf in idf["BuildingSurface:Detailed"]):
+                warnings.warn("ISO 13370 slab-on-ground: unsupported or unavailable ground geometry; existing ground boundary retained.")
+            return
+
+        monthly_indoor_temperatures = weather.get_iso_ground_indoor_temperatures(self.zone)
+
+        soil_name = "EPS_ISO13370_SOIL"
+        if soil_name in idf["Material"].names:
+            return  # already applied to this IDF
+
+        for surface in idf["BuildingSurface:Detailed"]:
+            if surface["Surface Type"] != "Floor" or surface["Outside Boundary Condition"] != "Ground":
+                continue
+
+            construction = idf["Construction"][surface["Construction Name"]]
+            layers = []
+            resistance = 0
+            for field in ["Outside Layer"] + [f"Layer {i}" for i in range(2,11)]:
+                layer = construction[field]
+                if not layer:
+                    break
+                if layer in idf["Material"].names:
+                    material = idf["Material"][layer]
+                    resistance += material["Thickness"] / material["Conductivity"]
+                elif layer in idf["Material:NoMass"].names:
+                    resistance += idf["Material:NoMass"][layer]["Thermal Resistance"]
+                elif layer in idf["Material:AirGap"].names:
+                    resistance += idf["Material:AirGap"][layer]["Thermal Resistance"]
+                else:
+                    break
+                layers.append(layer)
+            else:
+                warnings.warn(f"ISO 13370 skipped {surface['Name']}: construction layer count exceeds IDF limit.")
+                continue
+            if not layers or layer or len(layers) > 8:
+                warnings.warn(f"ISO 13370 skipped {surface['Name']}: unsupported floor construction.")
+                continue
+
+            objects = weather.to_idf_ground_boundary_object(
+                surface["Name"], ground_geometry, resistance, monthly_indoor_temperatures,
+            )
+            if not objects:
+                continue
+            soil, virtual, _, boundary = objects
+            idf.append(*objects)
+
+            # Constructions are already generated per surface. Keep every original layer.
+            for index, layer in enumerate([virtual["Name"],soil["Name"]] + layers):
+                construction["Outside Layer" if index == 0 else f"Layer {index+1}"] = layer
+
+            # Radiant floors already have a postprocessor-created internal heat source.
+            # Shift source and sensor locations to retain their actual physical position.
+            for internal_source in idf["ConstructionProperty:InternalHeatSource"]:
+                if internal_source["Construction Name"] == construction["Name"]:
+                    internal_source["Thermal Source Present After Layer Number"] += 2
+                    internal_source["Temperature Calculation Requested After Layer Number"] += 2
+
+            surface["Outside Boundary Condition"] = "OtherSideCoefficients"
+            surface["Outside Boundary Condition Object"] = boundary["Name"]
+
     @staticmethod
     def add_supply_system(
         idf   :IDF,
@@ -524,13 +832,27 @@ class EnergyModel:
                 names[schedule.name] = None
         return tuple(names)
         
-    def to_idf(self, mode: Literal["use","demand"]="use") -> IDF:
+    def to_idf(self,
+        mode:Literal["use","demand"]="use",
+        *,
+        weather:EnergyPlusWeather|None=None,
+        ) -> IDF:
         
         from ..idd_capacity_hotfix import ensure_installed, check_idf
         ensure_installed() 
         
         # create default objects
         idf = EnergyModel.create_default_idf()
+        if weather is not None:
+            # E+ 26.2 Site:WaterMainsTemperature, CorrelationFromWeatherFile.
+            # Christensen–Burch correlation, Hendron et al. (2004).
+            # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/water-systems.html
+            idf["Site:WaterMainsTemperature"].append(["CorrelationFromWeatherFile"])
+
+        source_temperatures = {} if weather is None else {
+            WaterSourceHeatPump: weather.get_water_source_temperatures(),
+            GroundSourceHeatPump: weather.get_ground_source_temperatures(),
+        }
         
         # building
         idf["building"].append({
@@ -577,7 +899,11 @@ class EnergyModel:
                     if source in created_sources:
                         continue
                     
-                    source_objects = source.to_idf_object()
+                    source_objects = (
+                        source.to_idf_object(source_temperatures=source_temperatures)
+                        if isinstance(source, (HotWaterSourceGroup, ChilledWaterSourceGroup))
+                        else source.to_idf_object()
+                    )
                     if isinstance(source, ChilledWaterSourceGroup):
                         source_objects += source.to_idf_ice_pump_control_object(
                             source_objects, self.idf_get_ice_pump_availabilities(source),
@@ -601,7 +927,13 @@ class EnergyModel:
 
             EnergyModel.add_demand_outputs(idf, demand_names)
         
-        self.add_hotwater_system(idf, mode, created_sources)
+        has_fuel_cell = mode == "use" and any(isinstance(system, FuelCell) for system in self.generators)
+        coldwater_temperature = DomesticHotWater.COLD_TEMPERATURE if weather is None or has_fuel_cell else None
+        self.add_hotwater_system(
+            idf, mode, created_sources,
+            coldwater_temperature=coldwater_temperature,
+            source_temperatures=source_temperatures,
+        )
         
         # unconditioned zones
         if len(self.unconditioned_zones) > 0:
@@ -665,9 +997,14 @@ class EnergyModel:
 
             EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
             self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
+            self.add_auxiliary_outputs(idf)
 
+        # ISO 13370:2017 Annex F, apply after radiant floor layers and source location.
+        if weather is not None:
+            self.add_iso_ground_boundary(idf, weather)
         check_idf(idf)
         return idf
+
     
     def run(
         self,
@@ -677,13 +1014,8 @@ class EnergyModel:
         ep_dir: str | None = None,
         verbose: bool = True,
     ) -> EnergyPlusResult:
-        return self.to_idf(mode=mode).run(
+        return self.to_idf(mode=mode, weather=EnergyPlusWeather(weather)).run(
             weather,
             ep_dir=ep_dir,
             verbose=verbose,
         )
-    
-    
-    
-    
-    
