@@ -806,16 +806,21 @@ class CompressorType(str, Enum):
         index:int=0,
         ) -> list[IdfObject]:
         
+        # EnergyPlus v26.2.0, datasets/Chillers.idf (Chiller:Electric:EIR).
+        # The following are the original reference curve coefficients and domains;
+        # Chiller.to_idf_main_object normalizes their outputs at its rating point.
         match self.value:
             case "turbo"        : return [
+                # DOE-2 Centrifugal/5.50COP
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L11168-L11246
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.257183345, 0.038794102, -0.00021648, 0.046738887, -0.000940235, -0.000342491,
+                    0.257896, 0.0389016, -0.00021708, 0.0468684, -0.00094284, -0.00034344,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.933678591, -0.058199196, 0.00449937, 0.002429466, 0.000485893, -0.001214733,
+                    0.933884, -0.058212, 0.00450036, 0.00243, 0.000486, -0.001215,
                     5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
@@ -826,40 +831,45 @@ class CompressorType(str, Enum):
             ]
             
             case "screw"        : return [
+                # ElectricEIRChiller York YS 781kW/5.42COP/Valve (screw, slide valve)
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L12065-L12145
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.907133913, 0.029260566, -0.00036511, -0.000971992, -0.0000906018, 0.000252984,
-                    0, 10, 0, 50,
+                    1.002148, 0.03300191, 0.000374167, -0.005925358, -0.00002599267, -0.0002172126,
+                    4.44, 8.89, 15.56, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.392011698, -0.024908656, -0.001031643, 0.01429376, 0.000406631, -0.000765035,
-                    0, 20, 0, 50,
+                    0.4475957, -0.01054652, 0.000712687, 0.01158632, 0.000515151, -0.0009831355,
+                    4.44, 8.89, 15.56, 35,
                 ]),
-                IdfObject("Curve:Bicubic", [
+                IdfObject("Curve:Quadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
-                    0.044612112, 0.023594163, 0.0000619872, -0.353684198, 1.797965254, -0.0272333223, 0, -0.467387755, 0, 0,
-                    14.56, 34.97, 0.18, 1.03,
+                    0.2519108, 0.2756914, 0.4725826,
+                    0.09, 1.01,
                 ]),
             ]
             
             case "reciprocating": return [
+                # DOE-2 Reciprocating/3.67COP
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/Chillers.idf#L11330-L11408
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCapaTemp",
-                    0.9441897, 0.03371079, 0.00009756685, -0.003220573, -0.00004917369, -0.0001775717,
-                    5.56, 10, 23.89, 35,
+                    0.507883, 0.145228, -0.00625644, -0.0011178, -0.0001296, -0.00028188,
+                    5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Biquadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPTemp",
-                    0.727387, -0.01189276, 0.0005411677, 0.001879294, 0.0004734664, -0.000711485,
-                    5.56, 10, 23.89, 35,
+                    1.03076, -0.103536, 0.00710208, 0.0093186, 0.00031752, -0.00104328,
+                    5, 10, 24, 35,
                 ]),
                 IdfObject("Curve:Quadratic", [
                     f"Curve_for_{chiller.idf_get_objname(group, index)}:CoolingCOPPLR",
-                    0.04146742, 0.6543795, 0.3044125,
-                    0.25, 1.01,
+                    0.088065, 1.137742, -0.225806,
+                    0, 1,
                 ]),
             ]
+            
     
 class Chiller(SourceSystem):
     
@@ -904,6 +914,8 @@ class Chiller(SourceSystem):
     
     def to_idf_air_curve_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
+        # ElectricEIRChiller Trane CGAM60 199kW/3.02COP (air-cooled scroll; common air-cooled shape)
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/datasets/AirCooledChiller.idf#L4524-L4615
         name = self.idf_get_objname(group, index)
 
         return [
@@ -927,6 +939,39 @@ class Chiller(SourceSystem):
                 0.25, 1,
             ], ignore_default=True),
         ]
+
+    @staticmethod
+    def normalize_idf_curve_object(
+        curve:IdfObject,
+        x:int|float,
+        y:int|float|None=None,
+        ) -> None:
+
+        # Electric:EIR requires temperature modifiers at rated temperatures
+        # and the EIRFPLR modifier at PLR=1 to equal 1.0.
+        # F_normalized(x,y) = F_original(x,y) / F_original(x_ref,y_ref).
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/ChillerElectricEIR.cc#L654-L684
+        terms = {
+            "Coefficient1 Constant": 1,
+            "Coefficient2 x": x,
+            "Coefficient3 x**2": x**2,
+        }
+        if y is not None:
+            terms.update({
+                "Coefficient4 y": y,
+                "Coefficient5 y**2": y**2,
+                "Coefficient6 x*y": x*y,
+            })
+
+        reference_value = sum(curve[key] * term for key, term in terms.items())
+        if reference_value <= 0:
+            raise ValueError(f"Invalid reference value of chiller curve {curve['Name']}.")
+
+        for key in terms:
+            curve[key] /= reference_value
+        for key in ("Minimum Curve Output", "Maximum Curve Output"):
+            if curve[key] is not None:
+                curve[key] /= reference_value
 
     def to_idf_ice_curve_control_object(self,
         group:ChilledWaterSourceGroup,
@@ -987,6 +1032,11 @@ class Chiller(SourceSystem):
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
+        # Common Electric:EIR rating conditions (water: DOE-2; air: Trane CGAM60).
+        # Reference temperatures are rating points, not actual loop setpoints.
+        reference_chilled_water_temperature = 6.67
+        reference_condenser_temperature = 35 if self.condenser_type == "air" else 29.4
+
         ice_storage = isinstance(group, ChilledWaterSourceGroup) and any(
             isinstance(storage, IceStorage) for storage in group.storages
         )
@@ -995,6 +1045,10 @@ class Chiller(SourceSystem):
             if self.condenser_type == "air"
             else self.compressor.to_idf_curve_object(self, group, index)
         )
+        for curve in curve_obj[:2]:
+            self.normalize_idf_curve_object(curve, reference_chilled_water_temperature, reference_condenser_temperature)
+        self.normalize_idf_curve_object(curve_obj[2], 1)
+
         if ice_storage:
             curve_obj += self.to_idf_ice_curve_control_object(group, index, curve_obj[:2])
 
@@ -1003,8 +1057,6 @@ class Chiller(SourceSystem):
         if self.condenser_type == "air":
             component_obj = []
             condenser_properties = {
-                "Reference Leaving Chilled Water Temperature": 6.67,
-                "Reference Entering Condenser Fluid Temperature": 35,
                 "Minimum Part Load Ratio": 0.15,
                 "Maximum Part Load Ratio": 1,
                 "Optimum Part Load Ratio": 1,
@@ -1018,7 +1070,17 @@ class Chiller(SourceSystem):
             }
         else:
             component_obj = self.coolingtower.to_idf_object(self, group, index)
+            # Minimum/maximum PLR and unloading from the same DOE-2/York curve sets.
+            minimum_plr, maximum_plr, minimum_unloading = {
+                CompressorType.TURBO:         (0.10, 1.00, 0.20),
+                CompressorType.SCREW:         (0.09, 1.01, 0.09),
+                CompressorType.RECIPROCATING: (0.10, 1.00, 0.20),
+            }[self.compressor]
             condenser_properties = {
+                "Minimum Part Load Ratio": minimum_plr,
+                "Maximum Part Load Ratio": maximum_plr,
+                "Optimum Part Load Ratio": 1,
+                "Minimum Unloading Ratio": minimum_unloading,
                 "Condenser Inlet Node Name" : f"{self.idf_get_objname(group, index)} Condenser InletNode" ,
                 "Condenser Outlet Node Name": f"{self.idf_get_objname(group, index)} Condenser OutletNode",
                 "Condenser Type": "WaterCooled",
@@ -1029,6 +1091,8 @@ class Chiller(SourceSystem):
             "Sizing Factor": group.sizing_factor(index),
             "Reference Capacity": self.capacity if self.capacity is not None else "autosize",
             "Reference COP"     : self.cop,
+            "Reference Leaving Chilled Water Temperature": reference_chilled_water_temperature,
+            "Reference Entering Condenser Fluid Temperature": reference_condenser_temperature,
             "Reference Chilled Water Flow Rate"  : "autosize",
             "Reference Condenser Fluid Flow Rate": "autosize",
             "Cooling Capacity Function of Temperature Curve Name"                          : f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCapaTemp",
@@ -1041,6 +1105,7 @@ class Chiller(SourceSystem):
         }, ignore_default=True))
 
         return curve_obj + component_obj
+
 
 class CoolingTower(ABC):
     
