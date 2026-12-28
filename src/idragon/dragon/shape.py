@@ -27,6 +27,7 @@ from .construction import (
 )
 from .profile import (
     Schedule,
+    ScheduleType,
 )
 from .hvac import (
     SupplySystem,
@@ -835,31 +836,43 @@ class Zone:
             ]))
             
         # ventilation
-        if self.profile.occupant is not None:
-            
+        occupant = self.profile.occupant
+        if isinstance(occupant, Schedule) and occupant.max > 0:
+
+            # EnergyPlus I/O Reference, ZoneVentilation:DesignFlowRate:
+            # Flow/Person uses design occupancy; Schedule Name scales the design flow.
+            # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-airflow.html
+            outdoor_air_fraction = (occupant / occupant.max).astype(ScheduleType.FRACTION)
+            outdoor_air_fraction.name = f"ZoneVent_for_{self.name}_OutdoorAirFraction"
+            load_objs.append(outdoor_air_fraction.to_idf_object())
+
             BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
-            
-            if self.ventilation is None:
-                load_objs.append(IdfObject("ZoneVentilation:DesignFlowRate",{
-                    "Name": f"NaturalVentilation:{self.name}",
-                    "Zone or ZoneList or Space or SpaceList Name": f"{self.name}",
-                    "Design Flow Rate Calculation Method": "Flow/Person",
-                    "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
-                }, ignore_default=False))
-            
-            else:
-                
-                overall_efficiency = (self.ventilation.heating_efficiency+self.ventilation.cooling_efficiency)/2
-                
-                load_objs.append(IdfObject("ZoneVentilation:DesignFlowRate",{
-                    "Name": f"NaturalVentilation:{self.name}",
-                    "Zone or ZoneList or Space or SpaceList Name": f"{self.name}",
-                    "Design Flow Rate Calculation Method": "Flow/Person",
+
+            ventilation_fields = {
+                "Name": f"NaturalVentilation:{self.name}",
+                "Zone or ZoneList or Space or SpaceList Name": self.name,
+                "Schedule Name": outdoor_air_fraction.name,
+                "Design Flow Rate Calculation Method": "Flow/Person",
+                "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
+            }
+
+            if self.ventilation is not None:
+                overall_efficiency = (
+                    self.ventilation.heating_efficiency
+                    + self.ventilation.cooling_efficiency
+                ) / 2
+                ventilation_fields.update({
                     "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON * (1-overall_efficiency),
                     "Ventilation Type": "Exhaust",
                     "Fan Pressure Rise": 50 / (1-overall_efficiency),
                     "Fan Total Efficiency": 0.85,
-                }, ignore_default=False))
+                })
+
+            load_objs.append(IdfObject(
+                "ZoneVentilation:DesignFlowRate",
+                ventilation_fields,
+                ignore_default=False,
+            ))
 
         return load_objs
         
