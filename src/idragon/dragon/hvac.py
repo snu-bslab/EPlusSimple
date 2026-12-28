@@ -1379,11 +1379,6 @@ class CoolingTower(ABC):
         non_functional_pipes = [
             # supply
             IdfObject("Pipe:Adiabatic",{
-                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
-                "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Pipe:Adiabatic",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe",
                 "Inlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet Pipe OutletNode",
@@ -1416,13 +1411,6 @@ class CoolingTower(ABC):
                 "Component 1 Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
             }, ignore_default=False),
             IdfObject("Branch",{
-                "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
-                "Component 1 Object Type": "Pipe:Adiabatic",
-                "Component 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe",
-                "Component 1 Inlet Node Name" : f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe InletNode" ,
-                "Component 1 Outlet Node Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass Pipe OutletNode",
-            }, ignore_default=False),
-            IdfObject("Branch",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
                 "Component 1 Object Type": self.idf_objtypename,
                 "Component 1 Name": self.idf_get_objname(chiller, group, index),
@@ -1440,9 +1428,8 @@ class CoolingTower(ABC):
             IdfObject("BranchList", {
                "Name": self.idf_get_supplybranchlistname(chiller, group, index),
                "Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
-               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
-               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-               "Branch 4 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
+               "Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
+               "Branch 3 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
             }, ignore_default=False),
             # demand
             IdfObject("Branch",{
@@ -1489,13 +1476,11 @@ class CoolingTower(ABC):
                 "Name": self.idf_get_supplysplittername(chiller, group, index),
                 "Inlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Inlet",
                 "Outlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-                "Outlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("Connector:Mixer", {
                 "Name": self.idf_get_supplymixername(chiller, group, index),
                 "Outlet Branch Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Outlet",
                 "Inlet Branch 1 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply MainComponent",
-                "Inlet Branch 2 Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Bypass",
             }, ignore_default=False),
             IdfObject("ConnectorList",{
                 "Name": f"{self.idf_get_loopname(chiller, group, index)} Supply Connectors",
@@ -1731,6 +1716,63 @@ class DirectFiredAbsorptionChiller(SourceSystem):
     def idf_objtypename(self) -> str:
         return "ChillerHeater:Absorption:DirectFired"
 
+    def to_idf_condenser_pump_control_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # EnergyPlus 26.2 ChillerGasAbsorption.cc: initialize() can request
+        # design condenser flow before calculateChiller() resolves zero load.
+        # Keep native flow during the first HVAC iteration, then stop the
+        # dedicated pump only when both the evaporator and source loop are idle.
+        name = self.idf_get_objname(group, index)
+        prefix = "AbsCondenser_" + "".join(
+            character
+            if character.isascii() and character.isalnum()
+            else f"_{ord(character):x}_"
+            for character in name
+        )
+        pump_name = f"VSDPump_for_{self.coolingtower.idf_get_objname(self, group, index)}"
+
+        return [
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Cooling", name, "Chiller Heater Evaporator Cooling Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_Flow", f"{name} ChilledWater InletNode", "System Node Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_LoopLoad", group.idf_loopname, "Plant Supply Side Cooling Demand Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_LoopFlow", f"{group.idf_loopname} Supply Outlet Pipe OutletNode", "System Node Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:Actuator", [
+                f"{prefix}_Pump", pump_name, "Pump", "Pump Mass Flow Rate",
+            ]),
+            IdfObject("EnergyManagementSystem:GlobalVariable", [f"{prefix}_Iteration"]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Reset",
+                f"SET {prefix}_Iteration = 0",
+                f"SET {prefix}_Pump = Null",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_ResetManager", "AfterPredictorAfterHVACManagers", f"{prefix}_Reset",
+            ]),
+            IdfObject("EnergyManagementSystem:Program", [
+                f"{prefix}_Control",
+                f"SET {prefix}_Iteration = {prefix}_Iteration + 1",
+                f"SET {prefix}_Pump = Null",
+                f"IF (WarmupFlag == 0) && ({prefix}_Iteration > 1)",
+                f"  IF ({prefix}_Cooling <= 1) && ({prefix}_Flow <= 0.000001)",
+                f"    IF ({prefix}_LoopLoad <= 1) && ({prefix}_LoopFlow <= 0.000001)",
+                f"      SET {prefix}_Pump = 0",
+                "    ENDIF",
+                "  ENDIF",
+                "ENDIF",
+            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_ControlManager", "InsideHVACSystemIterationLoop", f"{prefix}_Control",
+            ]),
+        ]
+
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
         NONUSED_HOTWATER_FLOWRATE = 1E-4
@@ -1864,7 +1906,9 @@ class DirectFiredAbsorptionChiller(SourceSystem):
 
         subloop_obj = nonusedloop_obj + self.coolingtower.to_idf_object(self, group, index)
 
-        return curve_obj+component_obj+control_obj+subloop_obj
+        return (curve_obj + component_obj + control_obj + subloop_obj
+                + self.to_idf_condenser_pump_control_object(group, index))
+        
 
 class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
@@ -2575,7 +2619,8 @@ class SourceGroup:
                 pump_flow_field: loop_flow,
                 "Motor Efficiency": pump_efficiency,
                 "Design Power Consumption": "autosize",
-                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply or dhw_design_flow is not None else {}),
+                **({"Pump Control Type": "Intermittent"} if ice_storage or storage_supply or storage_demand or dhw_design_flow is not None else {}),
+
             }, ignore_default=False),
         ]
         
@@ -4603,7 +4648,8 @@ class FanCoilUnit(SupplySystem):
             IdfObject("ZoneHVAC:FourPipeFanCoil", {
                 "Name": self.idf_get_objname(zone),
                 "Availability Schedule Name": availability.name,
-                "Capacity Control Method": "ConstantFanVariableFlow",
+                # FCU has no outdoor-air supply; cycle the native OnOff fan with coil load.
+                "Capacity Control Method": "CyclingFan",
                 "Maximum Supply Air Flow Rate": "autosize",
                 "Maximum Outdoor Air Flow Rate": 0,
                 "Air Inlet Node Name": self.idf_get_airinletnodename(zone),
