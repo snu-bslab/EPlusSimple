@@ -7,6 +7,7 @@
 from __future__ import annotations
 import os
 import re
+import csv
 import math
 import shutil
 import tempfile
@@ -43,7 +44,7 @@ class ExecutableEnergyPlusNotFoundError(Exception):
 
 class EnergyPlusResult:
     
-    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", "tbl.csv", "tbl.html", "tbl.xml")
+    SUPPORTED_EXTENSIONS = (".err", ".audit", ".bnd", ".eio", "tbl.csv", "tbl.html", "tbl.xml")
     
     def __init__(self,
         *args,
@@ -54,6 +55,7 @@ class EnergyPlusResult:
         self.err   = None
         self.bnd   = None
         self.tbl   = None
+        self.sizing = None
         
         if len(args) == 0:
             pass
@@ -76,13 +78,34 @@ class EnergyPlusResult:
             elif file.endswith(".audit"):
                 self.audit = EnergyPlusResult.parse_audit(text)
                 
+            elif file.endswith(".eio"):
+                self.sizing = EnergyPlusResult.parse_sizing(text)
+
             elif file.endswith(".bnd"):
                 self.bnd = EnergyPlusResult.parse_bnd(text)
         
             elif match:=re.match(r".+tbl\.(?P<extension>csv|html|xml)$", file):
                 self.tbl = EnergyPlusResult.parse_table(text, match.group("extension"))
         
-        return 
+        return
+    
+    @staticmethod
+    def parse_sizing(text: str) -> dict:
+        """Extract the EP design loads (including user sizing factors) and component sizes."""
+        result = {"zones": {}, "components": {}}
+        for row in csv.reader(StringIO(text)):
+            row = [value.strip() for value in row]
+            if len(row) < 5:
+                continue
+            try:
+                value = float(row[4])
+            except ValueError:
+                continue
+            if row[0] == "Zone Sizing Information":
+                result["zones"][(row[1].casefold(), row[2].casefold())] = value
+            elif row[0] == "Component Sizing Information":
+                result["components"][(row[1].casefold(), row[2].casefold(), row[3].casefold())] = value
+        return result
     
     @staticmethod
     def parse_audit(text:str) -> dict[str,int]:

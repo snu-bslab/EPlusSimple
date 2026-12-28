@@ -12,6 +12,9 @@ from abc    import (
 )
 from copy    import copy
 from enum    import Enum
+import warnings
+from copy import copy, deepcopy
+from dataclasses import dataclass
 from calendar import monthrange
 from collections import Counter
 from typing  import (
@@ -759,8 +762,8 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Load Side Outlet Node Name": self.idf_get_outletnodename(group, index),
                 "Reference Load Side Flow Rate": self.idf_get_load_flow_rate(group),
                 "Reference Source Side Flow Rate": source_flow_rate,
-                f"Reference {mode} Capacity": capacity,
-                f"Reference {mode} Power Consumption": capacity / cop,
+                f"Reference {mode} Capacity": capacity if capacity is not None else "autosize",
+                f"Reference {mode} Power Consumption": capacity / cop if capacity is not None else "autosize",
                 f"{mode} Capacity Curve Name": f"Curve_for_{objname}:Capacity",
                 f"{mode} Compressor Power Curve Name": f"Curve_for_{objname}:Power",
                 "Reference Coefficient of Performance": cop,
@@ -768,7 +771,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
             }, ignore_default=False),
         ]
 
-    def idf_get_source_capacity(self, group:SourceGroup) -> int|float:
+    def idf_get_source_capacity(self, group:SourceGroup) -> int|float|None:
 
         capacity = self.idf_get_capacity(group)
         if isinstance(group, HotWaterSourceGroup):
@@ -776,18 +779,19 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 raise ValueError(
                     f"{type(self).__name__} '{self.name}': heating_cop must be greater than 1."
                 )
-            return capacity * (1 - 1 / self.heating_cop)
+            return None if capacity is None else capacity * (1 - 1 / self.heating_cop)
 
-        return capacity * (1 + 1 / self.cooling_cop)
+        return None if capacity is None else capacity * (1 + 1 / self.cooling_cop)
 
-    def idf_get_source_flow_rate(self, group:SourceGroup) -> int|float:
+    def idf_get_source_flow_rate(self, group:SourceGroup) -> int|float|str:
 
         temperature_difference = (
             self.SOURCE_TEMPERATURE_DIFFERENCE_HEATING
             if isinstance(group, HotWaterSourceGroup)
             else self.SOURCE_TEMPERATURE_DIFFERENCE_COOLING
         )
-        return self.idf_get_source_capacity(group) / (
+        capacity = self.idf_get_source_capacity(group)
+        return "autosize" if capacity is None else capacity / (
             1000 * 4180 * temperature_difference
         )
 
@@ -7032,7 +7036,465 @@ class ElectricStorage(Generator):
             f"ElectricStorage {self.name}"
         )
     
-    
+
+
+# ---------------------------------------------------------------------------- #
+#                         HVAC DESIGN CAPACITY SIZING                          #
+# ---------------------------------------------------------------------------- #
+
+# IDF rated capacity field, EIO Design Size description.
+PLANT_CAPACITY = {
+    'Boiler:HotWater': ('Nominal Capacity', 'Nominal Capacity'),
+    'Boiler:Steam': ('Nominal Capacity', 'Nominal Capacity'),
+    'Chiller:Electric:EIR': ('Reference Capacity', 'Reference Capacity'),
+    'Chiller:Absorption': ('Nominal Capacity', 'Nominal Capacity'),
+    'Chiller:Absorption:Indirect': ('Nominal Capacity', 'Nominal Capacity'),
+    'ChillerHeater:Absorption:DirectFired': ('Nominal Cooling Capacity', 'Nominal Cooling Capacity'),
+    'HeatPump:PlantLoop:EIR:Heating': ('Reference Capacity', 'Nominal Capacity'),
+    'HeatPump:PlantLoop:EIR:Cooling': ('Reference Capacity', 'Nominal Capacity'),
+    'HeatPump:WaterToWater:EquationFit:Heating': ('Reference Heating Capacity', 'Nominal Capacity'),
+    'HeatPump:WaterToWater:EquationFit:Cooling': ('Reference Cooling Capacity', 'Nominal Capacity'),
+    'DistrictHeating:Water': ('Nominal Capacity', 'Nominal Capacity'),
+    'DistrictCooling': ('Nominal Capacity', 'Nominal Capacity'),
+}
+DIRECT_HEATING_TYPES = (
+    'ZoneHVAC:Baseboard:Convective:Electric', 'ZoneHVAC:Baseboard:Convective:Water',
+    'ZoneHVAC:Baseboard:RadiantConvective:Electric', 'ZoneHVAC:Baseboard:RadiantConvective:Water',
+    'ZoneHVAC:Baseboard:RadiantConvective:Steam', 'ZoneHVAC:LowTemperatureRadiant:Electric',
+)
+
+
+def _field(obj, name, default=None):
+    return obj[name] if name in obj.allowed_keys and obj[name] is not None else default
+
+
+def _auto(value):
+    return isinstance(value, str) and value.casefold() == 'autosize'
+
+
+def _positive(value):
+    return isinstance(value, (int, float)) and math.isfinite(value) and value > 0
+
+
+def _name(obj):
+    return _field(obj, 'Name', _field(obj, 'Zone Terminal Unit Name'))
+
+
+def _numbered(obj, template):
+    i = 1
+    while template.format(i) in obj.allowed_keys:
+        value = _field(obj, template.format(i))
+        if value is None:
+            break
+        yield i, value
+        i += 1
+
+
+def _find_idf_object(idf:IDF, kind:str, name:str) -> IdfObject|None:
+
+    if not kind or not name or kind not in idf.allowed_keys:
+        return None
+    field = "Zone Terminal Unit List Name" if kind == "ZoneTerminalUnitList" else "Name"
+    return next((
+        obj for obj in idf[kind]
+        if str(_field(obj, field, _name(obj))).casefold() == str(name).casefold()
+    ), None)
+
+
+def _copy_idf(idf:IDF) -> IDF:
+
+    # Copy IDF objects; retain the installed IDD schema.
+    copied = IDF(idf.version, ensure_validity=False, create_required=False)
+    for objects in idf.values():
+        for obj in objects:
+            copied.append(deepcopy(obj), ignore_duplicated=False)
+    return copied
+
+
+def _component_size(data:dict|None, kind:str, name:str, description:str,
+                    unit:str, prefixes:tuple[str,...]) -> float|None:
+
+    if data is None:
+        return None
+    components = data.get("components", {})
+    key = (kind.casefold(), name.casefold())
+    field = (description + (f" [{unit}]" if unit else "")).casefold()
+    return next((
+        components[(*key, prefix.casefold() + field)]
+        for prefix in prefixes
+        if components.get((*key, prefix.casefold() + field)) is not None
+    ), None)
+
+
+def allocate_shares(values: list[float | None]) -> list[float]:
+    """Each fixed entry is a fraction of the full design capacity. None=Auto.
+
+    Auto units serve at least the equal share, or the residual design load if
+    more is needed. Existing positive fixed capacities are never changed.
+    The total is at least one, not necessarily exactly one (installed reserve).
+    """
+    n = len(values)
+    if n == 0 or any(v is not None and not _positive(v) for v in values):
+        raise ValueError('Capacity shares must be positive, or None for Autosize.')
+    m = sum(v is None for v in values)
+    if not m:
+        return list(values)
+    fixed = sum(v for v in values if v is not None)
+    auto = max(1/n, (1-fixed)/m)
+    return [auto if v is None else v for v in values]
+
+
+@dataclass(frozen=True)
+class CapacityMember:
+    kind: str
+    name: str
+    capacity: str
+    description: str
+    mode: str
+    value: float | str
+    factor: float = 1.0
+    terminal_kind: str | None = None
+    terminal_name: str | None = None
+
+    @property
+    def autosized(self):
+        return _auto(self.value)
+
+
+@dataclass(frozen=True)
+class CapacityGroup:
+    level: str
+    name: str
+    mode: str
+    members: tuple[CapacityMember, ...]
+
+
+class EnergyPlusAutosizer:
+    def __init__(self, idf: IDF):
+        self.idf = idf
+        self.deferred = []
+        self.groups = self._plant_groups() + self._zone_groups()
+        self.changes = []
+        self.skipped = []
+        self.sizing_data = None
+
+    @property
+    def requires_sizing(self):
+        return bool(self.groups) and bool(len(self.idf['SimulationControl'])) and _field(self.idf['SimulationControl'][0],'Run Simulation for Weather File Run Periods','No') == 'Yes'
+
+
+    def _plant_groups(self):
+        groups = []
+        for loop in self.idf['PlantLoop']:
+            branches = []
+            for side in ('Plant','Demand'):
+                branchlist=_find_idf_object(self.idf, 'BranchList',_field(loop,side+' Side Branch List Name'))
+                if branchlist is not None:
+                    for _,name in _numbered(branchlist,'Branch {} Name'):
+                        branch=_find_idf_object(self.idf, 'Branch',name)
+                        if branch is not None:
+                            branches.extend(t for _, t in _numbered(branch, 'Component {} Object Type'))
+            if any(t.startswith('ThermalStorage:') for t in branches):
+                continue
+            scheme = _find_idf_object(self.idf, 'PlantEquipmentOperationSchemes', _field(loop, 'Plant Equipment Operation Scheme Name'))
+            if scheme is None:
+                continue
+            # The operation scheme must describe the same peer set for every
+            # load range. Staged backup, component setpoint and TES are not peers.
+            sets = {'Heating': [], 'Cooling': []}
+            for i, kind in _numbered(scheme, 'Control Scheme {} Object Type'):
+                if kind not in ('PlantEquipmentOperation:HeatingLoad', 'PlantEquipmentOperation:CoolingLoad'):
+                    sets = {}
+                    break
+                mode = 'Heating' if kind.endswith('HeatingLoad') else 'Cooling'
+                op = _find_idf_object(self.idf, kind, _field(scheme, f'Control Scheme {i} Name'))
+                if op is None:
+                    sets = {}
+                    break
+                for _, listname in _numbered(op, 'Range {} Equipment List Name'):
+                    eq = _find_idf_object(self.idf, 'PlantEquipmentList', listname)
+                    if eq is None:
+                        sets = {}
+                        break
+                    sets[mode].append(frozenset((t, _field(eq, f'Equipment {j} Name')) for j,t in _numbered(eq,'Equipment {} Object Type')))
+                if not sets:
+                    break
+            for mode, peer_sets in sets.items():
+                if not peer_sets or len(peer_sets[0]) < 2 or any(s != peer_sets[0] for s in peer_sets):
+                    continue
+                members = []
+                for kind, name in sorted(peer_sets[0]):
+                    obj = _find_idf_object(self.idf, kind, name)
+                    if kind not in PLANT_CAPACITY or obj is None:
+                        members = []
+                        break
+                    if (mode=='Heating' and ('Chiller' in kind or kind.endswith(':Cooling') or kind=='DistrictCooling')) or (mode=='Cooling' and ('Boiler' in kind or kind.endswith(':Heating') or kind.startswith('DistrictHeating'))):
+                        members=[]
+                        break
+                    field, desc = PLANT_CAPACITY[kind]
+                    val = _field(obj, field)
+                    factor = _field(obj, 'Sizing Factor', 1.0)
+                    if not (_auto(val) or _positive(val)) or not _positive(factor):
+                        members = []
+                        break
+                    members.append(CapacityMember(kind,name,field,desc,mode,val,float(factor)))
+                if not members or not any(m.autosized for m in members):
+                    continue
+                # Existing equal split among all-Auto equipment needs no pre-pass.
+                if all(m.autosized for m in members) and math.isclose(sum(m.factor for m in members),1,rel_tol=1e-6):
+                    continue
+                # An explicitly non-uniform sizing factor is an intentional design input.
+                factored = [m.factor for m in members if 'Sizing Factor' in _find_idf_object(self.idf, m.kind,m.name).allowed_keys]
+                if factored and not all(math.isclose(f,1/len(members),rel_tol=1e-6) or math.isclose(f,1,rel_tol=1e-6) for f in factored):
+                    continue
+                groups.append(CapacityGroup('plant',_name(loop),mode,tuple(members)))
+        return groups
+
+    def _zone_member(self, kind, name, mode, obj):
+        if kind in DIRECT_HEATING_TYPES or kind == 'ZoneHVAC:LowTemperatureRadiant:VariableFlow':
+            if mode == 'Cooling' and kind != 'ZoneHVAC:LowTemperatureRadiant:VariableFlow':
+                return None, True
+            field = mode+' Design Capacity'
+            val = _field(obj,field)
+            if val is None or val == 0:
+                return None, True
+            if not (_auto(val) or _positive(val)):
+                return None, False
+            method = _field(obj,mode+' Design Capacity Method',mode+'DesignCapacity')
+            if method != mode+'DesignCapacity':
+                return None, False
+            return CapacityMember(kind,name,field,field,mode,val), True
+        if kind == 'ZoneHVAC:TerminalUnit:VariableRefrigerantFlow':
+            # A ventilation/primary-air terminal is not a peer recirculating DX unit.
+            if any(_field(obj,f,0) != 0 for f in ('Cooling Outdoor Air Flow Rate','Heating Outdoor Air Flow Rate','No Cooling Supply Air Flow Rate','No Heating Supply Air Flow Rate')):
+                return None, False
+            coilkind = _field(obj,mode+' Coil Object Type')
+            coilname = _field(obj,mode+' Coil Object Name')
+            if not coilkind or not coilname:
+                return None, True
+            coil = _find_idf_object(self.idf, coilkind,coilname)
+            if coil is None or coilkind not in ('Coil:Heating:DX:VariableRefrigerantFlow','Coil:Cooling:DX:VariableRefrigerantFlow'):
+                return None, False
+            field = 'Gross Rated Heating Capacity' if mode=='Heating' else 'Gross Rated Total Cooling Capacity'
+            val = _field(coil,field)
+            if not _auto(val):
+                # Rated DX capacity is not directly comparable to design sensible load.
+                return None, False
+            return CapacityMember(coilkind,coilname,field,field,mode,val,1,kind,name), True
+        if kind == 'ZoneHVAC:FourPipeFanCoil':
+            cold = mode == 'Cooling'
+            water = _field(obj,'Maximum Cold Water Flow Rate' if cold else 'Maximum Hot Water Flow Rate')
+            if water == 0:
+                return None, True
+            if not _auto(water):
+                return None, False
+            ck = _field(obj,mode+' Coil Object Type')
+            cn = _field(obj,mode+' Coil Name')
+            if not _find_idf_object(self.idf, ck,cn):
+                return None, False
+            return CapacityMember(ck,cn,'','',mode,'autosize',1,kind,name), True
+        # Unknown equipment can serve this load; do not size its peers independently.
+        return None, False
+
+    def _zone_groups(self):
+        groups = []
+        for connection in self.idf['ZoneHVAC:EquipmentConnections']:
+            zone = _field(connection,'Zone Name')
+            eq = _find_idf_object(self.idf, 'ZoneHVAC:EquipmentList',_field(connection,'Zone Conditioning Equipment List Name'))
+            if eq is None:
+                continue
+            for mode in ('Heating','Cooling'):
+                members = []
+                availabilities = []
+                reasons = []
+                active = 0
+                seq = 'Heating or No-Load Sequence' if mode=='Heating' else 'Cooling Sequence'
+                for i,kind in _numbered(eq,'Zone Equipment {} Object Type'):
+                    name=_field(eq,f'Zone Equipment {i} Name')
+                    obj=_find_idf_object(self.idf, kind,name)
+                    if _field(eq,f'Zone Equipment {i} {seq}',0)==0:
+                        continue
+                    sched=_field(eq,f'Zone Equipment {i} Sequential {mode} Fraction Schedule Name')
+                    if isinstance(sched,str) and sched.casefold()=='alloff':
+                        continue
+                    if obj is None:
+                        active+=1
+                        reasons.append(name or kind)
+                        continue
+                    member,valid=self._zone_member(kind,name,mode,obj)
+                    if not valid:
+                        active+=1
+                        reasons.append(kind+': '+name)
+                        continue
+                    if member:
+                        active+=1
+                        # Conditioning-coil availability, not ventilation-fan availability.
+                        mode_obj=_find_idf_object(self.idf, member.kind,member.name) if member.terminal_kind else obj
+                        availabilities.append(str(_field(mode_obj,'Availability Schedule Name',_field(obj,'Availability Schedule Name',_field(obj,'Zone Terminal Unit Availability Schedule','ALLON')))).casefold())
+                        if member.terminal_kind:
+                            spec=_find_idf_object(self.idf, 'DesignSpecification:ZoneHVAC:Sizing',_field(obj,'Design Specification ZoneHVAC Sizing Object Name'))
+                            if spec is not None:
+                                method=_field(spec,mode+' Design Capacity Method','None')
+                                if method not in ('None',mode+'DesignCapacity') or (method==mode+'DesignCapacity' and not _auto(_field(spec,mode+' Design Capacity'))):
+                                    reasons.append('explicit capacity sizing: '+name)
+                                    continue
+                        members.append(member)
+                if len(set(availabilities))>1:
+                    reasons.append('different availability schedules')
+                if active>1 and reasons:
+                    self.deferred.append((zone,mode,tuple(reasons)))
+                if not reasons and len(members)>1 and any(m.autosized for m in members):
+                    groups.append(CapacityGroup('zone',zone,mode,tuple(members)))
+        return groups
+
+    def to_sizing_idf(self):
+        copy = _copy_idf(self.idf)
+        sc=copy['SimulationControl'][0]
+        sc['Run Simulation for Sizing Periods']='No'
+        sc['Run Simulation for Weather File Run Periods']='No'
+        return copy
+
+    def _design_capacity(self, data, m):
+        # EnergyPlus 26.2 I/O Reference: Component Sizing Information (.eio).
+        return _component_size(data, m.kind, m.name, m.description, "W", ("design size ",))
+
+    def _apply_plant(self, group, data):
+        full=[]
+        for m in group.members:
+            d=self._design_capacity(data,m)
+            if not _positive(d):
+                self.skipped.append((group.name,group.mode,'missing EP design capacity: '+m.name))
+                return
+            full.append(d/m.factor)
+        shares=allocate_shares([None if m.autosized else float(m.value)/d for m,d in zip(group.members,full)])
+        final=[s*d if m.autosized else float(m.value) for m,d,s in zip(group.members,full,shares)]
+        if all(not m.autosized or math.isclose(v,self._design_capacity(data,m),rel_tol=1e-6,abs_tol=1e-5) for m,v in zip(group.members,final)):
+            return
+        for m,v,s in zip(group.members,final,shares):
+            obj=_find_idf_object(self.idf, m.kind,m.name)
+            if m.autosized:
+                obj[m.capacity]=v
+                if m.kind.startswith('HeatPump:WaterToWater:EquationFit:'):
+                    obj['Reference '+m.mode+' Power Consumption']=v/obj['Reference Coefficient of Performance']
+            if 'Sizing Factor' in obj.allowed_keys:
+                obj['Sizing Factor']=s/sum(shares)
+            self.changes.append((group.level,group.name,group.mode,m.kind,m.name,m.value,v))
+
+    def _apply_zone(self,group,data):
+        # EnergyPlus 26.2 I/O Reference: Sizing:Zone and DesignSpecification:ZoneHVAC:Sizing.
+        total=data['zones'].get((group.name.casefold(),group.mode.casefold()))
+        if not _positive(total):
+            self.skipped.append((group.name,group.mode,'missing EP zone design capacity'))
+            return
+        shares=allocate_shares([None if m.autosized else float(m.value)/total for m in group.members])
+        vrf_sizes={}
+        for m in group.members:
+            if m.terminal_kind!='ZoneHVAC:TerminalUnit:VariableRefrigerantFlow':
+                continue
+            capacity=self._design_capacity(data,m)
+            prefix=(m.kind.casefold(),m.name.casefold())
+            flow=data['components'].get((*prefix,'user-specified rated air flow rate [m3/s]'),data['components'].get((*prefix,'design size rated air flow rate [m3/s]')))
+            terminal=_find_idf_object(self.idf, m.terminal_kind,m.terminal_name)
+            fan=_find_idf_object(self.idf, _field(terminal,'Supply Air Fan Object Type'),_field(terminal,'Supply Air Fan Object Name'))
+            if not _positive(capacity) or not _positive(flow) or fan is None or 'Maximum Flow Rate' not in fan.allowed_keys:
+                self.skipped.append((group.name,group.mode,'missing linked VRF coil sizing data'))
+                return
+            vrf_sizes[m.name]=(capacity,flow,terminal,fan)
+        for m,share in zip(group.members,shares):
+            if not m.autosized or math.isclose(share,1,rel_tol=1e-6):
+                continue
+            obj=_find_idf_object(self.idf, m.kind,m.name)
+            if not m.terminal_kind:
+                obj[m.capacity]=total*share
+                self.changes.append((group.level,group.name,group.mode,m.kind,m.name,m.value,total*share))
+            elif m.name in vrf_sizes:
+                capacity,flow,terminal,fan=vrf_sizes[m.name]
+                obj[m.capacity]=capacity*share
+                obj['Rated Air Flow Rate']=flow*share
+                terminal[m.mode+' Supply Air Flow Rate']=flow*share
+                # Fixed fan size cannot be less than either mode's nominal flow.
+                mode_flows=[_field(terminal,mode+' Supply Air Flow Rate',0) for mode in ('Heating','Cooling')]
+                fan['Maximum Flow Rate']='autosize' if any(_auto(v) for v in mode_flows) else max(mode_flows)
+                self.changes.append((group.level,group.name,group.mode,m.kind,m.name,m.value,capacity*share))
+            else:
+                terminal=_find_idf_object(self.idf, m.terminal_kind,m.terminal_name)
+                field='Design Specification ZoneHVAC Sizing Object Name'
+                spec=_find_idf_object(self.idf, 'DesignSpecification:ZoneHVAC:Sizing',_field(terminal,field))
+                if spec is None:
+                    name='Autosizing_for_'+m.terminal_name
+                    spec=IdfObject('DesignSpecification:ZoneHVAC:Sizing',{'Name':name,
+                        'Cooling Supply Air Flow Rate Method':'None',
+                        'Heating Supply Air Flow Rate Method':'None',
+                        'No Load Supply Air Flow Rate Method':'None'})
+                    self.idf.append(spec)
+                    terminal[field]=name
+                spec[m.mode+' Design Capacity Method']='FractionOfAutosized'+m.mode+'Capacity'
+                spec['Fraction of Autosized '+m.mode+' Design Capacity']=share
+                fixed_flow=_field(terminal,'Maximum Supply Air Flow Rate')
+                if _positive(fixed_flow):
+                    # Explicitly preserve the fixed fan flow: "None" otherwise lets
+                    # EP size the coil on zone airflow instead of the AHU airflow.
+                    for mode in ('Cooling','Heating','No Load'):
+                        spec[mode+' Supply Air Flow Rate Method']='SupplyAirFlowRate'
+                        spec[mode+' Supply Air Flow Rate']=fixed_flow
+                elif _auto(fixed_flow) and _field(terminal,'Maximum Outdoor Air Flow Rate',0)==0:
+                    af=m.mode+' Supply Air Flow Rate Method'
+                    if _field(spec,af,'None') in ('None','SupplyAirFlowRate'):
+                        spec[af]='FractionOfAutosized'+m.mode+'Airflow'
+                        field='Cooling Fraction of Autosized Cooling Supply Air Flow Rate' if m.mode=='Cooling' else 'Heating Fraction of Heating Supply Air Flow Rate'
+                        spec[field]=share
+                # Fixed supply and outdoor airflow of AHUs is preserved.
+                self.changes.append((group.level,group.name,group.mode,m.terminal_kind,m.terminal_name,'autosize_fraction',share))
+
+    def prepare(self, weather, *, ep_dir=None) -> IDF:
+        """Calculate/reallocate in a private IDF copy; never mutate the caller."""
+        if not self.requires_sizing:
+            return self.idf
+
+        def valid(result):
+            return result.sizing is not None and result.err is not None and (
+                result.err.empty or not (result.err['type'] == 'Severe').any()
+            )
+
+        sizing_idf = self.to_sizing_idf()
+        first = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False)
+        if not valid(first):
+            warnings.warn('Autosize capacity sharing skipped: sizing failed or incomplete.')
+            self.skipped.append(('all','all','initial sizing failed or incomplete'))
+            return self.idf
+        resized = EnergyPlusAutosizer(sizing_idf)
+        resized.apply_sizing(first.sizing, level='zone')
+        plant_data = first.sizing
+        if resized.changes:
+            # The plant design flow depends on the newly allocated terminal loads.
+            second = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False)
+            if valid(second):
+                plant_data = second.sizing
+            else:
+                warnings.warn('Zone Autosize capacity sharing skipped: revised sizing failed.')
+                self.skipped.append(('zone','all','revised sizing failed'))
+                sizing_idf = self.to_sizing_idf()
+                resized = EnergyPlusAutosizer(sizing_idf)
+        resized.apply_sizing(plant_data, level='plant')
+        self.sizing_data = plant_data
+        self.changes = resized.changes
+        self.skipped.extend(resized.skipped)
+        for field in ('Run Simulation for Sizing Periods', 'Run Simulation for Weather File Run Periods'):
+            sizing_idf['SimulationControl'][0][field] = self.idf['SimulationControl'][0][field]
+        if resized.skipped:
+            warnings.warn(f'Autosize capacity sharing skipped for {resized.skipped!r}')
+        return sizing_idf if resized.changes else self.idf
+
+    def apply_sizing(self, data, level=None):
+        for group in self.groups:
+            if level is not None and group.level != level:
+                continue
+            if group.level == 'plant':
+                self._apply_plant(group, data)
+            else:
+                self._apply_zone(group, data)
+        return self.changes
+
     
     
     

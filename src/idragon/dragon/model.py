@@ -46,6 +46,7 @@ from .hvac import (
     Generator        ,
     FuelCell         ,
     ElectricStorage  ,
+    EnergyPlusAutosizer,
 )
 from .profile import (
     Schedule    ,
@@ -853,6 +854,7 @@ class EnergyModel:
         mode:Literal["use","demand"]="use",
         *,
         weather:EnergyPlusWeather|None=None,
+        ep_dir:str|None=None,
         ) -> IDF:
         
         from ..idd_capacity_hotfix import ensure_installed, check_idf
@@ -1020,8 +1022,18 @@ class EnergyModel:
         if weather is not None:
             self.add_iso_ground_boundary(idf, weather)
         check_idf(idf)
-        return idf
 
+        # Complete HVAC sizing as part of IDF conversion.
+        if mode == "use" and weather is not None:
+            autosizer = EnergyPlusAutosizer(idf)
+            idf = autosizer.prepare(str(weather.path), ep_dir=ep_dir)
+            check_idf(idf)
+
+            idf.autosizing_changes = autosizer.changes
+            idf.autosizing_skipped = autosizer.skipped
+            idf.autosizing_deferred = autosizer.deferred
+
+        return idf
     
     def run(
         self,
@@ -1031,7 +1043,10 @@ class EnergyModel:
         ep_dir: str | None = None,
         verbose: bool = True,
     ) -> EnergyPlusResult:
-        return self.to_idf(mode=mode, weather=EnergyPlusWeather(weather)).run(
+        
+        return self.to_idf(
+            mode=mode, weather=EnergyPlusWeather(weather), ep_dir=ep_dir,
+        ).run(
             weather,
             ep_dir=ep_dir,
             verbose=verbose,
