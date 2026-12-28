@@ -660,6 +660,8 @@ class WaterSourceHeatPump(HydronicHeatPump):
         components = self.to_idf_heat_exchanger_object(group, index) + [
             IdfObject("Pump:VariableSpeed", {
                 "Name": pump_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 223–225.
+                "End-Use Subcategory": f"EPS_{self.idf_get_mode(group).upper()}",
                 "Inlet Node Name": f"{loopname} Supply InletNode",
                 "Outlet Node Name": f"{exchanger_name} InletNode",
                 "Design Maximum Flow Rate": flow_rate,
@@ -1166,6 +1168,8 @@ class CoolingTower(ABC):
         component_obj = self.to_idf_main_object(chiller, group, index) + [
             IdfObject("Pump:VariableSpeed",{
                 "Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+                "End-Use Subcategory": "EPS_COOLING",
                 "Inlet Node Name" : f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water InletNode" ,
                 "Outlet Node Name": f"VSDPump_for_{self.idf_get_objname(chiller, group, index)} Water OutletNode",
                 "Design Maximum Flow Rate": "autosize",
@@ -1727,6 +1731,11 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
             [self.heatsource],
         )
         subloop_obj = subloop.to_idf_object()
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+        # The generator loop serves absorption cooling, not space heating.
+        for obj in subloop_obj:
+            if obj.idd.name in ("Pump:VariableSpeed", "Pump:ConstantSpeed"):
+                obj["End-Use Subcategory"] = "EPS_COOLING"
 
         generatorbranch_name = f"{subloop.idf_loopname} Demand MainGenerator"
         generatorbranch_obj = [
@@ -1757,6 +1766,7 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
         subloop_demandbranchlist_obj[f"Branch {num_current_branches+1} Name"] = lastbranch
 
         return subloop_obj + generatorbranch_obj
+
 
 class Boiler(SourceSystem):
     
@@ -2341,6 +2351,8 @@ class SourceGroup:
         components += [
             IdfObject(pump_type,{
                 "Name": pump_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 223–225.
+                "End-Use Subcategory": "EPS_COOLING" if isinstance(self, ChilledWaterSourceGroup) else "EPS_HEATING",
                 "Inlet Node Name" : f"{pump_name} {fluid_name} InletNode" ,
                 "Outlet Node Name": f"{pump_name} {fluid_name} OutletNode",
                 pump_flow_field: loop_flow,
@@ -2383,6 +2395,8 @@ class SourceGroup:
             demand_flow_field = "Design Flow Rate" if self.pump_type == "constant" else "Design Maximum Flow Rate"
             components.append(IdfObject(demand_inlet_type, {
                 "Name": demand_inlet_name,
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
+                "End-Use Subcategory": "EPS_COOLING",
                 "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
                 "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
                 demand_flow_field: "autosize",
@@ -4193,8 +4207,10 @@ class DXIndoorUnit(SupplySystem):
                 "Heating Capacity Ratio Modifier Function of Temperature Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaTemp",
                 "Heating Capacity Modifier Function of Flow Fraction Curve Name": f"Curve_for_{self.idf_get_objname(zone)}:HeatingCapaFlow",
             }),
-            IdfObject("Fan:ConstantVolume", {
+            IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 193–194.
+                "End-Use Subcategory": "EPS_DX_INDOOR",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4212,13 +4228,16 @@ class DXIndoorUnit(SupplySystem):
                 "Terminal Unit Air Inlet Node Name": self.idf_get_airinletnodename(zone),
                 "Terminal Unit Air Outlet Node Name": self.idf_get_airoutletnodename(zone),
                 "Cooling Supply Air Flow Rate"   : supply_flow,
-                "No Cooling Supply Air Flow Rate": supply_flow,
+                "No Cooling Supply Air Flow Rate": 0,
                 "Heating Supply Air Flow Rate"   : supply_flow,
-                "No Heating Supply Air Flow Rate": supply_flow,
+                "No Heating Supply Air Flow Rate": 0,
                 "Cooling Outdoor Air Flow Rate": 0,
                 "Heating Outdoor Air Flow Rate": 0,
                 "No Load Outdoor Air Flow Rate": 0,
-                "Supply Air Fan Operating Mode Schedule Name": "ALLON",
+                # E+ 26.2 I/O Reference, ZoneHVAC:TerminalUnit:VariableRefrigerantFlow.
+                # Schedule value 0 selects cycling fan operation (not fan lockout).
+                "Supply Air Fan Operating Mode Schedule Name": "ALLOFF",
+                "Supply Air Fan Object Type": "Fan:OnOff",
                 "Supply Air Fan Placement": "DrawThrough",
                 "Supply Air Fan Object Name": f"Fan_for_{self.idf_get_objname(zone)}",
                 "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
@@ -4328,6 +4347,8 @@ class FanCoilUnit(SupplySystem):
             ]),
             IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 193–194.
+                "End-Use Subcategory": "EPS_HEATING" if for_heating else "EPS_COOLING",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4774,6 +4795,8 @@ class HydronicAirHandlingUnit(AirHandlingUnit):
             ]),
             IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
                 "Availability Schedule Name": fan_availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -5058,7 +5081,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
                 "Motor In Airstream Fraction": 0,
                 "Air Inlet Node Name": f"{objname} MixedNode",
                 "Air Outlet Node Name": f"{objname} SupplyOutlet",
-                "End-Use Subcategory": "AHU primary air transport",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
             }),
             IdfObject("Branch", [
                 f"{objname} MainBranch", None,
@@ -5135,6 +5159,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
         if self.airflow_type == "constant":
             return [IdfObject("Fan:ConstantVolume", {
                 "Name": f"Fan_for_{name}",
+                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+                "End-Use Subcategory": "EPS_CIRCULATION",
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -5147,6 +5173,8 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
         minimum_ratio = max(0.5, outdoor_airflow_rate / supply_airflow_rate)
         fields = {
             "Name": f"Fan_for_{name}",
+            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
+            "End-Use Subcategory": "EPS_CIRCULATION",
             "Availability Schedule Name": availability.name,
             "Air Inlet Node Name": f"{name} HeatingCoil2Fan Air MiddleNode",
             "Air Outlet Node Name": self.idf_get_airoutletnodename(zone),

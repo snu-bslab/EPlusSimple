@@ -501,7 +501,213 @@ class EnergyModel:
             meter,
             "SumOrAverage",
         ])
-    
+
+    def add_auxiliary_outputs(self, idf:IDF) -> None:
+        """Report fan/pump electricity by the end use each device serves."""
+
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240:
+        # AHU/ERV fans belong to ventilation; HVAC and DHW auxiliaries follow their load.
+        # https://www.codil.or.kr/filebank/original/RK/OTKCRK180189/OTKCRK180189.pdf
+        # EnergyPlus 26.2 I/O Reference: Meter:Custom, EMS Sensor and OutputVariable.
+        # Custom meters classify existing electricity, not additional Facility consumption.
+        pumps = {
+            obj["Name"]: obj
+            for kind in ("Pump:VariableSpeed", "Pump:ConstantSpeed", "Pump:VariableSpeed:Condensate")
+            for obj in idf[kind]
+        }
+        fans = {
+            obj["Name"]: obj
+            for kind in ("Fan:OnOff", "Fan:ConstantVolume", "Fan:SystemModel")
+            for obj in idf[kind]
+        }
+        table = ["EPS_AUXILIARY_MONTHLY", 6]
+        fields = {use: [] for use in ("HEATING", "COOLING", "HOTWATER", "CIRCULATION")}
+
+        def add_meter(report, name, pairs):
+            if pairs:
+                idf["Meter:Custom"].append([name, "Generic", *pairs])
+                report.extend([name, "SumOrAverage"])
+
+        def add_split_table(prefix, outputs):
+            report = [f"{prefix}_MONTHLY", 6]
+            for use, pairs in outputs.items():
+                add_meter(report, f"{prefix}_{use}", pairs)
+            idf["Output:Table:Monthly"].append(report)
+
+        def add_split(prefix, power_sensors, heating_sensors, other_sensors, other_use, report_load=False):
+            # Allocate actual system-timestep electric energy by coil rate (DX)
+            # or branch mass flow (shared heating/DHW plant).
+            # Report idle energy separately so the GRR can allocate it without loss.
+            def add_sensors(label, sensors):
+                names = []
+                for index, (key, variable) in enumerate(sensors, start=1):
+                    name = f"{prefix}_{label}{index}"
+                    idf["EnergyManagementSystem:Sensor"].append([name, key, variable])
+                    names.append(name)
+                # Keep Erl lines short even with hundreds of demand branches.
+                lines = [f"SET {label} = 0"]
+                for start in range(0, len(names), 8):
+                    group = " + ".join(names[start:start + 8])
+                    lines.append(f"SET {label} = {label} + {group}")
+                return lines
+
+            sensor_lines = (
+                add_sensors("P", power_sensors)
+                + add_sensors("H", heating_sensors)
+                + add_sensors("O", other_sensors)
+            )
+            program = f"{prefix}_Report"
+            idf["EnergyManagementSystem:Program"].append([
+                program,
+                *sensor_lines,
+                "SET H = @Max 0 H",
+                "SET O = @Max 0 O",
+                "SET E = P * SystemTimeStep * 3600",
+                *([
+                    "SET ELoadHeat = H * SystemTimeStep * 3600",
+                    "SET ELoadOther = O * SystemTimeStep * 3600",
+                ] if report_load else []),
+                "SET EHeat = 0",
+                "SET EOther = 0",
+                "SET EIdle = 0",
+                "IF H + O > 0",
+                "SET EHeat = E * H / (H + O)",
+                "SET EOther = E - EHeat",
+                "ELSE",
+                "SET EIdle = E",
+                "ENDIF",
+            ])
+            idf["EnergyManagementSystem:ProgramCallingManager"].append([
+                f"{program}_Manager", "EndOfSystemTimestepBeforeHVACReporting", program,
+            ])
+            outputs = {}
+            variables = [("HEATING", "EHeat"), (other_use, "EOther"), ("IDLE", "EIdle")]
+            if report_load:
+                variables += [("LOAD_HEATING", "ELoadHeat"), (f"LOAD_{other_use}", "ELoadOther")]
+            for use, variable in variables:
+                output = f"{prefix}_{use} Energy"
+                idf["EnergyManagementSystem:OutputVariable"].append([
+                    output, variable, "Summed", "SystemTimestep", program, "J",
+                ])
+                outputs[use] = ["EMS", output]
+            return outputs
+
+        # DHW pumps: inspect actual demand branches after DHW is appended.
+        # The source-side pump of a water/ground HP follows the same load-side split.
+        for index, source in enumerate(self.hotwater, start=1):
+            if source.idf_loopname not in idf["PlantLoop"].names:
+                continue
+
+            branches = idf["BranchList"][source.idf_demandbranchlistname]
+            heating_nodes = []
+            hotwater_nodes = []
+            for key, name in branches.items():
+                if not key.startswith("Branch ") or not name:
+                    continue
+                branch = idf["Branch"][name]
+                kind = branch["Component 1 Object Type"]
+                node = branch["Component 1 Inlet Node Name"]
+                if kind == "WaterUse:Connections":
+                    hotwater_nodes.append(node)
+                elif not kind.startswith(("Pipe:", "Pump:")):
+                    heating_nodes.append(node)
+            if not hotwater_nodes:
+                continue
+
+            names = [
+                f"VSDPump_for_{source.idf_objname}",
+                f"ConstantPump_for_{source.idf_objname}",
+                *[
+                    f"VSDPump_for_SourceLoop_for_{system.idf_get_objname(source, i)}"
+                    for i, system in enumerate(source.systems)
+                ],
+            ]
+            names = [name for name in names if name in pumps]
+            if not heating_nodes:
+                for name in names:
+                    pumps[name]["End-Use Subcategory"] = "EPS_HOTWATER"
+            elif names:
+                for name in names:
+                    pumps[name]["End-Use Subcategory"] = "EPS_SHARED_HOTWATER"
+                prefix = f"EPS_AUX_SHARED_{index}"
+                outputs = add_split(
+                    prefix,
+                    [(name, "Pump Electricity Rate") for name in names],
+                    [(node, "System Node Mass Flow Rate") for node in heating_nodes],
+                    [(node, "System Node Mass Flow Rate") for node in hotwater_nodes],
+                    "HOTWATER",
+                )
+                add_split_table(prefix, outputs)
+
+        # VRF/DX indoor fans: cooling/heating mode is determined by actual coil load.
+        # Their fan mode is cycling, so EIdle should be negligible.
+        index = 0
+        batch = 0
+        dx_outputs = {"HEATING": [], "COOLING": [], "IDLE": []}
+        for terminal in idf["ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"]:
+            fan = terminal["Supply Air Fan Object Name"]
+            if fans[fan]["End-Use Subcategory"] != "EPS_DX_INDOOR":
+                continue
+            index += 1
+            outputs = add_split(
+                f"EPS_DX_{index}",
+                [(fan, "Fan Electricity Rate")],
+                [(terminal["Heating Coil Object Name"], "Heating Coil Heating Rate")],
+                [(terminal["Cooling Coil Object Name"], "Cooling Coil Total Cooling Rate")],
+                "COOLING",
+            )
+            for use, pairs in outputs.items():
+                dx_outputs[use].extend(pairs)
+            # Existing IDD hotfix supports 1200 key/variable pairs per custom meter.
+            if index % 1000 == 0:
+                batch += 1
+                add_split_table(f"EPS_AUX_DX_{batch}", dx_outputs)
+                dx_outputs = {"HEATING": [], "COOLING": [], "IDLE": []}
+        if any(dx_outputs.values()):
+            add_split_table(f"EPS_AUX_DX_{batch + 1}", dx_outputs)
+
+        # EP 26.2 HVACVariableRefrigerantFlow.cc registers crankcase heater
+        # electricity under Cooling even during heating. Separate it by VRF
+        # outdoor unit actual mode; retain idle as its own metered quantity.
+        for index, outdoor in enumerate(idf["AirConditioner:VariableRefrigerantFlow"], start=1):
+            name = outdoor["Heat Pump Name"]
+            prefix = f"EPS_CRANKCASE_{index}"
+            outputs = add_split(
+                prefix,
+                [(name, "VRF Heat Pump Crankcase Heater Electricity Rate")],
+                [(name, "VRF Heat Pump Total Heating Rate")],
+                [(name, "VRF Heat Pump Total Cooling Rate")],
+                "COOLING",
+                report_load=True,
+            )
+            add_split_table(prefix, outputs)
+
+        # Remaining fans/pumps have an explicit fixed end use set in their builders.
+        for objects, enduse in ((fans, "Fans"), (pumps, "Pumps")):
+            categories = {obj["End-Use Subcategory"] for obj in objects.values()}
+            for category in categories:
+                if category in ("EPS_DX_INDOOR", "EPS_SHARED_HOTWATER"):
+                    continue
+                use = category.removeprefix("EPS_")
+                # Native subcategory meter aggregates all objects of this category.
+                fields[use].extend([None, f"{category}:{enduse}:Electricity"])
+
+        # The present ERV representation is ZoneVentilation:DesignFlowRate.
+        # Its fan electricity is reported by zone, not by ventilation object name.
+        for zone in {
+            obj["Zone or ZoneList or Space or SpaceList Name"]
+            for obj in idf["ZoneVentilation:DesignFlowRate"]
+            if obj["Ventilation Type"] != "Natural"
+        }:
+            fields["CIRCULATION"].extend([zone, "Zone Ventilation Fan Electricity Energy"])
+
+        for use, pairs in fields.items():
+            add_meter(table, f"EPS_AUX_{use}", pairs)
+
+        if len(table) > 2:
+            idf["Output:Table:Monthly"].append(table)
+
     @staticmethod
     def add_supply_system(
         idf   :IDF,
@@ -677,6 +883,7 @@ class EnergyModel:
 
             EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
             self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
+            self.add_auxiliary_outputs(idf)
 
         check_idf(idf)
         return idf

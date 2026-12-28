@@ -61,6 +61,7 @@ from . import (
     DistrictCooling   ,
     HeatStorageSystem ,
     SupplySystem      ,
+    AirHandlingUnit   ,
     VentilationSystem ,
     GeneratorSystem   ,
     PhotoVoltaicSystem,
@@ -303,10 +304,11 @@ class GreenRetrofitModel:
             "hotwater"   : self.hotwater_area,
             "lighting"   : self.lighting_area,
             "equipment"  : sum(zone.get_area(self) for zone in self.zone if (zone.profile.equipment or 0) > 0),
+            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
             "circulation": sum(
                 zone.get_area(self) for zone in self.zone
-                if zone.is_conditioned or zone.ventilation_systems
-                or (self.hotwater and (zone.profile.domestic_hotwater or 0) > 0)
+                if zone.ventilation_systems
+                or any(isinstance(system, AirHandlingUnit) for system in zone.supply_systems)
             ),
             "generation" : self.generation_area or self.area,
         }
@@ -1222,7 +1224,73 @@ class GreenRetrofitResult:
         else:
             energy["hotwater"] = [0.0] * 12
         return energy
-    
+
+    def get_auxiliary_uses(self) -> pd.DataFrame:
+        """Fan and pump electricity [kWh], split by the served end use."""
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240.
+        uses = pd.DataFrame(0.0, index=range(1, 13), columns=[
+            "heating", "cooling", "hotwater", "circulation",
+        ])
+        for report in self.result_use.tbl:
+            if report != "EPS_AUXILIARY_MONTHLY" and not re.fullmatch(
+                r"EPS_AUX_(DX|SHARED)_\d+_MONTHLY", report,
+            ):
+                continue
+            columns = {
+                column.removesuffix(" [kWh]"): column
+                for column in self.result_use.tbl[report].columns
+                if column.startswith("EPS_AUX_") and column.endswith(" [kWh]")
+            }
+            table = self.result_use.get_monthly_table(report, columns)
+            if report == "EPS_AUXILIARY_MONTHLY":
+                for use in uses.columns:
+                    name = f"EPS_AUX_{use.upper()}"
+                    if name in table:
+                        uses[use] += table[name]
+                continue
+
+            # Allocate standby after the system-timestep active split.
+            # Monthly shares when active; annual shares for entirely idle months.
+            name = report.removesuffix("_MONTHLY")
+            other = "hotwater" if "_SHARED_" in name else "cooling"
+            heating = table[f"{name}_HEATING"]
+            remaining = table[f"{name}_{other.upper()}"]
+            idle = table[f"{name}_IDLE"]
+            active = heating + remaining
+            annual = active.sum()
+            default = (
+                heating.sum() / annual if annual > 0
+                else float(self.model.heating_area > 0)
+            )
+            ratio = heating.div(active.where(active > 0)).fillna(default)
+            uses["heating"] += heating + idle * ratio
+            uses[other] += remaining + idle * (1 - ratio)
+
+        return uses    
+
+    def get_crankcase_heating_use(self) -> pd.Series:
+        """VRF crankcase electricity [kWh] to move from native Cooling to Heating."""
+        heating = pd.Series(0.0, index=range(1, 13))
+        for report in self.result_use.tbl:
+            if not re.fullmatch(r"EPS_CRANKCASE_\d+_MONTHLY", report):
+                continue
+            prefix = report.removesuffix("_MONTHLY")
+            uses = ("HEATING", "IDLE", "LOAD_HEATING", "LOAD_COOLING")
+            columns = {use: f"{prefix}_{use} [kWh]" for use in uses}
+            table = self.result_use.get_monthly_table(report, columns)
+
+            # There is no actual mode while idle. Allocate by this unit's
+            # monthly delivered heat/cool ratio; annual ratio if month is idle.
+            # If never active all year, keep the existing native Cooling label.
+            load = table["LOAD_HEATING"] + table["LOAD_COOLING"]
+            annual = load.sum()
+            default = table["LOAD_HEATING"].sum() / annual if annual > 0 else 0.0
+            ratio = table["LOAD_HEATING"].div(load.where(load > 0)).fillna(default)
+            heating += table["HEATING"] + table["IDLE"] * ratio
+
+        return heating
+
     def to_demands(self) -> pd.DataFrame | None:
         """Return monthly demand in kWh/m2.
 
@@ -1277,10 +1345,10 @@ class GreenRetrofitResult:
         
         usecol_map = {
             "heating"    : ["HEATING"],
-            "cooling"    : ["COOLING"],
+            "cooling"    : ["COOLING","HEATREJECTION"],
             "lighting"   : ["INTERIORLIGHTS","EXTERIORLIGHTS"],
             "equipment"  : ["INTERIOREQUIPMENT"],
-            "circulation": ["FANS","PUMPS","HEATRECOVERY","HEATREJECTION"],
+            "circulation": ["FANS","PUMPS","HEATRECOVERY"],
             "hotwater"   : ["WATERSYSTEMS"],
             "generators" : []
         }
@@ -1308,6 +1376,30 @@ class GreenRetrofitResult:
                 target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
                 df_site.loc[fuel,use] = df[target_cols].sum(axis=1).iloc[:12].astype(float).tolist()
             
+        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
+        # 156–158, 193–194, 223–225, 233–240.
+        # Reclassify electricity before applying end-use area normalization.
+        # Custom meters report more digits than the standard monthly table.
+        aux = self.get_auxiliary_uses()
+        fuel = Fuel.ELECTRICITY.name
+        native = pd.Series(df_site.loc[fuel, "circulation"], index=aux.index)
+        if (native - aux.sum(axis=1)).abs().max() > 0.03:
+            raise ValueError("Fan/pump electricity balance mismatch; rerun with auxiliary output meters.")
+        for use in ("heating", "cooling", "hotwater"):
+            df_site.loc[fuel, use] = (
+                pd.Series(df_site.loc[fuel, use], index=aux.index) + aux[use]
+            ).tolist()
+        df_site.loc[fuel, "circulation"] = aux["circulation"].tolist()
+        
+        # Native VRF crankcase electricity is already part of Cooling.
+        crankcase = self.get_crankcase_heating_use()
+        df_site.loc[fuel, "heating"] = (
+            pd.Series(df_site.loc[fuel, "heating"], index=crankcase.index) + crankcase
+        ).tolist()
+        df_site.loc[fuel, "cooling"] = (
+            pd.Series(df_site.loc[fuel, "cooling"], index=crankcase.index) - crankcase
+        ).tolist()
+
         # district heating and cooling
         table = self.result_use.tbl.get("EPS_DISTRICT_MONTHLY")
         if table is not None:
@@ -1330,7 +1422,7 @@ class GreenRetrofitResult:
 
         # EnergyPlus 26.2 (Boilers.cc, PlantLoopHeatPumpEIR.cc): plant fuel is metered under Heating.
         # EPlusSimple also assigns the district balance after absorption cooling to heating.
-        # Reclassify DHW before rounding. Pumps remain in circulation.
+        # Reclassify DHW source energy before rounding; pumps were split above.
         hotwater = self.get_hotwater_use()
         fuel_cell_energy = self.get_fuel_cell_energy()
         load = hotwater["load"]
