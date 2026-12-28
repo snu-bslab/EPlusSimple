@@ -71,6 +71,59 @@ class Fuel(str, Enum):
         return self.value  
 
 
+def _evaluate_rating_curve(
+    curve:IdfObject,
+    x:int|float,
+    y:int|float|None=None,
+    ) -> float:
+
+    # EnergyPlus 26.2 CurveManager: input and output limits of polynomial curves.
+    # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-performance-curves.html
+    x = min(max(x, curve["Minimum Value of x"]), curve["Maximum Value of x"])
+    terms = {
+        "Coefficient1 Constant": 1,
+        "Coefficient2 x": x,
+    }
+    if curve.idd.name != "Curve:Linear":
+        terms["Coefficient3 x**2"] = x**2
+
+    if curve.idd.name == "Curve:Cubic":
+        terms["Coefficient4 x**3"] = x**3
+    elif curve.idd.name == "Curve:Biquadratic":
+        y = min(max(y, curve["Minimum Value of y"]), curve["Maximum Value of y"])
+        terms.update({
+            "Coefficient4 y": y,
+            "Coefficient5 y**2": y**2,
+            "Coefficient6 x*y": x*y,
+        })
+
+    value = sum(curve[key] * term for key, term in terms.items())
+    if curve["Minimum Curve Output"] is not None:
+        value = max(value, curve["Minimum Curve Output"])
+    if curve["Maximum Curve Output"] is not None:
+        value = min(value, curve["Maximum Curve Output"])
+
+    return value
+
+
+def _convert_rating(
+    capacity:int|float|None,
+    cop:int|float,
+    capacity_modifier:float,
+    eir_modifier:float,
+    ) -> tuple[int|float|None, float]:
+
+    # Q(test) = Q(ref) * capacity_modifier
+    # P(test) = Q(test) / COP(ref) * eir_modifier
+    if not all(math.isfinite(value) and value > 0 for value in (capacity_modifier, eir_modifier)):
+        raise ValueError("Invalid capacity or EIR modifier at the prescribed rating condition.")
+
+    return (
+        capacity / capacity_modifier if capacity is not None else None,
+        cop * eir_modifier,
+    )
+
+
 class SourceSystem(ABC):
 
     @abstractmethod
@@ -213,6 +266,45 @@ class HeatPump(SourceSystem):
     def idf_objtypename(self) -> str: 
         return "AirConditioner:VariableRefrigerantFlow"
     
+    def convert_rating(self,
+        mode:str,
+        indoor_temperature:int|float,
+        outdoor_temperature:int|float,
+        outdoor_wetbulb_temperature:int|float|None=None,
+        ) -> tuple[int|float|None, float]:
+
+        # EnergyPlus 26.2, HVACVariableRefrigerantFlow.cc:
+        # choose the low-/high-temperature branch independently for CAPFT and EIRFT.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc
+        group = RefrigerantSourceGroup(self.name, [self])
+        objects = self.to_idf_main_object(group, 0)
+        curves = {
+            obj["Name"].rsplit(":", 1)[-1]: obj
+            for obj in objects if obj.idd.name.startswith("Curve:")
+        }
+        component = next(obj for obj in objects if obj.idd.name == self.idf_objtypename)
+
+        if mode == "Heating":
+            capacity, cop = self.heating_capacity, self.heating_cop
+            if component["Heating Performance Curve Outdoor Temperature Type"] == "WetBulbTemperature":
+                if outdoor_wetbulb_temperature is None:
+                    raise ValueError("Heating rating requires outdoor wet-bulb temperature.")
+                outdoor_temperature = outdoor_wetbulb_temperature
+        elif mode == "Cooling":
+            capacity, cop = self.cooling_capacity, self.cooling_cop
+        else:
+            raise ValueError(f"Unexpected heat pump rating mode: {mode}.")
+
+        def get_modifier(kind:str) -> float:
+            boundary = _evaluate_rating_curve(curves[f"{mode}{kind}Boundary"], indoor_temperature)
+            region = "HighTemp" if outdoor_temperature > boundary else "LowTemp"
+            return _evaluate_rating_curve(curves[f"{mode}{kind}MF_{region}"], indoor_temperature, outdoor_temperature)
+
+        return _convert_rating(
+            capacity, cop, get_modifier("Capa"),
+            get_modifier("EIR") * _evaluate_rating_curve(curves[f"{mode}EIRMF_LowPLR"], 1),
+        )
+
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
     
         curve_obj = [
@@ -501,6 +593,35 @@ class AirSourceHeatPump(HydronicHeatPump):
                 )
 
         return curves
+
+    def convert_heating_rating(self,
+        load_temperature:int|float,
+        outdoor_temperature:int|float,
+        ) -> tuple[int|float|None, float]:
+
+        group = HotWaterSourceGroup(self.name, [self])
+        curves = {
+            obj["Name"].rsplit(":", 1)[-1]: obj
+            for obj in self.to_idf_curve_object(group, 0)
+        }
+
+        # EP 26.2 PlantLoopHeatPumpEIR.cc, EIRPlantLoopHeatPump::doDefrost/calcPowerUsage.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/PlantLoopHeatPumpEIR.cc
+        # Match total metered electricity (compressor + defrost) and load-side heat.
+        capacity_modifier = _evaluate_rating_curve(curves["CapacityTemp"], load_temperature, outdoor_temperature)
+        eir_modifier = (
+            _evaluate_rating_curve(curves["EIRTemp"], load_temperature, outdoor_temperature)
+            * _evaluate_rating_curve(curves["EIRPLR"], 1)
+        )
+        # Current TimedEmpirical control uses this curve's upper outdoor limit.
+        if outdoor_temperature <= curves["DefrostLoad"]["Maximum Value of x"]:
+            frequency = _evaluate_rating_curve(curves["DefrostFrequency"], outdoor_temperature)
+            load = _evaluate_rating_curve(curves["DefrostLoad"], outdoor_temperature)
+            energy = _evaluate_rating_curve(curves["DefrostEnergy"], outdoor_temperature)
+            capacity_modifier *= 1 + frequency * load
+            eir_modifier = eir_modifier * (1 + load) + energy * frequency / capacity_modifier
+
+        return _convert_rating(self.heating_capacity, self.heating_cop, capacity_modifier, eir_modifier)
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 
@@ -1072,6 +1193,30 @@ class Chiller(SourceSystem):
                 f"{prefix}_Manager", "InsideHVACSystemIterationLoop", f"{prefix}_Program",
             ]),
         ]
+
+    def convert_rating(self,
+        chilled_water_temperature:int|float,
+        condenser_temperature:int|float,
+        ) -> tuple[int|float|None, float]:
+
+        # Evaluate the normalized Q1 curves used by the actual Electric:EIR object.
+        group = ChilledWaterSourceGroup(self.name, [self], [], "variable")
+        objects = self.to_idf_main_object(group, 0)
+        curves = {obj["Name"]: obj for obj in objects if obj.idd.name.startswith("Curve:")}
+        component = next(obj for obj in objects if obj.idd.name == self.idf_objtypename)
+        capacity_curve = curves[component["Cooling Capacity Function of Temperature Curve Name"]]
+        eir_curve = curves[component["Electric Input to Cooling Output Ratio Function of Temperature Curve Name"]]
+        plr_curve = curves[component["Electric Input to Cooling Output Ratio Function of Part Load Ratio Curve Name"]]
+
+        # Cooling-tower fans and loop pumps are outside the Reference COP.
+        # Air-cooled condenser fan power is already included in the Q1 curves.
+        # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/chillers.html
+        return _convert_rating(
+            self.capacity, self.cop,
+            _evaluate_rating_curve(capacity_curve, chilled_water_temperature, condenser_temperature),
+            _evaluate_rating_curve(eir_curve, chilled_water_temperature, condenser_temperature)
+            * _evaluate_rating_curve(plr_curve, 1),
+        )
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
 

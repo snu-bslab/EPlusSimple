@@ -23,6 +23,7 @@ from ..constants import (
     SpecialTag,
     AUTOID_PREFIX ,
 )
+from idragon import dragon
 
 # ---------------------------------------------------------------------------- #
 #                                 SOURCE SYSTEM                                #
@@ -200,8 +201,8 @@ class DXHeatPump(SourceSystem):
         )
     
     def to_dragon(self) -> dragon.HeatPump:
-        
-        return dragon.HeatPump(
+
+        heatpump = dragon.HeatPump(
             self.ID,
             self.fuel.to_dragon(),
             self.heating_cop,
@@ -209,6 +210,18 @@ class DXHeatPump(SourceSystem):
             self.heating_capacity,
             self.cooling_capacity,
         )
+
+        # KS C 9306 / KS B ISO 15042: standard cooling (27 DB / 19 WB,
+        # outdoor 35 DB / 24 WB) and heating (20 DB / 15 WB, outdoor 7 DB / 6 WB).
+        # https://standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSC9306
+        # Keep the IDF gross equipment boundary; the indoor supply fan is separate.
+        # For gas/LPG VRF, the EP main input energy is entirely the selected fuel;
+        # input COP must use HHV fuel input alone and exclude electrical auxiliaries.
+        # An aggregate gas+electric rating cannot be split without test data.
+        heatpump.heating_capacity, heatpump.heating_cop = heatpump.convert_rating("Heating", 20, 7, 6)
+        heatpump.cooling_capacity, heatpump.cooling_cop = heatpump.convert_rating("Cooling", 19, 35, 24)
+
+        return heatpump
         
     """ representation
     """
@@ -361,14 +374,22 @@ class HydronicHeatPump(SourceSystem):
 class AirSourceHeatPump(HydronicHeatPump):
     
     def to_dragon(self) -> dragon.AirSourceHeatPump:
-        
-        return dragon.AirSourceHeatPump(
+
+        heatpump = dragon.AirSourceHeatPump(
             self.ID,
             self.heating_cop,
             self.cooling_cop,
             self.heating_capacity,
             self.cooling_capacity,
         )
+
+        # KEA high-efficiency air-to-water heat pump rating conditions:
+        # cooling A35/W7; heating A7/W45.
+        # https://www.law.go.kr/LSW/flDownload.do?bylClsCd=200201&flSeq=155582041#page=248
+        # The existing iDragon temperature curves are already normalized at these temperatures.
+        # iDragon handles the EP-specific full-load defrost correction.
+        heatpump.heating_capacity, heatpump.heating_cop = heatpump.convert_heating_rating(45, 7)
+        return heatpump
 
 
 class WaterSourceHeatPump(HydronicHeatPump):
@@ -693,6 +714,15 @@ class Chiller(SourceSystem):
             condenser_type=self.condenser_type,
         )
         
+        # Domestic representative test point for a water-cooled chiller:
+        # chilled water outlet 7 C, condenser water inlet 32 C.
+        # https://worldenergy.co.kr/wp-content/uploads/2021/06/월드에너지카탈로그터보냉동기_2021.06.pdf#page=9
+        # Air-cooled rating: chilled water outlet 7 C, outdoor DB 35 C.
+        # Reuse the already-normalized Q1 iDragon curves, without imposing an
+        # EP reference temperature or copying any curve coefficients here.
+        dragonized_chiller.capacity, dragonized_chiller.cop = dragonized_chiller.convert_rating(
+            7, 35 if self.condenser_type == "air" else 32,
+        )
         return dragonized_chiller
     
     """ representation
