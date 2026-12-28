@@ -28,9 +28,9 @@ figuredir     = Path(__file__).parents[2] / "docs/_figures/RTR"
 #                                   FUNCTIONS                                  #
 # ---------------------------------------------------------------------------- #
 
-def grrs2df(grrs_dict: dict[str, GreenRetrofitResult]):
-    
-     # --- 1) 카테고리별 키 정의 ---
+def grrs2df(grrs_dict:dict[str, dict]):
+
+    # RTR: annual energy per total floor area (same basis as earlier versions).
     FUEL = {
         "전기": "ELECTRICITY",
         "가스": "NATURALGAS",
@@ -48,42 +48,54 @@ def grrs2df(grrs_dict: dict[str, GreenRetrofitResult]):
     }
 
     SUM = {
-        "소요량": ("site_uses", "total_annual"),
-        "1차소요량": ("source_uses", "total_annual"),
-        "온실가스": ("co2", "total_annual"),
-        "비용": ("cost", "total_annual"),
+        "소요량": "site_uses",
+        "1차소요량": "source_uses",
+        "온실가스": "co2",
+        "비용": "cost",
     }
 
     rows = []
-
-    # --- 2) DataFrame row 생성 ---
     for name, d in grrs_dict.items():
+        areas = d["building"]["area"]
+        total_area = areas["total"]
+        if total_area <= 0:
+            raise ValueError(f"Invalid total floor area: {name}")
+
+        annual = {
+            metric: pd.DataFrame({
+                use: {
+                    fuel: sum(monthly) * areas["generation" if use == "generators" else use] / total_area
+                    for fuel, monthly in fuels.items()
+                }
+                for use, fuels in d["energy_results"][metric].items()
+            })
+            for metric in SUM.values()
+        }
+        net = {
+            metric: df.drop(columns="generators").sum(axis=1) - df["generators"]
+            for metric, df in annual.items()
+        }
+
         row = {}
-
-        # 연료별
         for col_name, key in FUEL.items():
-            row[("연료별 소요량", col_name)] = d["summary_per_area"]["site_uses"][key]
+            row[("연료별 소요량", col_name)] = net["site_uses"][key]
 
-        # 용도별
         for col_name, key in USE.items():
-            row[("용도별 소요량", col_name)] = d["summary_per_area"]["site_uses"][key]
+            row[("용도별 소요량", col_name)] = annual["site_uses"][key].sum()
 
-        # 합계
-        for col_name, (group, key) in SUM.items():
-            row[("합계", col_name)] = d["summary_per_area"][group][key]
-        row[("합계", "비용")] /= 1000  # 단위 변환 (천원)
-        # name 추가
+        for col_name, metric in SUM.items():
+            row[("합계", col_name)] = net[metric].sum()
+
+        row[("합계", "비용")] /= 1000
         row[("", "name")] = name
-
         rows.append(row)
 
-    # --- 3) MultiIndex DataFrame 생성 ---
     df = pd.DataFrame(rows)
     df = df.reindex(columns=[("", "name")] + [c for c in df.columns if c != ("", "name")])
     df.set_index(("", "name"), inplace=True)
     df.index.name = "유형"
     df.columns = pd.MultiIndex.from_tuples(df.columns)
-    
+
     return df
 
 def df2latex(df: pd.DataFrame) -> str:
@@ -100,15 +112,7 @@ def df2latex(df: pd.DataFrame) -> str:
 # ---------------------------------------------------------------------------- #
 
 def _get_rtr_result(grr:GreenRetrofitResult) -> dict:
-    return {
-        "summary_per_area": {
-            name: grr.summarize(df, gross=False)
-            for name, df in zip(
-                ["site_uses", "source_uses", "co2", "cost"],
-                [grr.to_site_uses(), grr.to_source_uses(), grr.to_co2(), grr.to_cost()],
-            )
-        }
-    }
+    return grr.to_dict()
 
 def _worker_profile(profile):
     """단일 프로필 시뮬레이션을 위한 독립적인 워커 함수"""
