@@ -27,6 +27,7 @@ from .construction import (
 )
 from .profile import (
     Schedule,
+    ScheduleType,
 )
 from .hvac import (
     SupplySystem              ,
@@ -808,13 +809,22 @@ class Zone:
         ):
             return []
 
-        if self.profile.occupant is None:
+        occupant = self.profile.occupant
+        if not isinstance(occupant, Schedule) or occupant.max == 0:
             return []
+
+        # EnergyPlus 26.2 I/O Reference, ZoneVentilation:DesignFlowRate:
+        # Flow/Person uses design occupancy; Schedule Name scales the design flow.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-airflow.html
+        # Normalize by the annual maximum, as in SupplyGroup.idf_get_ventilation_schedules().
+        outdoor_air_fraction = (occupant / occupant.max).astype(ScheduleType.FRACTION)
+        outdoor_air_fraction.name = f"ZoneVent_for_{self.name}_OutdoorAirFraction"
 
         BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
         ventilation_fields = {
             "Name": f"NaturalVentilation:{self.name}",
             "Zone or ZoneList or Space or SpaceList Name": self.name,
+            "Schedule Name": outdoor_air_fraction.name,
             "Design Flow Rate Calculation Method": "Flow/Person",
             "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
         }
@@ -831,11 +841,14 @@ class Zone:
                 "Fan Total Efficiency": 0.85,
             })
 
-        return [IdfObject(
-            "ZoneVentilation:DesignFlowRate",
-            ventilation_fields,
-            ignore_default=False,
-        )]    
+        return [
+            outdoor_air_fraction.to_idf_object(),
+            IdfObject(
+                "ZoneVentilation:DesignFlowRate",
+                ventilation_fields,
+                ignore_default=False,
+            ),
+        ]
 
     def to_idf_load_object(self, *, include_hvac:bool=True) -> list[IdfObject]:
         
