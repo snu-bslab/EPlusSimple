@@ -1938,9 +1938,27 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
     @property
     def idf_objtypename(self) -> str:
-        return "Chiller:Absorption"
+        return "Chiller:Absorption:Indirect"
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+
+        # The indirect model applies cycling once, to the full-load heat input
+        # ratio multiplied by nominal capacity (EnergyPlus 26.2 ChillerIndirectAbsorption.cc).
+        name = self.idf_get_objname(group, index)
+        curve_obj = [
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:GeneratorHeatInputPLR",
+                0.03303 / self.cop, 0.6852 / self.cop, 0.2818 / self.cop,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+            IdfObject("Curve:Quadratic", [
+                f"Curve_for_{name}:PumpElectricInputPLR",
+                1, 0, 0,
+                0, 1,
+                None, None, "Dimensionless", "Dimensionless",
+            ]),
+        ]
 
         component_obj = [
             IdfObject(self.idf_objtypename, {
@@ -1958,12 +1976,8 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
                 "Design Condenser Inlet Temperature": 35,
                 "Design Chilled Water Flow Rate"  : "autosize",
                 "Design Condenser Water Flow Rate": "autosize",
-                "Coefficient 1 of the Hot Water or Steam Use Part Load Ratio Curve": 0.03303 / self.cop,
-                "Coefficient 2 of the Hot Water or Steam Use Part Load Ratio Curve": 0.6852  / self.cop,
-                "Coefficient 3 of the Hot Water or Steam Use Part Load Ratio Curve": 0.2818 / self.cop,
-                "Coefficient 1 of the Pump Electric Use Part Load Ratio Curve": 1,
-                "Coefficient 2 of the Pump Electric Use Part Load Ratio Curve": 0,
-                "Coefficient 3 of the Pump Electric Use Part Load Ratio Curve": 0,
+                "Generator Heat Input Function of Part Load Ratio Curve Name": f"Curve_for_{name}:GeneratorHeatInputPLR",
+                "Pump Electric Input Function of Part Load Ratio Curve Name": f"Curve_for_{name}:PumpElectricInputPLR",
                 "Chilled Water Outlet Temperature Lower Limit": 5,
                 "Generator Inlet Node Name" : f"{self.idf_get_objname(group, index)} Generator InletNode",
                 "Generator Outlet Node Name": f"{self.idf_get_objname(group, index)} Generator OutletNode",
@@ -1974,7 +1988,7 @@ class HotWaterAbsorptionChiller(DirectFiredAbsorptionChiller):
 
         subloop_obj = self.to_idf_generator_object(group, index) + self.coolingtower.to_idf_object(self, group, index)
 
-        return component_obj+subloop_obj
+        return curve_obj+component_obj+subloop_obj
 
     def to_idf_generator_object(self,
         group:SourceGroup|None=None,
