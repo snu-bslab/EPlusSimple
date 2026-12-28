@@ -328,7 +328,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \paragraph{generation\_system\_assignments (발전설비 배치)} 건물에 설치되는 태양광패널, 풍력발전기, 연료전지 및 전력저장장치의 ID와 설치 대수 목록. 설치하지 않는 경우 빈 배열 \texttt{[]}을 입력한다.
 
-\paragraph{hotwater\_loop\_ids (급탕 루프)} 급탕에 사용하는 온수 루프의 ID 목록이다. 루프에 배치한 보일러, 지역난방 또는 히트펌프가 급탕을 공급한다. 여러 대를 배치하면 연료전지의 월별 급탕 공급열을 차감한 잔여 급탕부하를 배치 대수에 따라 균등하게 분담한다. 빈 배열 \texttt{[]}은 급탕 생산설비를 적용하지 않는 경우이다.
+\paragraph{hotwater\_loop\_ids (급탕 루프)} 급탕에 사용하는 온수 루프의 ID 목록이다. 루프에 배치한 보일러, 지역난방, 히트펌프, 흡수식냉온수기 또는 태양열 집열기가 급탕을 공급한다. 빈 배열 \texttt{[]}은 급탕 생산설비를 적용하지 않는 경우이다.
 
 \subsubsection{floor (층)} \label{subsubsection:ioref:floor}
 하위 \hyperref[subsubsection:ioref:zone]{\texttt{zone}}들을 층 단위로 구분하기 위한 클래스이다.
@@ -348,7 +348,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{name               }{\TypeTag{S}}{ \ReqTag{R} }{}{}{}{}
   \jsontablerow{height             }{\TypeTag{F}}{ \ReqTag{R} }{}{}{(0,$Inf$)}{m}
   \jsontablerow{profile_id         }{\TypeTag{S}}{ \ReqTag{R} }{}{}{\needtobeexplain}{}
-  \jsontablerow{light_density      }{\TypeTag{F}}{ \ReqTag{R} }{}{}{[0,$Inf$)}{W/m^{2}}
+  \jsontablerow{lighting_system_assignments}{[ \hyperref[subsubsection:ioref:lightingassignment]{\shortstack{\texttt{lighting\_system\_}\\\texttt{assignment}}} ]}{\ReqTag{R}}{}{}{[0,$Inf$)}{}
   \jsontablerow{supply_system_ids  }{[ \TypeTag{S} ]}{ \ReqTag{R} }{}{}{\hyperref[subsubsection:ioref:supplysystems]{\texttt{supply\_\allowbreak system}}의 \texttt{id}}{}
   \jsontablerow{ventilation_system_assignments}{[ \hyperref[subsubsection:ioref:ventilationassignment]{\shortstack{\texttt{ventilation\_system\_}\\\texttt{assignment}}} ]}{\ReqTag{R}}{}{}{[0, $Inf$)}{}
   \jsontablerow{surfaces           }{[ \hyperref[subsubsection:ioref:surface]{\texttt{surface}} ]}{ \ReqTag{R} }{}{}{[0, $Inf$)}{}
@@ -362,7 +362,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \paragraph{profile\_id (용도프로필 식별자)} 존의 용도프로필. 기본 제공 항목은 ``@'' 뒤에 용도명을 붙여 입력하며 (예: ``@소규모사무실''), 사용자 정의 항목은 \texttt{resources.profiles}에 정의한 \texttt{profile}의 \texttt{id}로 참조한다. 
 
-\paragraph{light\_density (조명밀도)} 조명 밀도.
+\paragraph{lighting\_system\_assignments (조명설비 배치)} 존에 배치하는 조명설비의 ID와 설치 개수 목록이다.
 
 \paragraph{supply\_system\_ids (공급 설비)} 공급시스템의 ID 목록. 동일한 ID를 중복입력할 수 없으며, 바닥난방(radiant\_floor) 또는 전기바닥난방(electric\_radiant\_floor) 시스템은 같은 실에 2개 이상 입력할 수 없다.
 
@@ -407,7 +407,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \paragraph{name (이름)} 사용자 편의를 위해 제공되는 면 구별 식별자. 중복, 사용가능한 문자에 제한이 없으며, 시뮬레이션에 직접 사용되지 않는다.
 
-\paragraph{type (유형)} 면의 유형. 천장(``ceiling''), 바닥(``floor''), 벽체(``wall'')로 구분된다. 유형이 바닥(``floor'')인 면의 면적은 해당 \texttt{zone}의 면적에 포함되며, 유형이 천장(``ceiling'')인 면은 경계조건이 외기(``outdoors'')인 경우 쿨루프 적용이 가능하다.
+\paragraph{type (유형)} 면의 유형. 천장(``ceiling''), 바닥(``floor''), 벽체(``wall'')로 구분된다. 유형이 바닥(``floor'')인 면은 물리적 바닥면을 기준으로 해당 \texttt{zone}의 바닥면적에 포함되며, 유형이 천장(``ceiling'')인 면은 경계조건이 외기(``outdoors'')인 경우 쿨루프 적용이 가능하다.
 
 \paragraph{boundary\_condition (경계조건)} 면의 경계조건. 일사와 바람의 영향을 받고 외기와 열교환을 하는 외기(``outdoors''), 다른 \texttt{zone}과 열교환을 하는 존(``zone''), 지면과 열교환을 하는 지면(``ground''), 어떠한 열교환도 하지 않고 축열의 역할만 담당하는 단열(``adiabatic'')로 구분된다 (Figure \ref{fig:surface_bo_description}).
 
@@ -423,7 +423,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \paragraph{adjacent\_zone\_id (인접존 식별자)} 인접존 ID. 면의 경계조건을 ``zone''으로 설정한 경우에만 입력한다.
 
-\paragraph{construction\_id (구조체 식별자)} 구조체 ID. 사용자 정의 구조체는 \texttt{resources.surface\_constructions}의 \texttt{id}로 참조한다. ``@open''은 두 존 사이의 열린 경계, ``@vintage\_regulation''은 건물 허가일자에 따른 법규 구조체, ``@current\_regulation''은 실행일 기준 법규 구조체를 적용한다. 법규 구조체는 면의 유형, 경계조건, 기후지역, 공동주택 여부 및 바닥난방 적용 여부에 따라 결정된다. 다른 존에 접한 벽체는 법규 구조체 대신 기본 내벽 구조체를 적용한다. 변수 생략 또는 \texttt{null} 입력은 허용되지 않는다.
+\paragraph{construction\_id (구조체 식별자)} 구조체 ID. 사용자 정의 구조체는 \texttt{resources.surface\_constructions}의 \texttt{id}로 참조한다. ``@open''은 물리적 구조체가 없는 개방 경계, ``@vintage\_regulation''은 건물 허가일자에 따른 법규 구조체, ``@current\_regulation''은 실행일 기준 법규 구조체를 적용한다. 법규 구조체는 면의 유형, 경계조건, 기후지역, 공동주택 여부 및 바닥난방 적용 여부에 따라 결정된다. 다른 존에 접한 벽체는 법규 구조체 대신 기본 내벽 구조체를 적용한다. 변수 생략 또는 \texttt{null} 입력은 허용되지 않는다.
 
 \paragraph{coolroof\_reflectance (쿨루프 반사율)} 지붕면의 태양 반사율. 쿨루프(Cool Roof)시공이 적용된 경우에만 입력하며, 속성을 생략하거나 \texttt{null}을 입력하면 쿨루프를 적용하지 않는다.
 
@@ -458,6 +458,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{materials               }{[ \hyperref[subsubsection:ioref:material]{\texttt{material}} ]}{\ReqTag{R}}{}{}{[0, $Inf$)}{}
   \jsontablerow{surface_constructions   }{[ \hyperref[subsubsection:ioref:construction]{\texttt{surface\_construction}} ]}{\ReqTag{R}}{}{}{[0, $Inf$)}{}
   \jsontablerow{fenestration_constructions}{[ \hyperref[subsubsection:ioref:fenestrationconstruction]{\texttt{fenestration\_construction}} ]}{\ReqTag{R}}{}{}{[0, $Inf$)}{}
+  \jsontablerow{lighting_systems        }{\hyperref[subsubsection:ioref:lightingsystems]{\texttt{lighting\_systems}}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{supply_systems          }{\hyperref[subsubsection:ioref:supplysystems]{\texttt{supply\_systems}}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{loops}{\hyperref[subsubsection:ioref:loops]{\texttt{loops}}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{source_systems          }{\hyperref[subsubsection:ioref:sourcesystems]{\texttt{source\_systems}}}{\ReqTag{R}}{}{}{}{}
@@ -473,6 +474,8 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \paragraph{surface\_constructions (면 구조체 목록)} 면에 적용하는 사용자 정의 구조체의 목록.
 
 \paragraph{fenestration\_constructions (개구부 구조체 목록)} 개구부에 적용하는 사용자 정의 구조체의 목록.
+
+\paragraph{lighting\_systems (조명설비 목록)} 조명설비의 종류별 목록.
 
 \paragraph{supply\_systems (공급설비 목록)}
 건물에 정의된 공급설비를 종류별로 구분하여 저장하는 객체이다.
@@ -491,6 +494,108 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \paragraph{ventilation\_systems (환기설비 목록)} 환기설비를 종류별로 구분하여 저장하는 객체이다. 설비가 없는 경우에도 \texttt{energy\_recovery\_ventilator}에 빈 배열 \texttt{[]}을 입력한다.
 
 \paragraph{generation\_systems (발전설비 목록)} 태양광패널, 풍력발전기, 연료전지 및 전력저장장치의 사양을 정의한다.
+
+\subsubsection{lighting\_systems (조명설비)} \label{subsubsection:ioref:lightingsystems}
+
+조명설비의 종류별 목록이다.
+
+\jsontable{lighting\_systems}{
+  \jsontablerow{lighting_density}{[ \hyperref[subsubsection:ioref:lightingdensity]{\texttt{lighting\_density}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+  \jsontablerow{luminaire}{[ \hyperref[subsubsection:ioref:luminaire]{\texttt{luminaire}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+  \jsontablerow{prism}{[ \hyperref[subsubsection:ioref:prism]{\texttt{prism}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+  \jsontablerow{light_duct}{[ \hyperref[subsubsection:ioref:lightduct]{\texttt{light\_duct}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+}
+
+\paragraph{lighting\_density (조명밀도 목록)} 조명밀도의 목록.
+
+\paragraph{luminaire (등기구 목록)} 등기구의 목록.
+
+\paragraph{prism (프리즘 목록)} 프리즘의 목록.
+
+\paragraph{light\_duct (광덕트 목록)} 광덕트의 목록.
+
+\subsubsection{lighting\_system\_assignment (조명설비 배치)} \label{subsubsection:ioref:lightingassignment}
+
+존에 배치되는 조명설비의 사양과 설치 개수를 정의하는 객체이다.
+
+\jsontable{lighting\_system\_assignment}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{\hyperref[subsubsection:ioref:lightingsystems]{조명설비}의 \texttt{id}}{}
+  \jsontablerow{count}{\TypeTag{I}}{\ReqTag{R}}{}{}{[1,$Inf$)}{}
+}
+
+\paragraph{id (식별자)} 조명설비의 식별자.
+
+\paragraph{count (설치 개수)} 동일 사양의 설치 개수.
+
+\subsubsection{lighting\_density (조명밀도)} \label{subsubsection:ioref:lightingdensity}
+
+단위면적당 조명 정격전력을 나타내는 설비이다.
+
+\jsontable{lighting\_density}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{density}{\TypeTag{F}}{\ReqTag{R}}{}{}{[0,$Inf$)}{W/m^2}
+}
+
+\paragraph{id (식별자)} 조명밀도의 식별자.
+
+\paragraph{name (이름)} 조명밀도의 이름.
+
+\paragraph{density (조명밀도)} 단위면적당 조명 정격소비전력.
+
+\subsubsection{luminaire (등기구)} \label{subsubsection:ioref:luminaire}
+
+개별 등기구이다.
+
+\jsontable{luminaire}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{power}{\TypeTag{F}}{\ReqTag{R}}{}{}{[0,$Inf$)}{W}
+}
+
+\paragraph{id (식별자)} 등기구의 식별자.
+
+\paragraph{name (이름)} 등기구의 이름.
+
+\paragraph{power (소비전력)} 등기구 한 개의 정격 소비전력.
+
+\subsubsection{prism (프리즘)} \label{subsubsection:ioref:prism}
+
+프리즘을 이용한 집광채광설비이다.
+
+\jsontable{prism}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{area}{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,$Inf$)}{m^2}
+  \jsontablerow{efficiency}{\TypeTag{F}}{\ReqTag{R}}{}{}{[0,1]}{1}
+}
+
+\paragraph{id (식별자)} 프리즘의 식별자.
+
+\paragraph{name (이름)} 프리즘의 이름.
+
+\paragraph{area (면적)} 프리즘 한 개의 집광 개구 면적.
+
+\paragraph{efficiency (광전달효율)} 입사 광속 대비 유효 전달 광속의 비.
+
+\subsubsection{light\_duct (광덕트)} \label{subsubsection:ioref:lightduct}
+
+광덕트를 이용한 집광채광설비이다.
+
+\jsontable{light\_duct}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{area}{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,$Inf$)}{m^2}
+  \jsontablerow{efficiency}{\TypeTag{F}}{\ReqTag{R}}{}{}{[0,1]}{1}
+}
+
+\paragraph{id (식별자)} 광덕트의 식별자.
+
+\paragraph{name (이름)} 광덕트의 이름.
+
+\paragraph{area (면적)} 광덕트 한 개의 집광 개구 면적.
+
+\paragraph{efficiency (광전달효율)} 입사 광속 대비 유효 전달 광속의 비.
 
 \subsubsection{supply\_systems (공급설비)}
 \label{subsubsection:ioref:supplysystems}
@@ -628,7 +733,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{pump_type}{\TypeTag{E}}{\ReqTag{R}}{}{}{\shortstack{\texttt{constant}\\\texttt{variable}}}{}
 }
 
-\paragraph{source\_system\_assignments (생산설비 배치)} 보일러(\texttt{boiler}), 지역난방(\texttt{district\_heating}), 공기열·수열·지열 히트펌프를 배치할 수 있다. 같은 루프에 서로 다른 종류의 생산설비를 함께 배치할 수 있다.
+\paragraph{source\_system\_assignments (생산설비 배치)} 보일러(\texttt{boiler}), 지역난방(\texttt{district\_heating}), 공기열·수열·지열 히트펌프, 흡수식냉온수기(\texttt{absorption\_chiller\_heater}), 태양열 집열기(\texttt{solar\_thermal\_collector})를 배치할 수 있다. 같은 루프에 서로 다른 종류의 생산설비를 함께 배치할 수 있다.
 
 \paragraph{pump\_type (펌프 형식)} 온수 순환펌프를 정속(\texttt{constant}) 또는 변속(\texttt{variable})으로 지정한다.
 
@@ -658,7 +763,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 }
 \endgroup
 
-\paragraph{source\_system\_assignments (생산설비 배치)} 전기식 냉동기(\texttt{chiller}), 흡수식 냉동기(\texttt{absorption\_chiller}), 지역냉방(\texttt{district\_cooling}), 공기열·수열·지열 히트펌프를 배치할 수 있다.
+\paragraph{source\_system\_assignments (생산설비 배치)} 전기식 냉동기(\texttt{chiller}), 흡수식 냉동기(\texttt{absorption\_chiller}), 흡수식냉온수기(\texttt{absorption\_chiller\_heater}), 지역냉방(\texttt{district\_cooling}), 공기열·수열·지열 히트펌프를 배치할 수 있다.
 
 \paragraph{heat\_storage\_system\_assignments (축열설비 배치)} 빙축열조와 수축열조의 ID 및 설치 대수를 입력한다.
 
@@ -713,6 +818,8 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{ground_source_heatpump}{[ \hyperref[subsubsection:ioref:groundsourceheatpump]{\texttt{ground\_source\_heatpump}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
   \jsontablerow{chiller}{[ \hyperref[subsubsection:ioref:chiller]{\texttt{chiller}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
   \jsontablerow{absorption_chiller}{[ \hyperref[subsubsection:ioref:absorptionchiller]{\texttt{absorption\_chiller}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+  \jsontablerow{absorption_chiller_heater}{[ \hyperref[subsubsection:ioref:absorptionchillerheater]{\shortstack{\texttt{absorption\_chiller\_}\\\texttt{heater}}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
+  \jsontablerow{solar_thermal_collector}{[ \hyperref[subsubsection:ioref:solarthermal]{\shortstack{\texttt{solar\_thermal\_}\\\texttt{collector}}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
   \jsontablerow{district_cooling}{[ \hyperref[subsubsection:ioref:districtcooling]{\texttt{district\_cooling}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
   \jsontablerow{boiler}{[ \hyperref[subsubsection:ioref:boiler]{\texttt{boiler}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
   \jsontablerow{steam_boiler}{[ \hyperref[subsubsection:ioref:steamboiler]{\texttt{steam\_boiler}} ]}{\ReqTag{O}}{}{}{[0,$Inf$)}{}
@@ -771,7 +878,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \subsubsection{water\_source\_heatpump (수열 히트펌프)} \label{subsubsection:ioref:watersourceheatpump}
 
-열원수와 열을 교환하여 온수 또는 냉수를 생산하는 전기식 히트펌프이다. 열원수 온도는 난방 시 $10\,^{\circ}\mathrm{C}$, 냉방 시 $15\,^{\circ}\mathrm{C}$로 가정한다. 아래 여섯 속성은 모두 명시한다.
+열원수와 열을 교환하여 온수 또는 냉수를 생산하는 전기식 히트펌프이다. 아래 여섯 속성은 모두 명시한다.
 
 \jsontable{water\_source\_heatpump}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
@@ -796,7 +903,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \subsubsection{ground\_source\_heatpump (지열 히트펌프)} \label{subsubsection:ioref:groundsourceheatpump}
 
-지중을 열원으로 온수 또는 냉수를 생산하는 전기식 히트펌프이다. 지중측 순환수 온도는 난방 시 $5\,^{\circ}\mathrm{C}$, 냉방 시 $25\,^{\circ}\mathrm{C}$로 가정한다. 아래 여섯 속성은 모두 명시한다.
+지중을 열원으로 온수 또는 냉수를 생산하는 전기식 히트펌프이다. 아래 여섯 속성은 모두 명시한다.
 
 \jsontable{ground\_source\_heatpump}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
@@ -827,21 +934,23 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{compressor_type}{\TypeTag{E}}{\ReqTag{R}}{}{}{\shortstack{turbo \\ screw \\ reciprocating}}{}
-  \jsontablerow{condensor_type}{\TypeTag{E}}{\ReqTag{R}}{}{}{air 또는 water}{}
+  \jsontablerow{condenser_type}{\TypeTag{E}}{\ReqTag{R}}{}{}{air 또는 water}{}
   \jsontablerow{capacity_cooling}{\TypeTag{F}}{\ReqTag{R}}{자동산정}{}{\shortstack{$(0,\infty)$\\또는 \texttt{null}}}{W}
   \jsontablerow{cop_cooling}{\TypeTag{F}}{\ReqTag{R}}{상세설명 참고}{}{\shortstack{$(0,\infty)$\\또는 \texttt{null}}}{W/W}
-  \jsontablerow{coolingtower_type}{\TypeTag{E}}{\ReqTag{CR}}{}{\shortstack{\texttt{condensor\_type}\\ = \texttt{water}}}{open 또는 closed}{}
-  \jsontablerow{coolingtower_control}{\TypeTag{E}}{\ReqTag{CR}}{}{\shortstack{\texttt{condensor\_type}\\ = \texttt{water}}}{\shortstack{single-speed \\ two-speed}}{}
-  \jsontablerow{coolingtower_capacity}{\TypeTag{F}}{\ReqTag{CR}}{}{\shortstack{\texttt{condensor\_type}\\ = \texttt{water}}}{$(0,\infty)$ 또는 \texttt{null}}{W}
+  \jsontablerow{coolingtower_type}{\TypeTag{E}}{\ReqTag{CR}}{}{\shortstack{\texttt{condenser\_type}\\ = \texttt{water}}}{open 또는 closed}{}
+  \jsontablerow{coolingtower_control}{\TypeTag{E}}{\ReqTag{CR}}{}{\shortstack{\texttt{condenser\_type}\\ = \texttt{water}}}{\shortstack{single-speed \\ two-speed}}{}
+  \jsontablerow{coolingtower_capacity}{\TypeTag{F}}{\ReqTag{CR}}{}{\shortstack{\texttt{condenser\_type}\\ = \texttt{water}}}{$(0,\infty)$ 또는 \texttt{null}}{W}
 }
 
-\paragraph{condensor\_type (응축 방식)} \texttt{air}는 공랭식, \texttt{water}는 수랭식이다. 수랭식은 냉각탑 관련 세 속성을 모두 입력하고, 공랭식은 세 속성을 모두 생략한다.
+\paragraph{condenser\_type (응축 방식)} \texttt{air}는 공랭식, \texttt{water}는 수랭식이다. 수랭식은 냉각탑 관련 세 속성을 모두 입력하고, 공랭식은 세 속성을 모두 생략한다.
 
 \paragraph{capacity\_cooling, cop\_cooling (냉방용량 및 COP)} 두 속성 모두 필수이다. 용량에 \texttt{null}을 입력하면 자동산정하며, COP에 \texttt{null}을 입력하면 수랭식은 3.0, 공랭식은 3.02를 적용한다.
 
-\paragraph{coolingtower\_type, coolingtower\_control (냉각탑 형식 및 제어)} 개방형(\texttt{open})과 밀폐형(\texttt{closed}), 단속(\texttt{single-speed})과 2단속(\texttt{two-speed})을 조합한다.
+\paragraph{coolingtower\_type (냉각탑 형식)} 개방형(\texttt{open}) 또는 밀폐형(\texttt{closed}) 증발식 냉각탑의 형식이다.
 
-\paragraph{coolingtower\_capacity (냉각탑 용량)} 냉각탑 한 대의 정격 열제거용량이다. \texttt{null}이면 정격용량 방식을 쓰는 형식에서는 냉동기 입력 용량을 사용하며 이 값도 \texttt{null}이면 1~MW를 사용한다. 밀폐형 2단속은 열관류 성능과 설계 유량을 이용한다.
+\paragraph{coolingtower\_control (냉각탑 제어)} 단속(\texttt{single-speed}) 또는 2단속(\texttt{two-speed}) 제어 방식이다.
+
+\paragraph{coolingtower\_capacity (냉각탑 용량)} 냉각탑 한 대의 정격 열제거용량이다. \texttt{null}이면 정격용량 방식을 쓰는 형식에서는 냉동기 입력 용량을 사용하며 이 값도 \texttt{null}이면 1~MW를 사용한다. 밀폐형은 열관류 성능과 설계 유량을 이용한다.
 
 \subsubsection{absorption\_chiller (흡수식 냉동기)} \label{subsubsection:ioref:absorptionchiller}
 
@@ -853,14 +962,67 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{fuel_type}{\TypeTag{E}}{\ReqTag{R}}{\texttt{natural\_gas}}{}{\shortstack{natural\_gas \\ lpg \\ oil \\ district\_heating \\ \texttt{null}}}{}
   \jsontablerow{capacity_cooling}{\TypeTag{F}}{\ReqTag{O}}{\texttt{null}}{}{(0,$Inf$)}{W}
   \jsontablerow{cop_cooling}{\TypeTag{F}}{\ReqTag{O}}{0.9}{}{(0,$Inf$)}{W/W}
-  \jsontablerow{boiler_efficiency}{\TypeTag{F}}{\ReqTag{CO}}{0.85}{직화식}{(0,1]}{1}
+  \jsontablerow{boiler_efficiency}{\TypeTag{F}}{\ReqTag{CO}}{\texttt{null}}{연료 사용}{(0,1] 또는 \texttt{null}}{1}
 }
 
 \paragraph{fuel\_type (열원)} \texttt{natural\_gas}, \texttt{lpg}, \texttt{oil}은 직화식으로, \texttt{district\_heating}은 지역난방 온수식으로 계산한다. 이 속성에 \texttt{null}을 입력하면 천연가스를 적용한다. 지역난방 온수식은 별도의 지역난방 생산설비 ID를 입력하지 않는다.
 
 \paragraph{capacity\_cooling, cop\_cooling (냉방용량 및 COP)} 용량을 생략하거나 \texttt{null}을 입력하면 자동산정한다. COP를 생략하거나 \texttt{null}을 입력하면 0.9를 적용한다.
 
-\paragraph{boiler\_efficiency (연소 효율)} 직화식에서 연료소비량을 계산할 때 사용하는 효율이다. 생략하거나 \texttt{null}을 입력하면 0.85를 적용한다. 지역난방 온수식에서는 이 속성을 생략하며, 입력해도 계산에 사용하지 않는다.
+\paragraph{boiler\_efficiency (외부 보일러 효율)} 외부 보일러의 연료 투입열량 대비 유효 열공급량의 비율이다.
+
+\subsubsection{absorption\_chiller\_heater (흡수식냉온수기)} \label{subsubsection:ioref:absorptionchillerheater}
+
+연료를 이용하여 냉수 또는 온수를 생산하는 흡수식냉온수기이다.
+
+\jsontable{absorption\_chiller\_heater}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{fuel_type}{\TypeTag{E}}{\ReqTag{R}}{\texttt{natural\_gas}}{}{\shortstack{natural\_gas \\ lpg \\ oil \\ \texttt{null}}}{}
+  \jsontablerow{capacity_cooling}{\TypeTag{F}}{\ReqTag{O}}{\texttt{null}}{}{(0,$Inf$)}{W}
+  \jsontablerow{capacity_heating}{\TypeTag{F}}{\ReqTag{O}}{\texttt{null}}{}{(0,$Inf$)}{W}
+  \jsontablerow{cop_cooling}{\TypeTag{F}}{\ReqTag{O}}{0.9}{}{(0,$Inf$)}{W/W}
+  \jsontablerow{heating_efficiency}{\TypeTag{F}}{\ReqTag{O}}{0.85}{}{(0,1]}{1}
+}
+
+\paragraph{id (식별자)} 흡수식냉온수기의 식별자.
+
+\paragraph{name (이름)} 흡수식냉온수기의 이름.
+
+\paragraph{fuel\_type (연료 종류)} 설비에서 사용하는 연료의 종류.
+
+\paragraph{capacity\_cooling (냉방용량)} 설비 한 대의 정격 냉방용량.
+
+\paragraph{capacity\_heating (난방용량)} 설비 한 대의 정격 난방용량.
+
+\paragraph{cop\_cooling (냉방 COP)} 정격 냉방출력의 정격 에너지투입률에 대한 비.
+
+\paragraph{heating\_efficiency (난방효율)} 흡수식냉온수기의 난방 연료투입열량 대비 유효 난방출력의 비.
+
+\subsubsection{solar\_thermal\_collector (태양열 집열기)} \label{subsubsection:ioref:solarthermal}
+
+태양열을 온수 루프에 공급하는 생산설비이다.
+
+\jsontable{solar\_thermal\_collector}{
+  \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{name}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
+  \jsontablerow{area}{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,$Inf$)}{m^2}
+  \jsontablerow{efficiency}{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,1]}{1}
+  \jsontablerow{azimuth}{\TypeTag{F}}{\ReqTag{R}}{}{}{(-360,360)}{deg(^\circ)}
+  \jsontablerow{tilt}{\TypeTag{F}}{\ReqTag{R}}{}{}{[0,90]}{deg(^\circ)}
+}
+
+\paragraph{id (식별자)} 태양열 집열기의 식별자.
+
+\paragraph{name (이름)} 태양열 집열기의 이름.
+
+\paragraph{area (면적)} 집열기 한 개의 총 집열면적.
+
+\paragraph{efficiency (집열효율)} 입사 일사에너지 대비 유효 집열량의 비.
+
+\paragraph{azimuth (방위각)} 북향을 0$^\circ$로 하는 반시계 방향의 방위각.
+
+\paragraph{tilt (경사각)} 수평면을 0$^\circ$로 하는 경사각.
 
 \subsubsection{district\_cooling (지역냉방)} \label{subsubsection:ioref:districtcooling}
 
@@ -1056,7 +1218,7 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 
 \subsubsection{fuel\_cell (연료전지)} \label{subsubsection:ioref:fuelcell}
 
-천연가스 연료전지의 정격 전기출력과 효율을 정의한다. ESS를 함께 설치하면 태양광·풍력 발전과 ESS 방전을 반영한 뒤 남은 전력수요를 연료전지가 공급한다. 회수열은 월별 급탕부하를 한도로 급탕에 공급한다.
+천연가스 연료전지의 정격 전기출력과 효율을 정의한다. ESS를 함께 설치하면 태양광·풍력 발전과 ESS 방전을 반영한 뒤 남은 전력수요를 연료전지가 공급한다. 회수열은 급탕에 공급한다.
 
 \jsontable{fuel\_cell}{
   \jsontablerow{id}{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
@@ -1091,8 +1253,9 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
   \jsontablerow{id           }{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{name         }{\TypeTag{S}}{\ReqTag{R}}{}{}{}{}
   \jsontablerow{conductivity }{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,$Inf$)}{W{\cdot}m^{-1}{\cdot}K^{-1}}
-  \jsontablerow{density      }{\TypeTag{F}}{\ReqTag{R}}{}{}{(0,$Inf$)}{kg{\cdot}m^{-3}}
-  \jsontablerow{specific_heat}{\TypeTag{F}}{\ReqTag{R}}{}{}{[100,$Inf$)}{J{\cdot}kg^{-1}{\cdot}K^{-1}}
+  \jsontablerow{type         }{\TypeTag{E}}{\ReqTag{O}}{}{}{\shortstack{heavyweight \\ lightweight \\ insulation \\ other}}{}
+  \jsontablerow{density      }{\TypeTag{F}}{\ReqTag{R}}{}{}{\shortstack{$(0,\infty)$\\또는 \texttt{null}}}{kg{\cdot}m^{-3}}
+  \jsontablerow{specific_heat}{\TypeTag{F}}{\ReqTag{R}}{}{}{\shortstack{$[100,\infty)$\\또는 \texttt{null}}}{J{\cdot}kg^{-1}{\cdot}K^{-1}}
 }
 
 \paragraph{id (식별자)} 재료의 식별자. \ref{subsubsection:ioref:id_description}에 따라 정의된다.
@@ -1100,6 +1263,8 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \paragraph{name (이름)} 사용자 편의를 위해 제공되는 재료 구별 식별자. 중복, 사용가능한 문자에 제한이 없으며, 시뮬레이션에 직접 사용되지 않는다.
 
 \paragraph{conductivity (열전도율)} 열전도율. 재료의 단위 두께를 통한 열 전달 능력을 나타낸다.
+
+\paragraph{type (재료 유형)} 중량재(\texttt{heavyweight}), 경량재(\texttt{lightweight}), 단열재(\texttt{insulation}), 기타 재료(\texttt{other}) 중 재료의 유형이다.
 
 \paragraph{density (밀도)} 밀도. 재료의 단위 부피당 질량을 나타낸다.
 
@@ -1238,50 +1403,90 @@ grjson에서 다른 객체의 지칭은 \texttt{ID}값에 기반하여 이루어
 \section{출력파일 (grr)}
 \label{section:format-explanation-grr}
 
-GRR 파일은 시뮬레이션 수행 결과를 저장하기 위한 데이터 구조로, 건물의 에너지 사용량 및 이를 기반으로 계산된 다양한 성능 지표를 포함한다. GRM 파일이 건물 모델과 시뮬레이션 입력 정보를 정의하는 역할을 하는 반면, GRR 파일은 시뮬레이션 결과 데이터를 체계적으로 저장하고 후속 분석이나 보고서 생성에 활용하기 위한 목적으로 생성된다. 데이터 형식은 JSON 기반 구조를 따르며, 건물 기본 정보, 계산에 사용되는 변환계수, 용도별 에너지 사용량, 그리고 집계된 성능 지표로 구성된다.
+GRR 파일은 시뮬레이션 수행 결과를 저장하기 위한 데이터 구조로, 건물의 에너지 사용량 및 이를 기반으로 계산된 다양한 성능 지표를 포함한다. GRM 파일이 건물 모델과 시뮬레이션 입력 정보를 정의하는 역할을 하는 반면, GRR 파일은 시뮬레이션 결과 데이터를 체계적으로 저장하고 후속 분석이나 보고서 생성에 활용하기 위한 목적으로 생성된다. 데이터 형식은 JSON 기반 구조를 따르며, 건물 기본 정보, 용도별 에너지 사용량, 냉난방 성능 지표로 구성된다.
 
 GRR 데이터의 최상위 구조는 다음과 같은 주요 객체로 구성된다.
 
 \begin{itemize}
-\item \texttt{building} : 건물의 기본 정보
-\item \texttt{constants} : 에너지 변환계수 및 비용계수
-\item \texttt{demands} : 용도별 에너지요구량
-\item \texttt{site\_uses} : 용도별 연료 에너지 사용량
-\item \texttt{source\_uses} : 1차 에너지 기준 사용량
-\item \texttt{co2} : 온실가스 배출량
-\item \texttt{cost} : 에너지 비용
-\item \texttt{summary\_per\_area} : 면적당 성능 지표
-\item \texttt{summary\_gross} : 건물 전체 기준 성능 지표
+\item \texttt{meta} : 시뮬레이션에 사용된 엔진 정보
+\item \texttt{building} : 건물의 면적, 사양 및 운영조건
+\item \texttt{energy\_results} : 용도별 에너지 성능지표
+\item \texttt{hvac\_results} : 냉난방 성능지표
 \end{itemize}
 
 \subsection{class별 명세}
 
-\subsubsection{건물 정보}
+\subsubsection{meta (메타데이터)}
+\paragraph{version (버전)} 시뮬레이션에 사용된 엔진의 버전.
 
-\texttt{building} 객체는 결과 계산에 사용된 바닥면적(\texttt{total\_area}, $m^2$)을 저장한다. 공조 여부와 관계없이 모든 존의 바닥면적을 합하며, 다른 존의 천장으로 정의된 인접 바닥도 포함한다(\cref{subsec:floorarea_definition_for_EUI}).
+\subsubsection{building (건물정보)}
+\paragraph{area (면적)} 건물의 용도별 바닥면적 ($m^2$).
 
-\subsubsection{변환계수 (constants)}
+\paragraph{specs (건물 사양)} 건물의 물리적 성능 대표값.
 
-에너지 사용량을 1차 에너지, 온실가스 배출량, 그리고 비용으로 변환하기 위해 사용되는 계수들이 \texttt{constants} 객체에 정의된다.
+\paragraph{profiles (운영조건)} 건물의 용도프로필 대표값.
 
-\begin{verbatim}
-constants
- ├─ site2source
- ├─ site2co2
- └─ site2cost
-\end{verbatim}
+\subsubsection{area (면적)}
+\label{sec:ioref:area}
 
-각 항목은 연료 유형(전력:\texttt{electricity}, 천연가스:\texttt{natural\_\allowbreak gas}, LPG:\texttt{lpg}, 유류:\texttt{oil}, 바이오매스:\texttt{biomass}, 지역난방:\texttt{district\_\allowbreak heating}, 지역냉방:\texttt{district\_\allowbreak cooling})별 변환계수를 정의한다.
+존의 바닥면적은 해당 존의 물리적 바닥면과 인접존의 천장으로 정의된 물리적 바닥면의 면적 합이다. 열린 바닥(\texttt{@open})의 면적은 0이다. 개방 경계로 직접 또는 간접 연결된 존들의 집합을 하나의 집계 공간으로 정의하며, 독립된 존도 하나의 집계 공간이다. 집계 공간의 바닥면적은 소속 존의 바닥면적 합이다.
 
-\begin{itemize}
-\item \texttt{site2source} : 에너지소요량[$kWh$]를 1차에너지소요량[$kWh$]로 변환하기 위한 계수
-\item \texttt{site2co2} : 에너지소요량[$kWh$]을 온실가스 배출량[$kgCO\textsubscript{2,eq}$]으로 변환하기 위한 계수
-\item \texttt{site2cost} : 에너지소요량[$kWh$]을 비용[$KRW$]으로 변환하기 위한 계수
-\end{itemize}
+\paragraph{total (전체면적)} 전체 존의 바닥면적 합.
+
+\paragraph{heating (난방면적)} 난방설비가 배치된 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{cooling (냉방면적)} 냉방설비가 배치된 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{hotwater (급탕면적)} 급탕부하가 양수인 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{lighting (조명면적)} 조명밀도가 양수인 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{equipment (기기면적)} 기기부하가 양수인 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{circulation (환기면적)} 공조기 또는 전열교환기가 배치된 존을 포함하는 집계 공간의 바닥면적 합.
+
+\paragraph{generation (발전 기준면적)} 난방면적, 냉방면적, 조명면적, 급탕면적에 해당하는 집계 공간의 중복을 제거한 바닥면적 합(합이 0인 건물은 전체면적).
+
+\subsubsection{specs (건물 사양)}
+\paragraph{averaged\_exteriorwall\_u (평균 외벽 열관류율)} 외기에 접하는 물리적 외벽의 면적가중 평균 열관류율 ($W/(m^2 K)$).
+
+\paragraph{averaged\_exteriorroof\_u (평균 지붕 열관류율)} 외기에 접하는 천장면의 면적가중 평균 열관류율 ($W/(m^2 K)$).
+
+\paragraph{averaged\_exteriorfloor\_u (평균 외부 바닥 열관류율)} 외기 또는 지면에 접하는 바닥면의 면적가중 평균 열관류율 ($W/(m^2 K)$).
+
+\paragraph{averaged\_window\_u (평균 창 열관류율)} 외벽에 속한 창의 면적가중 평균 열관류율 ($W/(m^2 K)$).
+
+\paragraph{averaged\_light\_density (평균 조명밀도)} 전체 존의 바닥면적가중 평균 조명밀도 ($W/m^2$).
+
+\subsubsection{profiles (운영조건)}
+\paragraph{averaged\_operational\_hours (평균 운영시간)} 전체 존의 운영일 일일 재실시간을 바닥면적으로 가중평균한 값 ($h$).
+
+\paragraph{averaged\_conditioned\_zone\_heating\_setpoint (평균 난방 설정온도)} 난방설비가 배치된 존의 난방설정온도를 열적 모사에 사용하는 기하학적 바닥면적으로 가중평균한 값 ($^\circ C$).
+
+\paragraph{averaged\_conditioned\_zone\_cooling\_setpoint (평균 냉방 설정온도)} 냉방설비가 배치된 존의 냉방설정온도를 열적 모사에 사용하는 기하학적 바닥면적으로 가중평균한 값 ($^\circ C$).
+
+\subsubsection{energy\_results (에너지 지표)}
+\paragraph{demands (에너지요구량)} 용도별 월별 에너지요구량 ($kWh/m^2$).
+
+\paragraph{site\_uses (에너지소요량)} 용도별 및 연료별 월별 에너지소요량 ($kWh/m^2$).
+
+\paragraph{source\_uses (1차에너지소요량)} 용도별 및 연료별 월별 1차에너지소요량 ($kWh/m^2$).
+
+\paragraph{co2 (온실가스 배출량)} 용도별 및 연료별 월별 온실가스 배출량 ($\mathrm{kgCO_{2,eq}/m^2}$).
+
+\paragraph{cost (에너지 비용)} 용도별 및 연료별 월별 에너지 비용 ($KRW/m^2$).
 
 \subsubsection{에너지요구량 (demands [$kWh/m^2$])}
 
-\texttt{demands}는 용도별로 1월부터 12월까지의 면적당 에너지요구량을 숫자 배열로 저장한다. \texttt{heating}과 \texttt{cooling}은 이상공조로 계산한 난방 및 냉방 현열 요구량, \texttt{hotwater}는 열회수 및 설비 효율을 적용하기 전의 급탕 요구량, \texttt{lighting}은 실내·외 조명 전력사용량이다.
+\texttt{demands}는 용도별로 1월부터 12월까지의 면적당 에너지요구량을 숫자 배열로 저장한다.
+
+\paragraph{heating (난방)} 이상공조로 계산한 월별 난방 현열 요구량 (난방면적 기준).
+
+\paragraph{cooling (냉방)} 이상공조로 계산한 월별 냉방 현열 요구량 (냉방면적 기준).
+
+\paragraph{hotwater (급탕)} 열회수 및 설비 효율을 적용하기 전의 월별 급탕 요구량 (급탕면적 기준).
+
+\paragraph{lighting (조명)} 실내·외의 월별 조명 전력사용량 (조명면적 기준).
 
 \subsubsection{에너지소요량 (site\_uses [$kWh/m^2$])}
 
@@ -1306,57 +1511,50 @@ site_uses
  └─ generators
 \end{verbatim}
 
-\texttt{equipment}는 실내 기기의 에너지 사용량이다. \texttt{circulation}에는 팬, 펌프, 열회수장치 및 냉각탑 등 방열설비의 에너지 사용량이 포함된다. 지역난방을 사용하는 흡수식 냉동기의 구동열은 \texttt{cooling.DISTRICTHEATING}에, 나머지 지역난방 플랜트 사용량은 \texttt{heating.DISTRICTHEATING}에 저장한다. 급탕의 지역난방 사용량은 \texttt{hotwater.DISTRICTHEATING}에 별도로 계산한다.
+\paragraph{heating (난방)} 난방설비와 난방용 보조설비의 월별 에너지소요량 (난방면적 기준).
 
-\texttt{hotwater}에는 연료전지 회수열을 월 급탕 요구량 한도에서 차감한 뒤, 각 급탕 생산설비의 효율 또는 난방 COP를 적용한 연료별 사용량을 저장한다. 급탕 루프를 배치하지 않으면 모든 연료의 급탕 사용량은 0이다.
+\paragraph{cooling (냉방)} 냉방설비와 냉방용 보조설비, 방열설비의 월별 에너지소요량 (냉방면적 기준).
 
-\texttt{generators.ELECTRICITY}는 건물의 월 발전량에서 외부 송전량을 뺀 자가소비 발전량이다. \texttt{generators.NATURALGAS}는 연료전지의 월 천연가스 사용량을 음수로 저장한다.
+\paragraph{lighting (조명)} 조명설비의 월별 에너지소요량 (조명면적 기준).
+
+\paragraph{equipment (기기)} 실내 기기의 월별 에너지소요량 (기기면적 기준).
+
+\paragraph{circulation (환기)} 공조기 및 전열교환기의 환기용 월별 에너지소요량 (환기면적 기준).
+
+\paragraph{hotwater (급탕)} 급탕 생산설비와 급탕용 보조설비의 월별 에너지소요량 (급탕면적 기준).
+
+\paragraph{generators (발전)} 자가소비 발전전력 및 발전용 연료소요량 (발전 기준면적 기준).
+
+각 용도는 다음 연료별 속성으로 구성된다.
+
+\paragraph{ELECTRICITY (전기)} 전기에너지소요량. 발전 용도에서는 자가소비 발전전력.
+
+\paragraph{NATURALGAS (천연가스)} 천연가스 에너지소요량. 발전 용도에서는 연료전지의 부호가 음수인 천연가스 소요량.
+
+\paragraph{LPG (액화석유가스)} 액화석유가스 에너지소요량.
+
+\paragraph{OIL (유류)} 유류 에너지소요량.
+
+\paragraph{BIOMASS (바이오매스)} 바이오매스 에너지소요량.
+
+\paragraph{DISTRICTHEATING (지역난방)} 지역난방 공급열 에너지소요량.
+
+\paragraph{DISTRICTCOOLING (지역냉방)} 지역냉방 공급냉열 에너지소요량.
 
 \subsubsection{1차에너지소요량 (source\_uses [$kWh/m^2$])}
-구조는 에너지소요량과 같다.
+용도별 및 연료별 에너지소요량의 1차에너지 환산값. 속성 구조는 \texttt{site\_uses}와 동일하다.
 
 \subsubsection{온실가스 배출량 (co2 [$kgCO\textsubscript{2,eq}/m^2$])}
-구조는 에너지소요량과 같다.
+용도별 및 연료별 에너지소요량의 온실가스 배출량 환산값. 속성 구조는 \texttt{site\_uses}와 동일하다.
 
 \subsubsection{에너지 비용 (cost [$KRW/m^2$])}
-구조는 에너지소요량과 같다.
+용도별 및 연료별 에너지소요량의 비용 환산값. 속성 구조는 \texttt{site\_uses}와 동일하다.
 
-\subsubsection{집계: 면적당 (summary\_per\_area)}
+\subsubsection{hvac\_results (냉난방 성능)}
+\paragraph{averaged\_heating\_unmet\_hours (평균 난방 미충족시간)} 난방설비가 직접 배치된 존의 재실 중 난방설정온도 미충족시간의 연간 기하학적 바닥면적가중 평균 ($h$).
 
-각 항목별 연간 합계와 월별 총계를 건물의 바닥면적당 값으로 저장한다. 연료별 및 용도별 항목은 연간 합계인 단일 숫자이며, \texttt{total\_monthly}는 1월부터 12월까지의 월별 총계 배열, \texttt{total\_annual}은 연간 총계인 단일 숫자이다.
+\paragraph{averaged\_cooling\_unmet\_hours (평균 냉방 미충족시간)} 냉방설비가 직접 배치된 존의 재실 중 냉방설정온도 미충족시간의 연간 기하학적 바닥면적가중 평균 ($h$).
 
-\begin{verbatim}
-summary_per_area
- ├─ site_uses
-     (연료별 집계)
-     ├─ ELECTRICITY     
-     ├─ NATURALGAS      
-     ├─ LPG
-     ├─ OIL             
-     ├─ BIOMASS
-     ├─ DISTRICTHEATING
-     └─ DISTRICTCOOLING 
-     (end-use별 집계)
-     ├─ heating     
-     ├─ cooling      
-     ├─ lighting
-     ├─ equipment
-     ├─ circulation
-     ├─ hotwater
-     └─ generators      
-     (합계)
-     ├─ total_monthly : [12개월 배열]
-     └─ total_annual
- ├─ source_uses
- ├─ co2
- ├─ cost
- └─ demands
-\end{verbatim}
+\paragraph{averaged\_heating\_unmet\_deltaT (평균 난방 미충족 온도편차)} 난방설비가 직접 배치된 존의 재실 중 난방설정온도 미충족 기간의 설정온도와 실내온도의 차이에 대한 기하학적 바닥면적·시간가중 평균 ($K$).
 
-연료별 항목, 용도별 항목 및 총계는 각 지표(\texttt{site\_uses}, \texttt{source\_uses}, \texttt{co2}, \texttt{cost}) 아래에 같은 깊이의 속성으로 저장된다. 용도별 \texttt{generators}는 자가소비 전력과 부호가 음수인 연료전지 가스 사용량에 각각 해당 지표의 연료별 계수를 적용한 합계이므로 음수가 될 수 있다.
-
-\texttt{summary\_per\_area.demands}는 난방·냉방·급탕·조명의 용도별 연간 합계, 네 용도의 월별 합계(\texttt{total\_monthly})와 연간 총계(\texttt{total\_annual})를 저장한다.
-
-\subsubsection{집계: 총면적 (summary\_gross)}
-
-구조는 면적당 집계와 같다. 각 값은 면적당 집계에 건물의 바닥면적(\texttt{building.total\_area})을 곱한 건물 전체 기준 값이며, \texttt{demands}, \texttt{site\_uses} 및 \texttt{source\_uses}의 단위는 $kWh$, \texttt{co2}의 단위는 $kgCO\textsubscript{2,eq}$, \texttt{cost}의 단위는 $KRW$이다.
+\paragraph{averaged\_cooling\_unmet\_deltaT (평균 냉방 미충족 온도편차)} 냉방설비가 직접 배치된 존의 재실 중 냉방설정온도 미충족 기간의 실내온도와 설정온도의 차이에 대한 기하학적 바닥면적·시간가중 평균 ($K$).
