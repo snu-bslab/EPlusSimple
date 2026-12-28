@@ -561,7 +561,7 @@ class EnergyModel:
                 add_meter(report, f"{prefix}_{use}", pairs)
             idf["Output:Table:Monthly"].append(report)
 
-        def add_split(prefix, power_sensors, heating_sensors, other_sensors, other_use, report_load=False):
+        def add_split(prefix, power_sensors, heating_sensors, other_sensors, other_use, report_load=False, idle_use=None):
             # Allocate actual system-timestep electric energy by coil rate (DX)
             # or branch mass flow (shared heating/DHW plant).
             # Report idle energy separately so the GRR can allocate it without loss.
@@ -601,7 +601,8 @@ class EnergyModel:
                 "SET EHeat = E * H / (H + O)",
                 "SET EOther = E - EHeat",
                 "ELSE",
-                "SET EIdle = E",
+                "SET EHeat = E" if idle_use == "HEATING" else
+                "SET EOther = E" if idle_use == other_use else "SET EIdle = E",
                 "ENDIF",
             ])
             idf["EnergyManagementSystem:ProgramCallingManager"].append([
@@ -671,7 +672,11 @@ class EnergyModel:
         index = 0
         batch = 0
         dx_outputs = {"HEATING": [], "COOLING": [], "IDLE": []}
-        for terminal in idf["ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"]:
+        vrf_terminals = {
+            terminal["Zone Terminal Unit Name"]: terminal
+            for terminal in idf["ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"]
+        }
+        for terminal in vrf_terminals.values():
             fan = terminal["Supply Air Fan Object Name"]
             if fans[fan]["End-Use Subcategory"] != "EPS_DX_INDOOR":
                 continue
@@ -698,6 +703,17 @@ class EnergyModel:
         # outdoor unit actual mode; retain idle as its own metered quantity.
         for index, outdoor in enumerate(idf["AirConditioner:VariableRefrigerantFlow"], start=1):
             name = outdoor["Heat Pump Name"]
+            terminal_list = idf["ZoneTerminalUnitList"][
+                lambda obj: obj["Zone Terminal Unit List Name"] == outdoor["Zone Terminal Unit List Name"]
+            ][0]
+            terminals = [
+                vrf_terminals[name]
+                for key, name in terminal_list.items()
+                if key.startswith("Zone Terminal Unit Name ") and name
+            ]
+            heatable = any(terminal["Heating Coil Object Name"] for terminal in terminals)
+            coolable = any(terminal["Cooling Coil Object Name"] for terminal in terminals)
+            idle_use = "HEATING" if heatable and not coolable else "COOLING" if coolable and not heatable else None
             prefix = f"EPS_CRANKCASE_{index}"
             outputs = add_split(
                 prefix,
@@ -706,6 +722,7 @@ class EnergyModel:
                 [(name, "VRF Heat Pump Total Cooling Rate")],
                 "COOLING",
                 report_load=True,
+                idle_use=idle_use,
             )
             add_split_table(prefix, outputs)
 

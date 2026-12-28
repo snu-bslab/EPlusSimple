@@ -258,6 +258,15 @@ class HeatPump(SourceSystem):
         self.cooling_cop = cooling_cop
         self.heating_capacity = heating_capacity
         self.cooling_capacity = cooling_capacity      
+        
+    @property
+    def heatable(self) -> bool:
+        return self.heating_capacity != 0
+
+    @property
+    def coolable(self) -> bool:
+        return self.cooling_capacity != 0
+
     
     """ idf-related
     """  
@@ -415,13 +424,16 @@ class HeatPump(SourceSystem):
                 0.0, 1.0,
             ]),
         ]
-        
+
+        # EnergyPlus 26.2 VRF gross rated capacity must be positive or Autosize.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-variable-refrigerant-flow-equipment.html
+        # A disabled mode has no terminal coil; 0.1 W is an IDF-only placeholder.
         outdoor_obj = [
             IdfObject("AirConditioner:VariableRefrigerantFlow",{
                 # specifications
                 "Heat Pump Name": self.idf_get_objname(group, index),
                 "Availability Schedule Name": "ALLON",
-                "Gross Rated Total Cooling Capacity": self.cooling_capacity if self.cooling_capacity is not None else "autosize",
+                "Gross Rated Total Cooling Capacity": 0.1 if self.cooling_capacity == 0 else (self.cooling_capacity if self.cooling_capacity is not None else "autosize"),
                 "Gross Rated Cooling COP": self.cooling_cop,
                 "Fuel Type": self.fuel.value,
                 # Cooling Curves
@@ -436,7 +448,7 @@ class HeatPump(SourceSystem):
                 "Cooling Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingCombCorrection",
                 "Cooling Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:CoolingPLRCorrelation",
                 # Heating Curves
-                "Gross Rated Heating Capacity": self.heating_capacity if self.heating_capacity is not None else "autosize",
+                "Gross Rated Heating Capacity": 0.1 if self.heating_capacity == 0 else (self.heating_capacity if self.heating_capacity is not None else "autosize"),
                 "Gross Rated Heating COP": self.heating_cop,
                 "Heating Capacity Ratio Modifier Function of Low Temperature Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaMF_LowTemp",
                 "Heating Capacity Ratio Boundary Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCapaBoundary",
@@ -455,7 +467,14 @@ class HeatPump(SourceSystem):
             })
         ]
         
+        # When cooling is disabled, do not size heating from the dummy
+        # cooling capacity. SizeVRF otherwise locks it to cooling × ratio.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc
+        if self.cooling_capacity == 0 and self.heating_capacity is None:
+            outdoor_obj[0]["Rated Heating Capacity Sizing Ratio"] = None
+
         return curve_obj + outdoor_obj
+
 
 class HydronicHeatPump(SourceSystem):
 
@@ -3524,6 +3543,14 @@ class RefrigerantSourceGroup(SourceGroup):
     supported_sources = (HeatPump,)
 
     @property
+    def heatable(self) -> bool:
+        return any(system.heatable for system in self.systems)
+
+    @property
+    def coolable(self) -> bool:
+        return any(system.coolable for system in self.systems)
+
+    @property
     def idf_terminalunitlistname(self) -> str:
         if self._direct_source is not None:
             return self._direct_source.idf_terminalunitlistname
@@ -3552,6 +3579,11 @@ class RefrigerantSourceGroup(SourceGroup):
         cops      :list[int|float],
         ) -> tuple[int|float|None, float]:
 
+        active = [(capacity, cop) for capacity, cop in zip(capacities, cops) if capacity != 0]
+        if not active:
+            return 0, sum(cops) / len(cops)
+
+        capacities, cops = map(list, zip(*active))
         defined = [capacity for capacity in capacities if capacity is not None]
         if len(defined) == 0:
             return None, sum(cops) / len(cops)
@@ -4361,7 +4393,29 @@ class SupplyGroup:
         
         return idf_objects, postprocessors
     
-    
+def _configure_vrf_coils(
+    components:list[IdfObject],
+    *,
+    for_heating:bool,
+    for_cooling:bool,
+    ) -> list[IdfObject]:
+    # E+ 26.2 ZoneHVAC:TerminalUnit:VariableRefrigerantFlow supports
+    # either a single DX coil or both coils.
+    # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-zone-forced-air-units.html
+    if for_heating and for_cooling:
+        return components
+    if not for_heating and not for_cooling:
+        raise ValueError("A VRF terminal must support heating or cooling.")
+
+    heating = next(obj for obj in components if obj.idd.name == "Coil:Heating:DX:VariableRefrigerantFlow")
+    cooling = next(obj for obj in components if obj.idd.name == "Coil:Cooling:DX:VariableRefrigerantFlow")
+    if not for_heating:
+        cooling["Coil Air Outlet Node"] = heating["Coil Air Outlet Node"]
+        return [obj for obj in components if obj is not heating]
+
+    heating["Coil Air Inlet Node"] = cooling["Coil Air Inlet Node"]
+    return [obj for obj in components if obj is not cooling]
+
 class DXIndoorUnit(SupplySystem):
     
     def __init__(self,
@@ -4386,11 +4440,11 @@ class DXIndoorUnit(SupplySystem):
     
     @property
     def heatable(self) -> bool:
-        return True
-        
+        return self.source.heatable
+
     @property
     def coolable(self) -> bool:
-        return True
+        return self.source.coolable
     
     """ idf-related
     """
@@ -4431,8 +4485,8 @@ class DXIndoorUnit(SupplySystem):
             for unit in units:
                 objects, processors = unit.to_idf_object(
                     zone,
-                    for_heating=for_heating,
-                    for_cooling=for_cooling,
+                    for_heating=for_heating and unit.heatable,
+                    for_cooling=for_cooling and unit.coolable,
                     availability=availability,
                 )
                 indoor_objects.extend(objects)
@@ -4443,7 +4497,7 @@ class DXIndoorUnit(SupplySystem):
         if availability is None:
             availability = zone.profile.hvac_availability
         
-        supply_flow = self.idf_get_airflow_rate(zone)
+        supply_flow = "autosize" if for_heating and not for_cooling else self.idf_get_airflow_rate(zone)
         
         curve_obj = [
             IdfObject("Curve:Cubic", [
@@ -4491,7 +4545,10 @@ class DXIndoorUnit(SupplySystem):
             IdfObject("Fan:OnOff", {
                 "Name": f"Fan_for_{self.idf_get_objname(zone)}",
                 # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 193–194.
-                "End-Use Subcategory": "EPS_DX_INDOOR",
+                "End-Use Subcategory": (
+                    "EPS_DX_INDOOR" if for_heating and for_cooling
+                    else "EPS_HEATING" if for_heating else "EPS_COOLING"
+                ),
                 "Availability Schedule Name": availability.name,
                 "Fan Total Efficiency": self.fan_efficiency,
                 "Pressure Rise": self.fan_pressure,
@@ -4521,12 +4578,38 @@ class DXIndoorUnit(SupplySystem):
                 "Supply Air Fan Object Type": "Fan:OnOff",
                 "Supply Air Fan Placement": "DrawThrough",
                 "Supply Air Fan Object Name": f"Fan_for_{self.idf_get_objname(zone)}",
-                "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
-                "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
-                "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
-                "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                **({
+                    "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
+                    "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+                } if for_cooling else {}),
+                **({
+                    "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
+                    "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+                } if for_heating else {}),
             })
         ]
+
+        if for_heating and not for_cooling:
+            # A heating-only terminal is sized from its heating coil load.
+            # E+ 26.2 Coil:Heating:DX:VariableRefrigerantFlow: rated flow
+            # should be 2.684e-5 to 8.056e-5 m3/s per W of rated capacity.
+            # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-heating-and-cooling-coils.html
+            sizing_name = f"Sizing_for_{self.idf_get_objname(zone)}"
+            component_obj.append(IdfObject("DesignSpecification:ZoneHVAC:Sizing", {
+                "Name": sizing_name,
+                "Cooling Supply Air Flow Rate Method": "None",
+                "No Load Supply Air Flow Rate Method": "None",
+                "Heating Supply Air Flow Rate Method": "FlowPerHeatingCapacity",
+                "Heating Supply Air Flow Rate Per Unit Heating Capacity": 5.0e-5,
+                "Heating Design Capacity Method": "HeatingDesignCapacity",
+                "Heating Design Capacity": "autosize",
+            }))
+            indoor_obj[0]["Design Specification ZoneHVAC Sizing Object Name"] = sizing_name
+
+        component_obj = _configure_vrf_coils(
+            component_obj,
+            for_heating=for_heating, for_cooling=for_cooling,
+        )
 
         postprocessors = [
             ZoneAirNodeAppender(self, zone),
@@ -5231,11 +5314,11 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
 
     @property
     def heatable(self) -> bool:
-        return True
+        return self.source.heatable
 
     @property
     def coolable(self) -> bool:
-        return True
+        return self.source.coolable
 
     """ idf-related
     """
@@ -5578,14 +5661,23 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
             "Supply Air Fan Operating Mode Schedule Name": "ALLON",
             "Supply Air Fan Placement": "DrawThrough",
             "Supply Air Fan Object Name": f"Fan_for_{self.idf_get_objname(zone)}",
-            "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
-            "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
-            "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
-            "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+            **({
+                "Cooling Coil Object Type": "Coil:Cooling:DX:VariableRefrigerantFlow",
+                "Cooling Coil Object Name": f"CoolingCoil_for_{self.idf_get_objname(zone)}",
+            } if for_cooling else {}),
+            **({
+                "Heating Coil Object Type": "Coil:Heating:DX:VariableRefrigerantFlow",
+                "Heating Coil Object Name": f"HeatingCoil_for_{self.idf_get_objname(zone)}",
+            } if for_heating else {}),
         }
         if self.airflow_type == "variable":
             fields["Supply Air Fan Object Type"] = "Fan:SystemModel"
         ahu_obj = [IdfObject(self.idf_objtypename, fields)]
+
+        component_obj = _configure_vrf_coils(
+            component_obj,
+            for_heating=for_heating, for_cooling=for_cooling,
+        )
 
         outdoorair_obj = []
         heatrecovery_obj = []
@@ -5609,6 +5701,7 @@ class RefrigerantAirHandlingUnit(AirHandlingUnit):
             + outdoorair_obj + heatrecovery_obj,
             postprocessors,
         )
+
 
 class Radiator(SupplySystem):
     

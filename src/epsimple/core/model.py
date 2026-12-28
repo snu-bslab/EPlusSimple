@@ -1480,6 +1480,11 @@ class GreenRetrofitResult:
         
         # Native VRF crankcase electricity is already part of Cooling.
         crankcase = self.get_crankcase_heating_use()
+        if not any(zone.is_coolable for zone in self.model.zone):
+            # Standard and custom monthly tables differ in output precision.
+            # In heating-only buildings, remove only the rounding residual.
+            cooling = pd.Series(df_site.loc[fuel, "cooling"], index=crankcase.index)
+            crankcase = crankcase.where((cooling - crankcase).abs() > 0.0051, cooling)
         df_site.loc[fuel, "heating"] = (
             pd.Series(df_site.loc[fuel, "heating"], index=crankcase.index) + crankcase
         ).tolist()

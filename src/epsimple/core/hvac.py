@@ -93,6 +93,9 @@ class DXHeatPump(SourceSystem):
         self.heating_capacity = None if heating_capacity is None else heating_capacity
         self.cooling_capacity = None if cooling_capacity is None else cooling_capacity
         
+        if self.heating_capacity == 0 and self.cooling_capacity == 0:
+            raise ValueError("DXHeatPump must support heating or cooling.")
+
         # set default ID if not specified
         if ID is None:
             ID = f"{AUTOID_PREFIX.SOURCE_SYSTEM}AUTOID{hex(id(self))}"
@@ -142,7 +145,7 @@ class DXHeatPump(SourceSystem):
         return self.__heating_capacity
     
     @heating_capacity.setter
-    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_range(min=0)
     @validate_type(int, float, allow_none=True)
     def heating_capacity(self, value: int|float) -> None:
         self.__heating_capacity = value
@@ -152,7 +155,7 @@ class DXHeatPump(SourceSystem):
         return self.__cooling_capacity
     
     @cooling_capacity.setter
-    @validate_range(min=math.nextafter(0,math.inf))
+    @validate_range(min=0)
     @validate_type(int, float, allow_none=True)
     def cooling_capacity(self, value: int|float) -> None:
         self.__cooling_capacity = value
@@ -2083,11 +2086,11 @@ class RefrigerantLoop(Loop):
 
     @property
     def heatable(self) -> bool:
-        return True
+        return any(system.heating_capacity != 0 for system in self.systems)
 
     @property
     def coolable(self) -> bool:
-        return True
+        return any(system.cooling_capacity != 0 for system in self.systems)
 
     """ in-out
     """
