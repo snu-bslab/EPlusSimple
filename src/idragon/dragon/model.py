@@ -129,6 +129,10 @@ class EnergyModel:
         idf["RunPeriod"].append(["Year-Round", 1, 1, Setting.DEFAULT_YEAR, 12, 31, Setting.DEFAULT_YEAR])
         idf["GlobalGeometryRules"][0] =IdfObject("GlobalGeometryRules", ["UpperLeftCorner", "CounterClockwise", "Relative"])
         
+        # EnergyPlus 26.2 HVACSystemRootFindingAlgorithm:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-simulation-parameters.html
+        idf["HVACSystemRootFindingAlgorithm"].append(["RegulaFalsiThenBisection", 5])
+        
         # global objects
         for schedule_type in ScheduleType:
             idf.append(schedule_type.to_idf_object())
