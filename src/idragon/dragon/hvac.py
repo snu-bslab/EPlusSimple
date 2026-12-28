@@ -3078,6 +3078,11 @@ class ChilledWaterSourceGroup(SourceGroup):
         chiller:Chiller,
         ) -> list[IdfObject]:
 
+        # KCS 31 25 10:2026, 2.12.1(2): direct or separate water circuits.
+        # EnergyPlus 26.2 I/O Reference, Cold Thermal Storage Objects:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-water-heaters.html#cold-thermal-storage-objects
+        # Retain the existing chiller-downstream layout and temperature offsets;
+        # these offsets are model assumptions, not prescribed reference values.
         charge_temperature = self.setpoint_temperature - 1
         storage_temperature = self.setpoint_temperature - 0.5
         tank_name = storage.idf_get_objname(self, 0)
@@ -3095,6 +3100,9 @@ class ChilledWaterSourceGroup(SourceGroup):
         ):
             tank[field] = None
 
+        # EnergyPlus 26.2 IDD, LoadProfile:Plant: specify zero thermal load
+        # and a nonzero peak flow; the fraction schedule requests circulation.
+        # Peak Flow Rate is not autosizable in this object.
         recirculation_name = f"{self.idf_loopname} StorageChargeRecirculation"
         recirculation_inlet = f"{recirculation_name} InletNode"
         recirculation_outlet = f"{recirculation_name} OutletNode"
@@ -3121,8 +3129,19 @@ class ChilledWaterSourceGroup(SourceGroup):
             and obj["Name"] == f"VSDPump_for_{self.idf_objname}")
         pump["Pump Control Type"] = "Intermittent"
 
-        # 0.35 L/s at 12 kW in the direct-water experiment.
-        charge_flow_rate = 0.00035 * chiller.capacity / 12000
+        # EnergyPlus 26.2 Engineering Reference, Autosizing Plant Connection Flow Rates:
+        # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/water-thermal-tanks-includes-water-heaters.html#autosizing-plant-connection-flow-rates
+        # Adapt its mixed-tank recovery formula (effectiveness = 1) to our
+        # existing 23:00-09:00 charging window, 4 K nominal storage temperature
+        # span, and charge stop tolerance of 0.1 K. The temperatures and hours
+        # are the existing internal model assumptions, not standard defaults.
+        recovery_time = 10 * Unit.HOUR2SEC
+        start_temperature = storage_temperature + 4
+        stop_temperature = storage_temperature + 0.1
+        charge_flow_rate = storage.volume / recovery_time * math.log(
+            (start_temperature - charge_temperature)
+            / (stop_temperature - charge_temperature)
+        )
         prefix = f"WaterTES_{self.name.encode('utf-8').hex()}"
         charge_schedule = f"{self.idf_loopname} StorageCharging"
         loop_setpoint = f"{self.idf_loopname} SetpointTemperature"
@@ -3160,7 +3179,7 @@ class ChilledWaterSourceGroup(SourceGroup):
                 f"{prefix}_Program",
                 f"SET {prefix}_ChargeFlow = 0",
                 f"SET {prefix}_LoopSetpoint = {self.setpoint_temperature:g}",
-                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({prefix}_TankTemperature > {storage_temperature + 0.1:g})",
+                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({prefix}_TankTemperature > {stop_temperature:g})",
                 f"  SET {prefix}_ChargeFlow = 1",
                 f"  SET {prefix}_LoopSetpoint = {charge_temperature:g}",
                 "ENDIF",
@@ -3187,21 +3206,22 @@ class ChilledWaterSourceGroup(SourceGroup):
                 return self.to_idf_mixed_storage_object()
             return super().to_idf_object()
 
+        # KCS 31 25 10:2026, 2.12.1 and 2.12.5:
+        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
+        # Direct water storage need not depend on compressor, condenser, or
+        # whether the capacity is specified. Keep this implementation's tested
+        # scope of one chiller, one tank, variable pump, and 6 C supply.
         if len(self.storages) == 1 and len(self.systems) == 1:
             storage = self.storages[0]
             chiller = self.systems[0]
             if (
                 isinstance(storage, ChilledWaterStorage)
                 and isinstance(chiller, Chiller)
-                and chiller.condenser_type == "water"
-                and chiller.compressor is CompressorType.TURBO
-                and chiller.capacity is not None
                 and self.pump_type == "variable"
                 and self.setpoint_temperature == 6
             ):
                 return self.to_idf_direct_chilled_water_storage_object(storage, chiller)
         return self.to_idf_chilled_water_storage_object()
-
     
 
 class RefrigerantSourceGroup(SourceGroup):
