@@ -259,21 +259,50 @@ class GreenRetrofitModel:
     def area(self) -> float:
         return sum(zone.get_area(self) for zone in self.zone)
     
+    def _get_open_connected_zones(self, zones:list[Zone]) -> set[Zone]:
+
+        # Only reporting-area classification; do not change zone HVAC assignments.
+        # GRM stores an interzone surface on one side, so connect both directions.
+        adjacency = {zone: set() for zone in self.zone}
+        for zone in self.zone:
+            for surface in zone.surface:
+                if (
+                    surface.boundary == SurfaceBoundaryCondition.ZONE
+                    and surface.construction is OpenConstruction()
+                    and surface.adjacent_zone in adjacency
+                ):
+                    adjacency[zone].add(surface.adjacent_zone)
+                    adjacency[surface.adjacent_zone].add(zone)
+
+        # Traverse all reachable zones, including chains and cycles.
+        connected = set(zones)
+        pending = list(zones)
+        while pending:
+            for adjacent in adjacency[pending.pop()] - connected:
+                connected.add(adjacent)
+                pending.append(adjacent)
+
+        return connected
+
     @property
     def conditioned_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_conditioned)
-    
+        zones = self._get_open_connected_zones(self.conditioned_zones)
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
+
     @property
     def unconditioned_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if not zone.is_conditioned)
-    
+        zones = self._get_open_connected_zones(self.conditioned_zones)
+        return sum(zone.get_area(self) for zone in self.zone if zone not in zones)
+
     @property
     def heating_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_heatable)
-    
+        zones = self._get_open_connected_zones([zone for zone in self.zone if zone.is_heatable])
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
+
     @property
     def cooling_area(self) -> float:
-        return sum(zone.get_area(self) for zone in self.zone if zone.is_coolable)
+        zones = self._get_open_connected_zones([zone for zone in self.zone if zone.is_coolable])
+        return sum(zone.get_area(self) for zone in self.zone if zone in zones)
     
     @property
     def lighting_area(self) -> float:
@@ -285,12 +314,12 @@ class GreenRetrofitModel:
     
     @property
     def generation_area(self) -> float:
+        zones = self._get_open_connected_zones(self.conditioned_zones)
         return sum(
             zone.get_area(self)
             for zone in self.zone
             if any([
-                zone.is_heatable,
-                zone.is_coolable,
+                zone in zones,
                 zone.get_lighting_density(self) > 0,
                 zone.profile.domestic_hotwater is not None and zone.profile.domestic_hotwater > 0,
             ])
@@ -506,24 +535,28 @@ class GreenRetrofitModel:
     
     @property
     def averaged_conditioned_zone_heating_setpoint(self) -> float|None:
-        
-        areasum = self.heating_area
+
+        # Setpoint statistics use only zones with actual heating equipment.
+        zones = [zone for zone in self.zone if zone.is_heatable]
+        areasum = sum(zone.get_area(self, include_open=True) for zone in zones)
         if areasum > 0:
             return sum(
-                zone.profile.heating_setpoint * zone.get_area(self)
-                for zone in self.zone if zone.is_heatable
+                zone.profile.heating_setpoint * zone.get_area(self, include_open=True)
+                for zone in zones
             ) / areasum
         else:
             return None
-    
+
     @property
     def averaged_conditioned_zone_cooling_setpoint(self) -> float|None:
-        
-        areasum = self.cooling_area
+
+        # Setpoint statistics use only zones with actual cooling equipment.
+        zones = [zone for zone in self.zone if zone.is_coolable]
+        areasum = sum(zone.get_area(self, include_open=True) for zone in zones)
         if areasum > 0:
             return sum(
-                zone.profile.cooling_setpoint * zone.get_area(self)
-                for zone in self.zone if zone.is_coolable
+                zone.profile.cooling_setpoint * zone.get_area(self, include_open=True)
+                for zone in zones
             ) / areasum
         else:
             return None
@@ -535,7 +568,7 @@ class GreenRetrofitModel:
         infiltration_volsum = 0
         
         for zone in self.zone:
-            zone_volume = zone.get_area(self) * zone.height
+            zone_volume = zone.get_area(self, include_open=True) * zone.height
             volsum += zone_volume
             infiltration_volsum += zone.infiltration * zone_volume
         
@@ -1124,7 +1157,7 @@ class GreenRetrofitResult:
         if any(name.startswith("EPS_DHW_") for name in result.tbl):
             return True
         return any(
-            (zone.profile.domestic_hotwater or 0) > 0 and zone.get_area(self.model) > 0
+            (zone.profile.domestic_hotwater or 0) > 0 and zone.get_area(self.model, include_open=True) > 0
             and zone.profile._get_occupied_mask().max > 0
             for zone in self.model.zone
         )
@@ -1269,7 +1302,7 @@ class GreenRetrofitResult:
             annual = active.sum()
             default = (
                 heating.sum() / annual if annual > 0
-                else float(self.model.heating_area > 0)
+                else float(any(zone.is_heatable for zone in self.model.zone))
             )
             ratio = heating.div(active.where(active > 0)).fillna(default)
             uses["heating"] += heating + idle * ratio
@@ -1439,7 +1472,7 @@ class GreenRetrofitResult:
             water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
             dhw = hotwater[fuel]
             # Standard and custom monthly tables differ in output precision.
-            if self.model.heating_area == 0 and self.model.hotwater:
+            if not any(zone.is_heatable for zone in self.model.zone) and self.model.hotwater:
                 dhw = dhw.where((heating - dhw).abs() > 0.0051, heating)
             df_site.loc[fuel, "heating"] = (heating - dhw).clip(lower=0).tolist()
             df_site.loc[fuel, "hotwater"] = (water + dhw).tolist()

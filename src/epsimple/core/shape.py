@@ -822,19 +822,24 @@ class Zone:
             return 3
         return self.infiltration * Unit.ACH50_TO_ACH
 
-    
     @property
     def area(self) -> int|float:
-        return sum(surface.area for surface in self.surface if surface.type == str(SurfaceType.FLOOR))
-    
-    def get_area(self, model:GreenRetrofitModel) -> int|float:
-        
-        self_area = sum(
-            surface.area
-            for surface in self.surface
-            if surface.type == str(SurfaceType.FLOOR)
+        return sum(
+            surface.area for surface in self.surface
+            if surface.type == SurfaceType.FLOOR
+            and surface.construction is not OpenConstruction()
         )
-        
+
+    def get_area(self, model:GreenRetrofitModel, *, include_open:bool=False) -> int|float:
+
+        # An open floor is a void, not a floor area for energy reporting.
+        self_area = sum(
+            surface.area for surface in self.surface
+            if surface.type == SurfaceType.FLOOR
+            and (include_open or surface.construction is not OpenConstruction())
+        )
+
+        # An interzone ceiling is stored once; its reverse is the adjacent floor.
         adjacent_area = sum(
             surface.area
             for zone in model.zone
@@ -842,10 +847,11 @@ class Zone:
             if (
                 surface.type          == SurfaceType.CEILING           and
                 surface.boundary      == SurfaceBoundaryCondition.ZONE and
-                surface.adjacent_zone == self                
+                surface.adjacent_zone == self                          and
+                (include_open or surface.construction is not OpenConstruction())
             )
         )
-        
+
         return self_area + adjacent_area
     
     def get_lighting_density(self, model:GreenRetrofitModel) -> float:
@@ -860,7 +866,8 @@ class Zone:
                 power += system.power
 
         if power > 0:
-            area = self.get_area(model)
+            # Preserve the geometric area used by iDragon for absolute luminaire power.
+            area = self.get_area(model, include_open=True)
             if area <= 0:
                 raise ValueError(f"Zone {self.ID} needs positive floor area to convert luminaire power.")
             density += power / area
