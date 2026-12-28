@@ -16,6 +16,8 @@ from io       import StringIO
 from copy     import deepcopy
 from datetime import datetime
 from pathlib  import Path
+from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter
 
 # third-party modules
 import pandas as pd
@@ -191,6 +193,195 @@ class EnergyPlusResult:
         
         return tbl
 
+    MONTHS = (
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    )
+
+    @classmethod
+    def merge_segments(
+        cls,
+        segments:list[tuple[tuple[int,...], EnergyPlusResult]],
+        *,
+        elapsed:float,
+        monthly_reports:set[str],
+    ) -> EnergyPlusResult:
+        """Combine disjoint weather-run segments without changing result schema.
+
+        Monthly tables are additive energy/meter reports, split on whole months.
+        Annual unmet temperature columns are weighted by their unmet hours.
+        The first available structural result is representative, not additive.
+        """
+        result = cls()
+        result.time = elapsed
+        frames = [item.err for _, item in segments if item.err is not None]
+        result.err = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
+            columns=["type", "title"],
+        )
+
+        def add_message(kind, title):
+            result.err.loc[len(result.err)] = [kind, title]
+
+        metadata_invalid = False
+        for attr in ("audit", "bnd", "sizing"):
+            available = [getattr(item, attr) for _, item in segments if getattr(item, attr) is not None]
+            if available:
+                setattr(result, attr, deepcopy(available[0]))
+                if len(available) != len(segments) or any(
+                    not cls._same_metadata(available[0], value) for value in available[1:]
+                ):
+                    # Audit contains run-dependent counters. For bnd and eio,
+                    # distinct topology/sizing means the segments are not the
+                    # same model, and therefore must not be combined silently.
+                    metadata_invalid |= attr != "audit"
+                    add_message(
+                        "Warning" if attr == "audit" else "Severe",
+                        f"RunPeriod segments have different {attr} information; first segment retained.",
+                    )
+
+        try:
+            months = [month for group, _ in segments for month in group]
+            if sorted(months) != list(range(1, 13)):
+                raise ValueError("RunPeriod segments do not cover each calendar month exactly once.")
+            if any(item.tbl is None for _, item in segments):
+                raise ValueError("One or more RunPeriod segments have no tabular result.")
+            if metadata_invalid:
+                raise ValueError("RunPeriod segments have different topology or sizing.")
+            if result.err["type"].eq("Fatal").any():
+                raise ValueError("One or more RunPeriod segments reported Fatal errors.")
+
+            tables = [item.tbl for _, item in segments]
+            names = list(tables[0])
+            if any(set(table) != set(names) for table in tables[1:]):
+                raise ValueError("RunPeriod segment report names differ.")
+
+            merged = {}
+            for name in names:
+                if name == "EPS_UNMET_ANNUAL":
+                    merged[name] = cls._merge_unmet_annual([table[name] for table in tables])
+                elif (
+                    name.upper() in monthly_reports
+                    or re.fullmatch(r"EndUseEnergyConsumption.+Monthly", name, re.IGNORECASE)
+                ):
+                    merged[name] = cls._merge_monthly([
+                        (months, item.tbl[name]) for months, item in segments
+                    ])
+                else:
+                    raise ValueError(f"Unsupported RunPeriod report aggregation: {name!r}.")
+            result.tbl = merged
+
+        except ValueError as error:
+            # Do not expose a partial year's results as a successful annual run.
+            result.tbl = None
+            add_message("Severe", f"RunPeriod merge failed: {error}")
+        return result
+
+    @staticmethod
+    def _same_metadata(left, right) -> bool:
+        if isinstance(left, pd.DataFrame):
+            return isinstance(right, pd.DataFrame) and left.equals(right)
+        if isinstance(left, dict):
+            return isinstance(right, dict) and left.keys() == right.keys() and all(
+                EnergyPlusResult._same_metadata(left[key], right[key]) for key in left
+            )
+        if isinstance(left, (tuple, list)):
+            return isinstance(right, (tuple, list)) and len(left) == len(right) and all(
+                EnergyPlusResult._same_metadata(a, b) for a, b in zip(left, right)
+            )
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            return math.isclose(left, right, rel_tol=1e-6, abs_tol=1e-8)
+        return left == right
+
+    @classmethod
+    def _merge_monthly(
+        cls,
+        segments:list[tuple[tuple[int,...], pd.DataFrame]],
+    ) -> pd.DataFrame:
+        first = segments[0][1]
+        columns = list(first.columns)
+        frames = []
+        for months, table in segments:
+            if (
+                not table.index.is_unique
+                or not table.columns.is_unique
+                or set(table.columns) != set(columns)
+            ):
+                raise ValueError("Different or duplicate monthly report rows/columns.")
+            expected = [cls.MONTHS[month-1] for month in months]
+            footer = {"Annual Sum or Average", "Minimum of Months", "Maximum of Months"}
+            if set(table.index) != set(cls.MONTHS) | footer:
+                raise ValueError("Incomplete monthly report (months or footer missing).")
+            # Native EnergyPlus reports '-' for unsimulated months. Reject a
+            # shard reporting data outside its declared non-overlapping period.
+            other = [month for month in cls.MONTHS if month not in expected]
+            for value in table.loc[other, columns].to_numpy().flat:
+                if not pd.isna(value) and str(value).strip() not in ("", "-"):
+                    raise ValueError("Monthly report contains data outside its RunPeriod.")
+            values = table.loc[expected, columns].apply(pd.to_numeric, errors="raise").astype(float)
+            if any(not math.isfinite(value) for value in values.to_numpy().flat):
+                raise ValueError("Non-finite core-period monthly values.")
+            frames.append(values)
+        table = pd.concat(frames).loc[list(cls.MONTHS)]
+        # E+ 26.2: https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/output-table-monthly.html
+        # The monthly parser reads FOR:,Meter reports. SumOrAverage may also
+        # mean an average for state variables, which must not be summed across
+        # months; verify additive meter units before constructing the footer.
+        additive_units = {"kwh", "wh", "j", "kj", "mj", "gj", "kg", "g", "m3", "m^3", "l"}
+        for column in columns:
+            match = re.search(r"\[([^\]]*)\]\s*$", column)
+            unit = match.group(1).strip().casefold() if match else ""
+            if unit not in additive_units and (unit or table[column].ne(0).any()):
+                raise ValueError(f"Non-additive or unknown monthly meter unit: {column!r}.")
+        if not table.index.is_unique:
+            raise ValueError("Overlapping calendar months in a monthly report.")
+        # Current EP monthly meter reports have sums, not rate averages.
+        # Values are already in report units (normally kWh). At month boundaries
+        # each month is owned by one segment, so no cross-segment rounding occurs.
+        table.loc["Annual Sum or Average"] = table.sum(axis=0)
+        table.loc["Minimum of Months"] = table.loc[list(cls.MONTHS)].min(axis=0)
+        table.loc["Maximum of Months"] = table.loc[list(cls.MONTHS)].max(axis=0)
+        table.index.name = first.index.name
+        return table
+
+    @staticmethod
+    def _merge_unmet_annual(tables:list[pd.DataFrame]) -> pd.DataFrame:
+        # E+ 26.2: https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/output-table-annual.html
+        # SumOrAverageDuringHoursShown is conditional on HoursNonZero.
+        first = tables[0]
+        fields = [
+            "heating_hours", "heating_temperature", "heating_setpoint",
+            "cooling_hours", "cooling_temperature", "cooling_setpoint",
+        ]
+        result = pd.DataFrame(0.0, index=first.index, columns=fields)
+        for table in tables:
+            if (
+                not table.index.is_unique
+                or not table.columns.is_unique
+                or set(table.index) != set(first.index)
+                or set(table.columns) != set(fields)
+            ):
+                raise ValueError("Different zone rows or columns in EPS_UNMET_ANNUAL.")
+            table = table.loc[first.index, fields]
+            for mode in ("heating", "cooling"):
+                hours = pd.to_numeric(table[f"{mode}_hours"], errors="raise").astype(float)
+                if any(not math.isfinite(value) or value < 0 for value in hours):
+                    raise ValueError("Invalid occupied unmet hours.")
+                active = hours > 0
+                result[f"{mode}_hours"] += hours
+                for field in ("temperature", "setpoint"):
+                    column = f"{mode}_{field}"
+                    values = pd.to_numeric(table.loc[active, column], errors="raise").astype(float)
+                    if any(not math.isfinite(value) for value in values):
+                        raise ValueError("Invalid occupied unmet temperatures.")
+                    result.loc[active, column] += hours[active] * values
+        for mode in ("heating", "cooling"):
+            hours = result[f"{mode}_hours"]
+            active = hours > 0
+            for field in ("temperature", "setpoint"):
+                result.loc[active, f"{mode}_{field}"] /= hours[active]
+        result.index.name = first.index.name
+        return result
+
     def get_monthly_table(
         self,
         report_name: str,
@@ -313,8 +504,11 @@ def run(
     verbose    =True,
     output_dir =None,
     delete     =True,
+    n:int      =1,
     ) -> EnergyPlusResult|list[EnergyPlusResult]:
     
+    _check_parallel_options(n, output_dir, delete)
+
     if isinstance(idfpath,str):
         idfpath = [idfpath]
     if isinstance(weather, str):
@@ -330,12 +524,12 @@ def run(
         )
     
     if len(idfpath) == 1:
-        return run_single(idfpath[0], weather[0], verbose=verbose, ep_dir=ep_dir, output_dir=output_dir, delete=delete)
+        return run_single(idfpath[0], weather[0], verbose=verbose, ep_dir=ep_dir, output_dir=output_dir, delete=delete, n=n)
     
     else:
         multirun_iterator = tqdm(zip(idfpath, weather), ncols=100, desc="Running IDF files")
         return [
-            run_single(idfpath_single, weather_single, verbose=False, ep_dir=ep_dir, delete=delete)
+            run_single(idfpath_single, weather_single, verbose=False, ep_dir=ep_dir, delete=delete, n=n)
             for idfpath_single, weather_single in multirun_iterator
             ]
 
@@ -347,8 +541,16 @@ def run_single(
     ep_dir    =None,
     output_dir=None,
     delete    =True,
+    n:int     =1,
     ) -> EnergyPlusResult:
     
+    _check_parallel_options(n, output_dir, delete)
+
+    if n > 1:
+        from .imugi import IDF
+        idf = IDF.read_idf(idfpath, ensure_validity=False, encoding="UTF-8")
+        return run_parallel_periods(idf, weather, ep_dir=ep_dir, n=n, verbose=verbose)
+
     with open(idfpath, encoding="UTF-8") as f:
         idf_text = f.read()
     
@@ -393,6 +595,142 @@ def run_single(
             os.remove(file)
         
     return epresult
+
+def _check_parallel_options(n:int, output_dir, delete:bool) -> None:
+
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 12:
+        raise ValueError("n must be an integer between 1 and 12.")
+    if n > 1 and (output_dir is not None or not delete):
+        raise ValueError(
+            "n > 1 returns one merged EnergyPlusResult only. "
+            "Use n=1 to retain the original EnergyPlus output files."
+        )
+
+def _parallel_reports(idf) -> set[str]:
+
+    # Relative external files cannot be rebound automatically in independent workers.
+    if any(len(objects) for name, objects in idf.items()
+           if name.casefold() == "schedule:file" or name.casefold().startswith("externalinterface")):
+        raise ValueError("n > 1 does not support external schedule files or co-simulation interfaces.")
+
+    for control in idf["SimulationControl"]:
+        if control["Run Simulation for Weather File Run Periods"] == "No":
+            raise ValueError("n > 1 requires a weather simulation.")
+        if control["Run Simulation for Sizing Periods"] == "Yes":
+            raise ValueError("n > 1 requires sizing-period result reporting to be disabled.")
+
+    for style in idf["OutputControl:Table:Style"]:
+        if str(style["Column Separator"]).casefold() != "comma":
+            raise ValueError("n > 1 requires comma-formatted EnergyPlus tables.")
+
+    # The result merger accepts monthly meter sums, not arbitrary averages
+    # or extrema. Use the native IDF object fields rather than scanning text.
+    custom_meters = {
+        str(meter["Name"]).casefold()
+        for kind in ("Meter:Custom", "Meter:CustomDecrement")
+        for meter in idf[kind]
+    }
+    names = set()
+    for report in idf["Output:Table:Monthly"]:
+        fields = list(report.values())[2:]
+        for meter, aggregation in zip(fields[::2], fields[1::2]):
+            if meter is None and aggregation is None:
+                continue
+            if str(aggregation).casefold() != "sumoraverage":
+                raise ValueError(f"Unsupported monthly aggregation: {report['Name']!r}.")
+            if ":" not in str(meter) and str(meter).casefold() not in custom_meters:
+                raise ValueError(f"n > 1 requires summed monthly meters: {meter!r}.")
+        names.add(str(report["Name"]).upper())
+    return names
+
+def run_parallel_periods(
+    idf,
+    weather:str,
+    *,
+    ep_dir:str|None=None,
+    n:int,
+    verbose:bool=True,
+    ) -> EnergyPlusResult:
+
+    _check_parallel_options(n, None, True)
+    started = perf_counter()
+    if ep_dir is None:
+        ep_dir = find_executable_dir(idf.version)
+    monthly_reports = _parallel_reports(idf)
+    groups = idf.split_runperiod(n)
+
+    def run_period(group):
+        months, text = group
+        result = EnergyPlusResult()
+        result.err = pd.DataFrame(columns=["type", "title"])
+        # Unique input and expansion path *and* unique EP output directory.
+        # Never copy outputs over another worker's files.
+        with tempfile.TemporaryDirectory(prefix=PackageInfo.NAME) as directory:
+            source = os.path.join(directory, "period.idf")
+            with open(source, "w", encoding="UTF-8") as file:
+                file.write(text)
+            run_dir = os.path.join(directory, "output")
+            os.makedirs(run_dir)
+            try:
+                status, files = _launch_energyplus(source, weather, ep_dir, run_dir, verbose=False)
+                # Preserve diagnostics even if a fatal run lacks the elapsed-time
+                # line required by the legacy parse_err function.
+                diagnostics = []
+                for file in files:
+                    if file.endswith(".err"):
+                        with open(file, encoding="UTF-8", errors="replace") as stream:
+                            text = stream.read()
+                        diagnostics.extend(match.groupdict() for match in re.finditer(
+                            r"\*\*\s*(?P<type>Warning|Severe|Fatal)\s*\*\*\s*(?P<title>[^\n]+)",
+                            text,
+                        ))
+                result.err = pd.DataFrame(diagnostics, columns=["type", "title"])
+                parse_failed = False
+                for file in files:
+                    if file.endswith((".audit", ".bnd", ".eio", "tbl.csv")):
+                        try:
+                            parsed = EnergyPlusResult(file)
+                            for attr in ("audit", "bnd", "sizing", "tbl"):
+                                value = getattr(parsed, attr)
+                                if value is not None:
+                                    setattr(result, attr, value)
+                        except Exception as error:
+                            parse_failed = True
+                            result.err.loc[len(result.err)] = [
+                                "Severe", f"RunPeriod result parse failed: {error}",
+                            ]
+                ends = [file for file in files if file.endswith(".end")]
+                success = False
+                for file in ends:
+                    with open(file, encoding="UTF-8", errors="replace") as stream:
+                        success |= "EnergyPlus Completed Successfully" in stream.read()
+                if status != 0 or not success or parse_failed:
+                    result.err.loc[len(result.err)] = [
+                        "Severe", f"RunPeriod {months[0]}–{months[-1]} failed (return code {status}).",
+                    ]
+                    result.tbl = None
+            except Exception as error:
+                # Do not discard other workers' diagnostics on one failure.
+                if result.err is None:
+                    result.err = pd.DataFrame(columns=["type", "title"])
+                result.err.loc[len(result.err)] = [
+                    "Severe", f"RunPeriod {months[0]}–{months[-1]} failed: {error}",
+                ]
+                result.tbl = None
+        return months, result
+
+    workers = min(n, os.cpu_count() or n)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        completed = executor.map(run_period, groups)
+        if verbose:
+            completed = tqdm(completed, total=n, ncols=100, desc="Running RunPeriods")
+        segments = list(completed)
+
+    result = EnergyPlusResult.merge_segments(
+        segments, elapsed=perf_counter()-started, monthly_reports=monthly_reports,
+    )
+    result.time = perf_counter()-started
+    return result
 
 def _expand_idf(
     idfpath:str,
@@ -484,9 +822,11 @@ def _launch_energyplus(
     if verbose:
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding="UTF-8", errors="replace",text=True, cwd=run_dir) as proc:
             start_date, end_date = _parse_runperiod_from_idf(idfpath)
-            run_result =  _verbose_idf_stdout(proc, start_date, end_date)
+            _verbose_idf_stdout(proc, start_date, end_date)
+            status = proc.wait()
     
     else:
         run_result = subprocess.run(cmd, encoding="UTF-8", errors="replace", capture_output=True, text=True)
+        status = run_result.returncode
               
-    return 0, [os.path.join(run_dir, filename) for filename in os.listdir(run_dir) if filename.startswith(output_signature)]
+    return status, [os.path.join(run_dir, filename) for filename in os.listdir(run_dir) if filename.startswith(output_signature)]

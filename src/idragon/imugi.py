@@ -11,6 +11,7 @@ import uuid
 import html
 import pickle
 import shutil
+import calendar
 import warnings
 import tempfile
 from copy      import deepcopy
@@ -46,7 +47,8 @@ from .common import (
 )
 from .launcher import (
     EnergyPlusResult,
-    run             ,
+    run,
+    run_parallel_periods,
 )
 
 # ---------------------------------------------------------------------------- #
@@ -2592,18 +2594,63 @@ class IDF(StaticIndexedDict):
     """launch
     """
     
+    def split_runperiod(self, n:int) -> list[tuple[tuple[int, ...], str]]:
+        """Split the annual RunPeriod at whole-month boundaries, without
+        mutating the IDF. Each segment has its own EnergyPlus warmup.
+        https://energyplus.readthedocs.io/en/v26.2.0/guides/engineering-reference/1.5-warmup-convergence.html
+        """
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 12:
+            raise ValueError("n must be an integer between 1 and 12.")
+        if len(self["RunPeriod"]) != 1:
+            raise ValueError("n > 1 requires one annual RunPeriod.")
+
+        period = self["RunPeriod"][0]
+        year = period["Begin Year"]
+        if (year is None or period["End Year"] != year
+            or (period["Begin Month"], period["Begin Day of Month"]) != (1, 1)
+            or (period["End Month"], period["End Day of Month"]) != (12, 31)):
+            raise ValueError("n > 1 requires January 1 to December 31 of an explicit year.")
+
+        year = int(year)
+        weekdays = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        weekday = period["Day of Week for Start Day"]
+        if weekday and str(weekday).casefold() != weekdays[datetime(year, 1, 1).weekday()].casefold():
+            raise ValueError("RunPeriod start weekday does not match its explicit year.")
+
+        # Serialize every other native object list once, preserving order.
+        # Only the single RunPeriod object is copied for each segment.
+        chunks = [None if key == "RunPeriod" else str(objects)
+                  for key, objects in self.items() if len(objects)]
+        size, remainder = divmod(12, n)
+        groups, month = [], 1
+        for i in range(n):
+            months = tuple(range(month, month + size + (i < remainder)))
+            segment = deepcopy(period)
+            segment["Begin Month"] = months[0]
+            segment["End Month"] = months[-1]
+            segment["End Day of Month"] = calendar.monthrange(year, months[-1])[1]
+            segment["Day of Week for Start Day"] = weekdays[datetime(year, months[0], 1).weekday()]
+            text = "\n".join(str(segment) if chunk is None else chunk for chunk in chunks)
+            groups.append((months, text))
+            month = months[-1] + 1
+        return groups
+
     def run(self,
         weather:str      ,
         *,
         ep_dir :str =None,
         verbose:bool=True,
+        n      :int=1,
         ) -> EnergyPlusResult:
+
+        if n != 1:
+            return run_parallel_periods(self, weather, ep_dir=ep_dir, n=n, verbose=verbose)
 
         temp_dir = tempfile.mkdtemp(prefix=PackageInfo.NAME)
         temp_filepath = os.path.join(temp_dir, self.default_filename)
         self.write(temp_filepath)
         
-        result = run(temp_filepath, weather, ep_dir=ep_dir, verbose=verbose, delete=True)
+        result = run(temp_filepath, weather, ep_dir=ep_dir, verbose=verbose, delete=True, n=n)
         shutil.rmtree(temp_dir)
         
         return result

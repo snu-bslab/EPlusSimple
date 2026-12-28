@@ -47,6 +47,7 @@ def run_grjson(
     *,
     calculate_demand:bool     =True    ,
     save            :bool     =True    ,
+    n               :int      =2    ,
     ) -> str|dict:
     
     """ run grjson input file and write result
@@ -58,6 +59,8 @@ def run_grjson(
     output_filepath (str|None, default=None)
         * where to save the result
         * automatically determined using input_filepath when None is given
+    n (int, default=2)
+        * number of independent annual simulation periods; n=1 for a continuous annual run
     save (bool, default=True)
         * if True, save the result to output_filepath
         * else return the dictionary representation
@@ -76,7 +79,7 @@ def run_grjson(
     grm = GreenRetrofitModel.from_grjson(input_filepath)
     
     # run model
-    grr = grm.run(calculate_demand=calculate_demand)
+    grr = grm.run(calculate_demand=calculate_demand, n=n)
     
     # write the result if required
     if save:
@@ -93,6 +96,7 @@ def run_grexcel(
     *,
     calculate_demand:bool     =True,
     save            :bool     =True,
+    n               :int      =2    ,
     ) -> str|dict:
     
     """ run grexcel input file and write result
@@ -105,6 +109,8 @@ def run_grexcel(
     output_filepath (str|None, default=None)
         * where to save the result
         * automatically defined using input_filepath if given None
+    n (int, default=2)
+        * number of independent annual simulation periods; n=1 for a continuous annual run
     save (bool, default=True)
         * if True, save the result to output_filepath
         * else return the dictionary representation
@@ -120,7 +126,7 @@ def run_grexcel(
     
     # try to run grjson
     try:
-        output_filepath = run_grjson(grjson_filepath, output_filepath, calculate_demand=calculate_demand, save=save)
+        output_filepath = run_grjson(grjson_filepath, output_filepath, calculate_demand=calculate_demand, save=save, n=n)
         return output_filepath
     
     # and remove the temporary 'GRM' file

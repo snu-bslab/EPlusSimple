@@ -1047,6 +1047,7 @@ class EnergyModel:
         mode: Literal["use", "demand"] = "use",
         ep_dir: str | None = None,
         verbose: bool = True,
+        n: int = 1,
     ) -> EnergyPlusResult:
         
         return self.to_idf(
@@ -1055,4 +1056,5 @@ class EnergyModel:
             weather,
             ep_dir=ep_dir,
             verbose=verbose,
+            n=n,
         )

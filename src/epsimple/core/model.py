@@ -13,6 +13,7 @@ from types    import SimpleNamespace
 from typing   import Literal
 from pathlib  import Path
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from copy     import (
     copy    ,
     deepcopy,
@@ -1094,23 +1095,34 @@ class GreenRetrofitModel:
     """ run
     """
     
-    def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
-        
+    def run(self, calculate_demand:bool=True, *, n:int=2) -> idragon.EnergyPlusResult:
+
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 12:
+            raise ValueError("n must be an integer between 1 and 12.")
+
         em = self.to_dragon()
         epw_path = str(self.weather_filepath)
         weather = dragon.EnergyPlusWeather(epw_path)
 
-        # calculate demand        
+        # Create the IDF on the main thread. The demand simulation can run
+        # while the use IDF is converted and its sizing-only simulations
+        # execute, leaving one process for sizing within the n-process budget.
         if calculate_demand:
             idf_demand = em.to_idf(mode="demand", weather=weather)
-            result_demand = idf_demand.run(epw_path)
+            if n == 1:
+                result_demand = idf_demand.run(epw_path, n=1)
+                idf_use = em.to_idf(mode="use", weather=weather)
+            else:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    demand = executor.submit(idf_demand.run, epw_path, n=n-1)
+                    idf_use = em.to_idf(mode="use", weather=weather)
+                    result_demand = demand.result()
         else:
             result_demand = None
-        
-        # calculate use
-        idf_use = em.to_idf(mode="use", weather=weather)
-        result_use = idf_use.run(epw_path)
-        
+            idf_use = em.to_idf(mode="use", weather=weather)
+
+        result_use = idf_use.run(epw_path, n=n)
+
         return GreenRetrofitResult(
             self  ,
             result_demand,
