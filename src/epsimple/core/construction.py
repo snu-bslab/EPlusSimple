@@ -7,6 +7,7 @@
 from __future__ import annotations
 import math
 from copy     import deepcopy
+from enum     import Enum
 from types    import SimpleNamespace
 from datetime import datetime
 from typing   import Literal
@@ -39,6 +40,33 @@ from ..constants import (
 #                            CONSTRUCTION COMPONENTS                           #
 # ---------------------------------------------------------------------------- #
 
+class MaterialType(str, Enum):
+
+    # ISO 10456:2007, Tables 3 and 4: density [kg/m3], specific heat [J/kgK].
+    HEAVYWEIGHT = ("heavyweight", 2000, 1000) # concrete, medium density
+    LIGHTWEIGHT = ("lightweight",  700, 1000) # gypsum plasterboard
+    INSULATION  = ("insulation" ,   30, 1450) # EPS, midpoint of density range 10-50
+    OTHER       = ("other"      , 7800,  450) # steel
+
+    def __new__(cls,
+        value        :str,
+        density      :int|float,
+        specific_heat:int|float,
+        ) -> MaterialType:
+
+        obj = str.__new__(cls, value)
+        obj._value_ = value
+
+        # properties
+        obj.density       = density
+        obj.specific_heat = specific_heat
+
+        return obj
+
+    def __str__(self) -> str:
+        return self.value
+
+
 class Material:
     
     _DB_filepath = Directory.CONSTRUCTION_DIR / "material.csv"
@@ -47,9 +75,10 @@ class Material:
     def __init__(self,
         name:str,
         conductivity :int|float,
-        density      :int|float,
-        specific_heat:int|float,
+        density      :int|float|None,
+        specific_heat:int|float|None,
         *,
+        type:MaterialType|str|None=None,
         ID:str|None=None
         ) -> None:
         
@@ -57,6 +86,7 @@ class Material:
         self.name=name
         
         # fundamental properties
+        self.type         =type
         self.conductivity =conductivity
         self.density      =density
         self.specific_heat=specific_heat
@@ -70,6 +100,15 @@ class Material:
     """
     
     @property
+    def type(self) -> str|None:
+        return str(self.__type) if self.__type is not None else None
+
+    @type.setter
+    @validate_enum(MaterialType, None)
+    def type(self, value:MaterialType|str|None) -> None:
+        self.__type = MaterialType(value) if value is not None else None
+
+    @property
     def conductivity(self) -> int|float:
         return self.__conductivity
     
@@ -80,24 +119,38 @@ class Material:
         self.__conductivity = value
         
     @property
-    def density(self) -> int|float:
+    def density(self) -> int|float|None:
         return self.__density
-    
+
     @density.setter
     @validate_range(min=math.nextafter(0,math.inf))
-    @validate_type(int, float)
-    def density(self, value: int|float) -> None:
+    @validate_type(int, float, allow_none=True)
+    def density(self, value: int|float|None) -> None:
         self.__density = value
-    
+
     @property
-    def specific_heat(self) -> int|float:
+    def specific_heat(self) -> int|float|None:
         return self.__specific_heat
-    
+
     @specific_heat.setter
     @validate_range(min=100)
-    @validate_type(int, float)
-    def specific_heat(self, value: int|float) -> None:
+    @validate_type(int, float, allow_none=True)
+    def specific_heat(self, value: int|float|None) -> None:
         self.__specific_heat = value
+
+    def get_thermal_properties(self) -> tuple[int|float, int|float, int|float]:
+
+        # Resolve the defaults without changing the input values in GRM.
+        if self.__type is None and (self.density is None or self.specific_heat is None):
+            raise ValueError(
+                f"Material {self.name!r} requires a type when density or specific_heat is None."
+            )
+
+        return (
+            self.conductivity,
+            self.density       if self.density       is not None else self.__type.density,
+            self.specific_heat if self.specific_heat is not None else self.__type.specific_heat,
+        )
         
     """ identity and equality
     """
@@ -118,9 +171,7 @@ class Material:
             )
         
         # two materials are equal if thermal properties are equal
-        return (self.conductivity  == other.conductivity ) and\
-               (self.density       == other.density      ) and\
-               (self.specific_heat == other.specific_heat)
+        return self.get_thermal_properties() == other.get_thermal_properties()
         
     """ in-out
     """
@@ -135,17 +186,16 @@ class Material:
             input.conductivity ,
             input.density      ,
             input.specific_heat,
+            type=getattr(input, "type", None),
             ID=input.id
         )
-    
+
     def to_dragon(self) -> dragon.Material:
         
         return dragon.Material(
             self.ID,
-            self.conductivity ,
-            self.density      ,
-            self.specific_heat,
-        )    
+            *self.get_thermal_properties(),
+        )
     
     @staticmethod
     def load_DB() -> None:
@@ -161,6 +211,7 @@ class Material:
                 row["conductivity"] ,
                 row["density"]      ,
                 row["heat_capacity"],
+                type=row["type"],
                 ID = f"{SpecialTag.DB}{row.name}"
             )
             for _, row in df_material.iterrows()
@@ -210,13 +261,16 @@ class Material:
     def to_dict(self) -> dict:
         return {
             "name": self.name,
+            "type": self.type,
             "conductivity" :self.conductivity,
             "density"      :self.density,
             "specific_heat":self.specific_heat
         }
-        
+
     def __str__(self) -> str:
-        return f"Material {self.name} (ID={self.ID}): k={self.conductivity:.1f}W/mK, rho={self.density:.1f}kg/m3, Cp={self.specific_heat:.1f}J/kgK"
+        density       = f"{self.density:.1f}"       if self.density       is not None else "None"
+        specific_heat = f"{self.specific_heat:.1f}" if self.specific_heat is not None else "None"
+        return f"Material {self.name} (ID={self.ID}, type={self.type}): k={self.conductivity:.1f}W/mK, rho={density}kg/m3, Cp={specific_heat}J/kgK"
     
     def __repr__(self) -> str:
         return f"<Material {self.name} (ID={self.ID}) at {hex(id(self))}>"
@@ -279,7 +333,11 @@ class SurfaceConstruction:
     
     @property
     def heat_capacity(self) -> int|float:
-        return sum(material.density*material.specific_heat*thickness for material, thickness in self.layers)
+        heat_capacity = 0
+        for material, thickness in self.layers:
+            _, density, specific_heat = material.get_thermal_properties()
+            heat_capacity += density * specific_heat * thickness
+        return heat_capacity
     
     @property
     def vintage_layer_position(self) -> str | None:

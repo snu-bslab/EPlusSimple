@@ -164,7 +164,7 @@ def get_database(
     <Material concrete (ID=$DB$:concrete) at 0x260cbfa2960>
     
     >>> get_database("material", "concrete", as_dict=True)
-    {'name': 'concrete', 'conductivity': 2.5, 'density': 2400, 'specific_heat': 880}
+    {'name': 'concrete', 'type': 'heavyweight', 'conductivity': 2.5, 'density': 2400, 'specific_heat': 880}
     
     >>> get_database("fenestration_construction", "단창&하드코팅&미주입&적용&금속재&6mm", as_dict=True)
     {'name': '단창&하드코팅&미주입&적용&금속재&6mm', 'U-value': 6.1, 'SHGC': 0.717}

@@ -945,13 +945,15 @@
             {
                 "id": "MTRL-0x000000",
                 "name": "Plasterboard",
+                "type": "lightweight",
                 "conductivity": 0.16,
-                "density": 950,
-                "specific_heat": 840
+                "density": null,
+                "specific_heat": null
             },
             {
                 "id": "MTRL-0x000001",
                 "name": "Fiberglass quilt",
+                "type": "insulation",
                 "conductivity": 0.04,
                 "density": 12,
                 "specific_heat": 840
@@ -959,13 +961,15 @@
             {
                 "id": "MTRL-0x000002",
                 "name": "Wood siding",
+                "type": "lightweight",
                 "conductivity": 0.14,
                 "density": 530,
-                "specific_heat": 900
+                "specific_heat": null
             },
             {
                 "id": "MTRL-0x000003",
                 "name": "Timber flooring",
+                "type": "lightweight",
                 "conductivity": 0.14,
                 "density": 650,
                 "specific_heat": 1200
@@ -973,6 +977,7 @@
             {
                 "id": "MTRL-0x000004",
                 "name": "Insulation",
+                "type": "insulation",
                 "conductivity": 0.04,
                 "density": 12,
                 "specific_heat": 100
@@ -980,6 +985,7 @@
             {
                 "id": "MTRL-0x000005",
                 "name": "Roofdeck",
+                "type": "lightweight",
                 "conductivity": 0.14,
                 "density": 530,
                 "specific_heat": 900

@@ -4,6 +4,7 @@
 # ---------------------------------------------------------------------------- #
 
 from .construction import (
+    MaterialType            ,
     Material                ,
     SurfaceConstruction     ,
     OpenConstruction        ,
