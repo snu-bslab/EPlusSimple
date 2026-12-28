@@ -12,6 +12,7 @@ from abc    import (
 )
 from copy    import copy
 from enum    import Enum
+from calendar import monthrange
 from collections import Counter
 from typing  import (
     final        ,
@@ -42,6 +43,7 @@ from .construction import (
     Material,
     Layer,
 )
+from ..common import Setting
 
 # settings
 if TYPE_CHECKING:
@@ -600,7 +602,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
 
         return curves
 
-    def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def to_idf_main_object(self, group:SourceGroup, index:int, *, source_temperature:int|float|tuple[float,...]|None=None) -> list[IdfObject]:
 
         objname = self.idf_get_objname(group, index)
         mode = self.idf_get_mode(group)
@@ -608,7 +610,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
         cop = self.idf_get_cop(group)
         source_flow_rate = self.idf_get_source_flow_rate(group)
 
-        return self.to_idf_curve_object(group, index) + self.to_idf_source_loop_object(group, index) + [
+        return self.to_idf_curve_object(group, index) + self.to_idf_source_loop_object(group, index, source_temperature=source_temperature) + [
             IdfObject(self.idf_get_objtypename(group), {
                 "Name": objname,
                 "Source Side Inlet Node Name": f"{objname} Source InletNode",
@@ -649,7 +651,41 @@ class WaterSourceHeatPump(HydronicHeatPump):
             1000 * 4180 * temperature_difference
         )
 
-    def to_idf_source_loop_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
+    def idf_get_source_temperature_schedule_name(self, group:SourceGroup, index:int) -> str:
+
+        return f"{self.idf_get_objname(group, index)}:SourceTemperature"
+
+    def to_idf_source_temperature_schedule(self,
+        group:SourceGroup,
+        index:int,
+        temperature:int|float|tuple[float, ...]|None=None,
+        ) -> IdfObject:
+
+        # EnergyPlus 26.2 I/O Reference, PlantComponent:TemperatureSource:
+        # Scheduled temperatures represent actual fluid supply, not the rating condition.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-plant-equipment.html
+        name = self.idf_get_source_temperature_schedule_name(group, index)
+        mode = self.idf_get_mode(group)
+        if temperature is None:
+            temperature = self.SOURCE_TEMPERATURE_HEATING if mode == "Heating" else self.SOURCE_TEMPERATURE_COOLING
+
+        if isinstance(temperature, (int, float)):
+            return IdfObject("Schedule:Constant", [
+                name, ScheduleType.TEMPERATURE.idf_objname, temperature,
+            ])
+
+        if len(temperature) != 12 or any(not math.isfinite(t) for t in temperature):
+            raise ValueError("Source temperature requires twelve finite monthly values.")
+
+        fields = [name, ScheduleType.TEMPERATURE.idf_objname]
+        for month, value in enumerate(temperature, start=1):
+            fields.extend([
+                f"Through: {month}/{monthrange(Setting.DEFAULT_YEAR, month)[1]}",
+                "For: AllDays", "Until: 24:00", value,
+            ])
+        return IdfObject("Schedule:Compact", fields)
+
+    def to_idf_source_loop_object(self, group:SourceGroup, index:int, *, source_temperature:int|float|tuple[float,...]|None=None) -> list[IdfObject]:
 
         objname = self.idf_get_objname(group, index)
         loopname = f"SourceLoop_for_{objname}"
@@ -658,6 +694,7 @@ class WaterSourceHeatPump(HydronicHeatPump):
         flow_rate = self.idf_get_source_flow_rate(group)
 
         components = self.to_idf_heat_exchanger_object(group, index) + [
+            self.to_idf_source_temperature_schedule(group, index, source_temperature),
             IdfObject("Pump:VariableSpeed", {
                 "Name": pump_name,
                 # KICT/MOLIT (2014), Evaluation Method Standardization, pp.156–158, 223–225.
@@ -718,26 +755,34 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Control Scheme 1 Name": f"{loopname} Operation",
                 "Control Scheme 1 Schedule Name": "ALLON",
             }, ignore_default=False),
-            IdfObject("Schedule:Constant", {
-                "Name": f"{loopname} SetpointTemperature",
-                "Hourly Value": 20,
-            }, ignore_default=False),
             IdfObject("SetpointManager:Scheduled", {
                 "Name": f"{loopname} SetpointManager",
                 "Control Variable": "Temperature",
-                "Schedule Name": f"{loopname} SetpointTemperature",
+                "Schedule Name": self.idf_get_source_temperature_schedule_name(group, index),
                 "Setpoint Node or NodeList Name": f"{exchanger_name} OutletNode",
             }, ignore_default=False),
         ]
 
+        # EPW-driven water/ground source loop only: antifreeze for low source temperatures.
+        # ASHRAE Fundamentals 2017, Ch. 31, Table 5.
+        # https://handbook.ashrae.org/Handbooks/F17/SI/f17_ch31/f17_ch31_si.aspx
+        fluid_name = "EPS_Source_PropyleneGlycol30Percent"
+        if source_temperature is not None:
+            components.append(IdfObject("FluidProperties:GlycolConcentration", {
+                "Name": fluid_name,
+                "Glycol Type": "PropyleneGlycol",
+                "Glycol Concentration": 0.3,
+            }))
+
         loop = [
             IdfObject("PlantLoop", {
                 "Name": loopname,
-                "Fluid Type": "Water",
+                "Fluid Type": "Water" if source_temperature is None else "UserDefinedFluidType",
+                **({"User Defined Fluid Type": fluid_name} if source_temperature is not None else {}),
                 "Plant Equipment Operation Scheme Name": f"{loopname} OperationScheme",
                 "Loop Temperature Setpoint Node Name": f"{exchanger_name} OutletNode",
                 "Maximum Loop Temperature": 60,
-                "Minimum Loop Temperature": 0.1,
+                "Minimum Loop Temperature": 0.1 if source_temperature is None else -10,
                 "Maximum Loop Flow Rate": flow_rate,
                 "Minimum Loop Flow Rate": 0,
                 "Plant Loop Volume": "autocalculate",
@@ -777,12 +822,8 @@ class WaterSourceHeatPump(HydronicHeatPump):
                 "Inlet Node": f"{exchanger_name} InletNode",
                 "Outlet Node": f"{exchanger_name} OutletNode",
                 "Design Volume Flow Rate": self.idf_get_source_flow_rate(group),
-                "Temperature Specification Type": "Constant",
-                "Source Temperature": (
-                    self.SOURCE_TEMPERATURE_HEATING
-                    if isinstance(group, HotWaterSourceGroup)
-                    else self.SOURCE_TEMPERATURE_COOLING
-                ),
+                "Temperature Specification Type": "Scheduled",
+                "Source Temperature Schedule Name": self.idf_get_source_temperature_schedule_name(group, index),
             }, ignore_default=False),
         ]
 
@@ -2277,6 +2318,7 @@ class SourceGroup:
         storage_demand:tuple=(),
         storage_setpoint:int|float|None=None,
         dhw_design_flow:float|None=None,
+        source_temperatures:dict|None=None,
         ) -> list[IdfObject]:
 
         ice_storage = isinstance(self, ChilledWaterSourceGroup) and any(isinstance(storage, IceStorage) for storage in self.storages)
@@ -2346,7 +2388,12 @@ class SourceGroup:
         
         components = []
         for index, system in enumerate(self.systems):
-            components += system.to_idf_main_object(self, index)
+            if isinstance(system, WaterSourceHeatPump):
+                temperatures = (source_temperatures or {}).get(type(system))
+                temperature = None if temperatures is None else temperatures[0 if isinstance(self, HotWaterSourceGroup) else 1]
+                components += system.to_idf_main_object(self, index, source_temperature=temperature)
+            else:
+                components += system.to_idf_main_object(self, index)
 
         components += [
             IdfObject(pump_type,{
@@ -2881,6 +2928,8 @@ class ChilledWaterSourceGroup(SourceGroup):
 
     def to_idf_chilled_water_storage_object(self,
         charging_group:ChilledWaterSourceGroup|None=None,
+        *,
+        source_temperatures:dict|None=None,
         ) -> list[IdfObject]:
 
         ice_only = charging_group is not None and not self.storages
@@ -2927,16 +2976,19 @@ class ChilledWaterSourceGroup(SourceGroup):
                 charging_group,
                 storage_demand=[("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode")],
                 storage_setpoint=self.setpoint_temperature-1.5,
+                source_temperatures=source_temperatures,
             )
 
         return components + SourceGroup.to_idf_object(
             primary, storage_supply=primary_supply, storage_demand=primary_demand,
             storage_setpoint=self.setpoint_temperature-1,
+            source_temperatures=source_temperatures,
         ) + SourceGroup.to_idf_object(
             secondary, storage_supply=secondary_supply,
             storage_setpoint=self.setpoint_temperature,
+            source_temperatures=source_temperatures,
         )
-        
+
     def to_idf_ice_storage_control_object(self,
         setpoint_temperature:int|float,
         ) -> list[IdfObject]:
@@ -3075,7 +3127,7 @@ class ChilledWaterSourceGroup(SourceGroup):
             ]),
         ]
         
-    def to_idf_mixed_storage_object(self) -> list[IdfObject]:
+    def to_idf_mixed_storage_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
 
         ice_group = self.idf_get_ice_storage_group()
         water_group = ChilledWaterSourceGroup(
@@ -3085,7 +3137,7 @@ class ChilledWaterSourceGroup(SourceGroup):
             self.pump_type,
         )
 
-        return water_group.to_idf_chilled_water_storage_object(ice_group)
+        return water_group.to_idf_chilled_water_storage_object(ice_group, source_temperatures=source_temperatures)
 
     def to_idf_direct_chilled_water_storage_object(self,
         storage:ChilledWaterStorage,
@@ -3204,10 +3256,10 @@ class ChilledWaterSourceGroup(SourceGroup):
             ]),
         ] + self.to_idf_storage_schedule_object(storage_temperature)
 
-    def to_idf_object(self) -> list[IdfObject]:
+    def to_idf_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
 
         if not self.storages:
-            return super().to_idf_object()
+            return super().to_idf_object(source_temperatures=source_temperatures)
 
         has_ice = any(isinstance(storage, IceStorage) for storage in self.storages)
         has_water = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
@@ -3217,8 +3269,8 @@ class ChilledWaterSourceGroup(SourceGroup):
 
         if has_ice:
             if has_water or any(not isinstance(system, Chiller) for system in self.systems):
-                return self.to_idf_mixed_storage_object()
-            return super().to_idf_object()
+                return self.to_idf_mixed_storage_object(source_temperatures=source_temperatures)
+            return super().to_idf_object(source_temperatures=source_temperatures)
 
         # KCS 31 25 10:2026, 2.12.1 and 2.12.5:
         # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
@@ -3235,7 +3287,7 @@ class ChilledWaterSourceGroup(SourceGroup):
                 and self.setpoint_temperature == 6
             ):
                 return self.to_idf_direct_chilled_water_storage_object(storage, chiller)
-        return self.to_idf_chilled_water_storage_object()
+        return self.to_idf_chilled_water_storage_object(source_temperatures=source_temperatures)
     
 
 class RefrigerantSourceGroup(SourceGroup):
@@ -5779,6 +5831,8 @@ class DomesticHotWater:
     # EnergyPlus 26.2 WaterUse.cc (calcH2ODensity, ReportWaterUse):
     # density at InitConvTemp (5.05 °C) and Psychrometrics::CPHW, in kg/m3 and J/kgK.
     TARGET_TEMPERATURE = COLD_TEMPERATURE + HEAT_PER_LITER * Unit.HOUR2SEC / (999.898 * Unit.L2M3 * 4180)
+    TARGET_TEMPERATURE_SCHEDULE_NAME = "DHW Target Temperature"
+    COLDWATER_TEMPERATURE_SCHEDULE_NAME = "DHW Cold Temperature"
 
     def __init__(self,
         name    :str,
@@ -5827,18 +5881,35 @@ class DomesticHotWater:
         peak_flow = zone.profile.hotwater.max * zone.floor_area * self.fraction
         return peak_flow * Unit.L2M3 / Unit.HOUR2SEC
     
-    def to_idf_object(self, zone:Zone) -> list[IdfObject]:
-        # EnergyPlus Input Output Reference, WaterUse:Equipment and WaterUse:Connections.
+    def to_idf_object(self,
+        zone:Zone,
+        *,
+        coldwater_temperature:int|float|None=COLD_TEMPERATURE,
+        ) -> list[IdfObject]:
+        # EnergyPlus I/O Reference: WaterUse:Equipment and WaterUse:Connections.
+        # Blank cold-water schedule uses Site:WaterMainsTemperature (native EPW correlation).
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-water-systems.html
         # Stand-alone fixtures receive the target temperature in the demand run.
         name = self.idf_get_objname(zone)
+        coldwater_schedule_name = self.COLDWATER_TEMPERATURE_SCHEDULE_NAME if coldwater_temperature is not None else None
         objects = [
+            IdfObject("Schedule:Constant", [
+                self.TARGET_TEMPERATURE_SCHEDULE_NAME, ScheduleType.TEMPERATURE.idf_objname, self.TARGET_TEMPERATURE,
+            ]),
+        ]
+        if coldwater_temperature is not None:
+            objects.append(IdfObject("Schedule:Constant", [
+                coldwater_schedule_name, ScheduleType.TEMPERATURE.idf_objname, coldwater_temperature,
+            ]))
+
+        objects += [
             IdfObject("WaterUse:Equipment", {
                 "Name": name,
                 "Peak Flow Rate": self.idf_get_peak_flow_rate(zone),
                 "Flow Rate Fraction Schedule Name": zone.profile.hotwater.name,
-                "Target Temperature Schedule Name": "DHW Target Temperature",
-                "Hot Water Supply Temperature Schedule Name": "DHW Target Temperature" if self.source is None else None,
-                "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+                "Target Temperature Schedule Name": self.TARGET_TEMPERATURE_SCHEDULE_NAME,
+                "Hot Water Supply Temperature Schedule Name": self.TARGET_TEMPERATURE_SCHEDULE_NAME if self.source is None else None,
+                "Cold Water Supply Temperature Schedule Name": coldwater_schedule_name,
             }, ignore_default=True),
         ]
         if self.source is not None:
@@ -5847,7 +5918,7 @@ class DomesticHotWater:
                     "Name": f"{name} Connections",
                     "Inlet Node Name" : f"{name} InletNode",
                     "Outlet Node Name": f"{name} OutletNode",
-                    "Cold Water Supply Temperature Schedule Name": "DHW Cold Temperature",
+                    "Cold Water Supply Temperature Schedule Name": coldwater_schedule_name,
                     "Water Use Equipment 1 Name": name,
                 }, ignore_default=True),
                 IdfObject("Branch", {

@@ -92,4 +92,6 @@ from .hvac import (
     FuelCell                ,
     ElectricStorage         ,
 )
-    
+from .weather import (
+    EnergyPlusWeather,
+)

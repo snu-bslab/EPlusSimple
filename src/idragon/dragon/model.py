@@ -7,6 +7,7 @@
 from __future__ import annotations
 from enum   import Enum
 from typing import Literal
+import warnings
 
 # third-party modules
 
@@ -33,7 +34,9 @@ from .shape import (
 )
 from .hvac import (   
     ChilledWaterSourceGroup,
-    HotWaterSourceGroup,    
+    HotWaterSourceGroup,
+    WaterSourceHeatPump,
+    GroundSourceHeatPump,
     DomesticHotWater  ,
     DemandBranchAppender,
     FanCoilUnit       ,
@@ -48,6 +51,9 @@ from .profile import (
     Schedule    ,
     ScheduleType,
     Profile     ,
+)
+from .weather import (
+    EnergyPlusWeather,
 )
 from ..constants import (
     THERMAL
@@ -307,18 +313,20 @@ class EnergyModel:
 
         idf["Output:Table:Monthly"].append(table)
     
-    def add_hotwater_system(self, idf:IDF, mode:str, created_sources:set) -> None:
+    def add_hotwater_system(self,
+        idf:IDF,
+        mode:str,
+        created_sources:set,
+        *,
+        coldwater_temperature:int|float|None=DomesticHotWater.COLD_TEMPERATURE,
+        source_temperatures:dict|None=None,
+        ) -> None:
         zones = [
             zone for zone in self.zone
             if zone.profile.hotwater is not None and zone.profile.hotwater.max > 0 and zone.floor_area > 0
         ]
         if not zones or (mode == "use" and not self.hotwater):
             return
-        for name, temperature in (
-            ("DHW Cold Temperature", DomesticHotWater.COLD_TEMPERATURE),
-            ("DHW Target Temperature", DomesticHotWater.TARGET_TEMPERATURE),
-        ):
-            idf["Schedule:Constant"].append([name, ScheduleType.TEMPERATURE.idf_objname, temperature])
         if mode == "demand":
             systems = [DomesticHotWater("DHW")]
         else:
@@ -333,10 +341,10 @@ class EnergyModel:
             if source is not None and source not in created_sources:
                 # Size the dedicated pump and loop for all fixtures, even with parallel sources.
                 flow = sum(system.idf_get_peak_flow_rate(zone) for zone in zones)
-                idf.append(*source.to_idf_object(dhw_design_flow=flow))
+                idf.append(*source.to_idf_object(dhw_design_flow=flow, source_temperatures=source_temperatures))
                 created_sources.add(source)
             for zone in zones:
-                idf.append(*system.to_idf_object(zone))
+                idf.append(*system.to_idf_object(zone, coldwater_temperature=coldwater_temperature))
                 if source is not None:
                     DemandBranchAppender(system, zone).run(idf)
             table = [f"EPS_{system.name}_MONTHLY", 6]
@@ -351,7 +359,7 @@ class EnergyModel:
         systems:list[FuelCell],
         ) -> None:
         
-        if not systems or not self.hotwater or "DHW Cold Temperature" not in idf["Schedule:Constant"].names:
+        if not systems or not self.hotwater or DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME not in idf["Schedule:Constant"].names:
             return
         
         zones = [
@@ -363,20 +371,31 @@ class EnergyModel:
         
         # Equivalent DHW preheat: no thermal storage or distribution loss.
         # E+ 26.2: WaterUse.cc and MicroturbineElectricGenerator.cc.
-        cold = DomesticHotWater.COLD_TEMPERATURE
-        delta = DomesticHotWater.TARGET_TEMPERATURE - cold
+        # Site:WaterMainsTemperature uses 10°C by default or the native EPW correlation.
+        # EnergyPlus 26.2 I/O Reference, Site Mains Water Temperature:
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-location-climate-weather-file-access.html#site-mains-water-temperature-c
+        cpv = DomesticHotWater.HEAT_PER_LITER * 3600000 / (
+            DomesticHotWater.TARGET_TEMPERATURE - DomesticHotWater.COLD_TEMPERATURE
+        )
+        idf["EnergyManagementSystem:Sensor"].append([
+            "DHWMains", "Environment", "Site Mains Water Temperature",
+        ])
         fixture = DomesticHotWater("DHW")
         flows = {}
         for zone in zones:
             name = zone.profile.hotwater.name
             flows[name] = flows.get(name, 0) + fixture.idf_get_peak_flow_rate(zone)
         
-        lines = ["SET QDHW = 0", "SET QAvailable = 0"]
+        lines = [
+            f"SET DeltaT = @Max 0 ({DomesticHotWater.TARGET_TEMPERATURE} - DHWMains)",
+            "SET QDHW = 0",
+            "SET QAvailable = 0",
+        ]
         for index, (name, flow) in enumerate(flows.items(), start=1):
             sensor = f"DHWDraw{index}"
             idf["EnergyManagementSystem:Sensor"].append([sensor, name, "Schedule Value"])
-            # W at target temperature; flow in m3/s, 40 Wh/L.
-            lines.append(f"SET QDHW = QDHW + {sensor} * {flow * DomesticHotWater.HEAT_PER_LITER * 3600000}")
+            # Heat demand [W] = draw flow [m3/s] * volumetric heat capacity [J/m3-K] * actual delta T [K].
+            lines.append(f"SET QDHW = QDHW + {sensor} * {flow * cpv} * DeltaT")
         
         for index, system in enumerate(systems, start=1):
             sensor = f"DHWFC{index}"
@@ -386,19 +405,19 @@ class EnergyModel:
             lines.append(f"SET QAvailable = QAvailable + {sensor} * {system.heat_recovery_efficiency / system.electric_efficiency}")
         
         idf["EnergyManagementSystem:Sensor"].append([
-            "DHWColdPrevious", "DHW Cold Temperature", "Schedule Value",
+            "DHWColdPrevious", DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME, "Schedule Value",
         ])
         idf["EnergyManagementSystem:Actuator"].append([
-            "DHWColdAct", "DHW Cold Temperature", "Schedule:Constant", "Schedule Value",
+            "DHWColdAct", DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME, "Schedule:Constant", "Schedule Value",
         ])
         report_lines = lines.copy()
         # Use current recovery only. No storage transfers heat between draws.
         lines += [
             "IF QDHW > 0",
             "SET QRecovery = @Min QDHW QAvailable",
-            f"SET DHWColdAct = {cold} + QRecovery / QDHW * {delta}",
+            "SET DHWColdAct = DHWMains + QRecovery / QDHW * DeltaT",
             "ELSE",
-            f"SET DHWColdAct = {cold}",
+            "SET DHWColdAct = DHWMains",
             "ENDIF",
         ]
         idf["EnergyManagementSystem:Program"].append(["DHWPreheat", *lines])
@@ -407,7 +426,10 @@ class EnergyModel:
         ])
         
         report_lines += [
-            f"SET QApplied = QDHW * (DHWColdPrevious - {cold}) / {delta}",
+            "SET QApplied = 0",
+            "IF DeltaT > 0",
+            "SET QApplied = QDHW * (DHWColdPrevious - DHWMains) / DeltaT",
+            "ENDIF",
             "SET QRequested = @Min QDHW QAvailable",
             "SET EApplied = QApplied * SystemTimeStep * 3600",
             "SET EOver = (@Max 0 (QApplied - QRequested)) * SystemTimeStep * 3600",
@@ -428,7 +450,7 @@ class EnergyModel:
             idf["Meter:Custom"].append([meter, "Generic", "EMS", output])
             table.extend([meter, "SumOrAverage"])
         idf["Output:Table:Monthly"].append(table)
-    
+
     @staticmethod
     def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
         
@@ -708,6 +730,70 @@ class EnergyModel:
         if len(table) > 2:
             idf["Output:Table:Monthly"].append(table)
 
+    def add_iso_ground_boundary(self, idf:IDF, weather:EnergyPlusWeather) -> None:
+
+        ground_geometry = weather.get_iso_ground_geometry(self.zone)
+        if ground_geometry is None:
+            if any(srf["Outside Boundary Condition"] == "Ground" for srf in idf["BuildingSurface:Detailed"]):
+                warnings.warn("ISO 13370 slab-on-ground: unsupported or unavailable ground geometry; existing ground boundary retained.")
+            return
+
+        monthly_indoor_temperatures = weather.get_iso_ground_indoor_temperatures(self.zone)
+
+        soil_name = "EPS_ISO13370_SOIL"
+        if soil_name in idf["Material"].names:
+            return  # already applied to this IDF
+
+        for surface in idf["BuildingSurface:Detailed"]:
+            if surface["Surface Type"] != "Floor" or surface["Outside Boundary Condition"] != "Ground":
+                continue
+
+            construction = idf["Construction"][surface["Construction Name"]]
+            layers = []
+            resistance = 0
+            for field in ["Outside Layer"] + [f"Layer {i}" for i in range(2,11)]:
+                layer = construction[field]
+                if not layer:
+                    break
+                if layer in idf["Material"].names:
+                    material = idf["Material"][layer]
+                    resistance += material["Thickness"] / material["Conductivity"]
+                elif layer in idf["Material:NoMass"].names:
+                    resistance += idf["Material:NoMass"][layer]["Thermal Resistance"]
+                elif layer in idf["Material:AirGap"].names:
+                    resistance += idf["Material:AirGap"][layer]["Thermal Resistance"]
+                else:
+                    break
+                layers.append(layer)
+            else:
+                warnings.warn(f"ISO 13370 skipped {surface['Name']}: construction layer count exceeds IDF limit.")
+                continue
+            if not layers or layer or len(layers) > 8:
+                warnings.warn(f"ISO 13370 skipped {surface['Name']}: unsupported floor construction.")
+                continue
+
+            objects = weather.to_idf_ground_boundary_object(
+                surface["Name"], ground_geometry, resistance, monthly_indoor_temperatures,
+            )
+            if not objects:
+                continue
+            soil, virtual, _, boundary = objects
+            idf.append(*objects)
+
+            # Constructions are already generated per surface. Keep every original layer.
+            for index, layer in enumerate([virtual["Name"],soil["Name"]] + layers):
+                construction["Outside Layer" if index == 0 else f"Layer {index+1}"] = layer
+
+            # Radiant floors already have a postprocessor-created internal heat source.
+            # Shift source and sensor locations to retain their actual physical position.
+            for internal_source in idf["ConstructionProperty:InternalHeatSource"]:
+                if internal_source["Construction Name"] == construction["Name"]:
+                    internal_source["Thermal Source Present After Layer Number"] += 2
+                    internal_source["Temperature Calculation Requested After Layer Number"] += 2
+
+            surface["Outside Boundary Condition"] = "OtherSideCoefficients"
+            surface["Outside Boundary Condition Object"] = boundary["Name"]
+
     @staticmethod
     def add_supply_system(
         idf   :IDF,
@@ -742,13 +828,27 @@ class EnergyModel:
                 names[schedule.name] = None
         return tuple(names)
         
-    def to_idf(self, mode: Literal["use","demand"]="use") -> IDF:
+    def to_idf(self,
+        mode:Literal["use","demand"]="use",
+        *,
+        weather:EnergyPlusWeather|None=None,
+        ) -> IDF:
         
         from ..idd_capacity_hotfix import ensure_installed, check_idf
         ensure_installed() 
         
         # create default objects
         idf = EnergyModel.create_default_idf()
+        if weather is not None:
+            # E+ 26.2 Site:WaterMainsTemperature, CorrelationFromWeatherFile.
+            # Christensen–Burch correlation, Hendron et al. (2004).
+            # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/water-systems.html
+            idf["Site:WaterMainsTemperature"].append(["CorrelationFromWeatherFile"])
+
+        source_temperatures = {} if weather is None else {
+            WaterSourceHeatPump: weather.get_water_source_temperatures(),
+            GroundSourceHeatPump: weather.get_ground_source_temperatures(),
+        }
         
         # building
         idf["building"].append({
@@ -795,7 +895,11 @@ class EnergyModel:
                     if source in created_sources:
                         continue
                     
-                    source_objects = source.to_idf_object()
+                    source_objects = (
+                        source.to_idf_object(source_temperatures=source_temperatures)
+                        if isinstance(source, (HotWaterSourceGroup, ChilledWaterSourceGroup))
+                        else source.to_idf_object()
+                    )
                     if isinstance(source, ChilledWaterSourceGroup):
                         source_objects += source.to_idf_ice_pump_control_object(
                             source_objects, self.idf_get_ice_pump_availabilities(source),
@@ -819,7 +923,13 @@ class EnergyModel:
 
             EnergyModel.add_demand_outputs(idf, demand_names)
         
-        self.add_hotwater_system(idf, mode, created_sources)
+        has_fuel_cell = mode == "use" and any(isinstance(system, FuelCell) for system in self.generators)
+        coldwater_temperature = DomesticHotWater.COLD_TEMPERATURE if weather is None or has_fuel_cell else None
+        self.add_hotwater_system(
+            idf, mode, created_sources,
+            coldwater_temperature=coldwater_temperature,
+            source_temperatures=source_temperatures,
+        )
         
         # unconditioned zones
         if len(self.unconditioned_zones) > 0:
@@ -885,8 +995,12 @@ class EnergyModel:
             self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
             self.add_auxiliary_outputs(idf)
 
+        # ISO 13370:2017 Annex F, apply after radiant floor layers and source location.
+        if weather is not None:
+            self.add_iso_ground_boundary(idf, weather)
         check_idf(idf)
         return idf
+
     
     def run(
         self,
@@ -896,13 +1010,8 @@ class EnergyModel:
         ep_dir: str | None = None,
         verbose: bool = True,
     ) -> EnergyPlusResult:
-        return self.to_idf(mode=mode).run(
+        return self.to_idf(mode=mode, weather=EnergyPlusWeather(weather)).run(
             weather,
             ep_dir=ep_dir,
             verbose=verbose,
         )
-    
-    
-    
-    
-    

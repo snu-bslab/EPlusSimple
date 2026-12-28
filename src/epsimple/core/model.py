@@ -11,6 +11,7 @@ import json
 import math
 from types    import SimpleNamespace
 from typing   import Literal
+from pathlib  import Path
 from datetime import datetime
 from copy     import (
     copy    ,
@@ -1045,10 +1046,15 @@ class GreenRetrofitModel:
 
         return em
     
-    def to_idf(self, mode: Literal["use","demand"]="use") -> idragon.IDF:
-        
+    def to_idf(self,
+        mode:Literal["use","demand"]="use",
+        *,
+        epw_path:str|Path|None=None,
+        ) -> idragon.IDF:
+
         em  = self.to_dragon()
-        idf = em.to_idf(mode=mode)
+        weather = dragon.EnergyPlusWeather(epw_path) if epw_path is not None else None
+        idf = em.to_idf(mode=mode, weather=weather)
         
         return idf
         
@@ -1058,17 +1064,19 @@ class GreenRetrofitModel:
     def run(self, calculate_demand:bool=True) -> idragon.EnergyPlusResult:
         
         em = self.to_dragon()
-        
+        epw_path = str(self.weather_filepath)
+        weather = dragon.EnergyPlusWeather(epw_path)
+
         # calculate demand        
         if calculate_demand:
-            idf_demand  = em.to_idf(mode="demand")
-            result_demand = idf_demand.run(str(self.weather_filepath))
+            idf_demand = em.to_idf(mode="demand", weather=weather)
+            result_demand = idf_demand.run(epw_path)
         else:
             result_demand = None
         
         # calculate use
-        idf_use  = em.to_idf(mode="use")
-        result_use = idf_use.run(str(self.weather_filepath))
+        idf_use = em.to_idf(mode="use", weather=weather)
+        result_use = idf_use.run(epw_path)
         
         return GreenRetrofitResult(
             self  ,
