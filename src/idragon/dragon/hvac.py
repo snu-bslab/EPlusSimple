@@ -672,7 +672,7 @@ class AirSourceHeatPump(HydronicHeatPump):
             "Capacity Modifier Function of Temperature Curve Name": f"{curve_name}:CapacityTemp",
             "Electric Input to Output Ratio Modifier Function of Temperature Curve Name": f"{curve_name}:EIRTemp",
             "Electric Input to Output Ratio Modifier Function of Part Load Ratio Curve Name": f"{curve_name}:EIRPLR",
-            "Control Type": "Load",
+            "Control Type": "Setpoint" if self.idf_get_mode(group) == "Cooling" else "Load",
             "Flow Mode": "ConstantFlow",
             "Minimum Part Load Ratio": 0.2,
         }, ignore_default=False)
@@ -697,6 +697,7 @@ class AirSourceHeatPump(HydronicHeatPump):
             }, ignore_default=False),
             component,
         ]
+
 
 class WaterSourceHeatPump(HydronicHeatPump):
     
