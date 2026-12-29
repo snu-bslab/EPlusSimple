@@ -52,6 +52,8 @@ from . import (
     KoreanUsageProfile,
     # lighting
     LightingSystem,
+    Prism,
+    LightDuct,
     # hvac
     Fuel,
     RadiantFloor      ,
@@ -1577,7 +1579,7 @@ class GreenRetrofitResult:
         table_name = "ELECTRICITYBALANCEMONTHLY"
 
         if table_name in self.result_use.tbl:
-            df_electricity_balance = self.result_use.tbl[table_name]
+            df_electricity_balance = self.result_use.tbl[table_name].copy()
             df_electricity_balance.columns = [re.sub(r" \[\w*\]","",col) for col in df_electricity_balance.columns]
 
             electricity_produced = (df_electricity_balance["ELECTRICITYPRODUCED:FACILITY"   ].iloc[:12].astype(float))
@@ -1670,7 +1672,132 @@ class GreenRetrofitResult:
             float((deltaT * weights[active]).sum() / weight_sum),
         )
 
+    def to_alternative_energy(self) -> dict:
 
+        months = range(1, 13)
+        zero = pd.Series(0.0, index=months)
+
+        # Electricity [kWh]: gross AC generation and self-consumption.
+        electricity = pd.DataFrame(0.0, index=months, columns=["pv", "wind", "fuel_cell"])
+        for name in ("pv", "wind"):
+            report = f"EPS_{name.upper()}_MONTHLY"
+            if report in self.result_use.tbl:
+                electricity[name] = self.result_use.get_monthly_table(report, {
+                    name: f"EPS_{name.upper()}_ELECTRICITY [kWh]",
+                })[name]
+
+        # Existing fuel-cell meter also reports the recoverable heat.
+        hotwater = pd.DataFrame(0.0, index=months, columns=["solar_thermal", "fuel_cell"])
+        if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
+            fc = self.result_use.get_monthly_table("EPS_FUEL_CELL_MONTHLY", {
+                "electricity": "EPS_FUEL_CELL_ELECTRICITY [kWh]",
+                "hotwater"   : "EPS_FUEL_CELL_HEAT_RECOVERY [kWh]",
+            })
+            electricity["fuel_cell"] = fc["electricity"]
+            hotwater["fuel_cell"] = fc["hotwater"]
+
+        onsite = purchased = zero.copy()
+        report = "ELECTRICITYBALANCEMONTHLY"
+        if report in self.result_use.tbl:
+            columns = {column.split(" [")[0]: column for column in self.result_use.tbl[report].columns}
+            balance = self.result_use.get_monthly_table(report, {
+                "production": columns["ELECTRICITYPRODUCED:FACILITY"],
+                "purchased" : columns["ELECTRICITYPURCHASED:FACILITY"],
+                "surplus"   : columns["ELECTRICITYSURPLUSSOLD:FACILITY"],
+            })
+            onsite = (balance["production"] - balance["surplus"]).clip(lower=0)
+            purchased = balance["purchased"]
+
+        electricity_used = electricity.copy()
+        # Fuel cells follow residual load. Attribute the remaining on-site use
+        # to PV/wind by their monthly AC production share, including ESS use.
+        electricity_used["fuel_cell"] = electricity["fuel_cell"].clip(upper=onsite)
+        renewable = electricity[["pv", "wind"]]
+        renewable_total = renewable.sum(axis=1)
+        annual_mix = renewable.sum() / renewable_total.sum() if renewable_total.sum() > 0 else renewable.sum()
+        mix = renewable.div(renewable_total.where(renewable_total > 0), axis=0).fillna(annual_mix)
+        electricity_used[["pv", "wind"]] = mix.mul(
+            (onsite - electricity_used["fuel_cell"]).clip(lower=0), axis=0,
+        )
+        electricity_total = purchased + onsite
+
+        # DHW [kWh of heat]: available/used solar heat and recovered fuel-cell heat.
+        hotwater_used = hotwater.copy()
+        if "EPS_DHW_RECOVERY_MONTHLY" in self.result_use.tbl:
+            hotwater_used["fuel_cell"] = self.result_use.get_monthly_table(
+                "EPS_DHW_RECOVERY_MONTHLY", {"applied": "EPS_DHW_RECOVERY_APPLIED [kWh]"},
+            )["applied"].clip(lower=0)
+        else:
+            hotwater_used["fuel_cell"] = 0.0
+
+        # Allocate shared heating/DHW plant output by the delivered DHW fraction,
+        # consistently with get_hotwater_use(). A dedicated loop has a share of 1.
+        solar = self.get_solar_thermal_energy()
+        for index, loop in enumerate(self.model.hotwater, start=1):
+            report = f"EPS_DHW_{index}_MONTHLY"
+            if loop.ID not in solar or report not in self.result_use.tbl:
+                continue
+            load = self.result_use.get_monthly_table(report, {
+                "load": f"EPS_DHW_{index}_LOAD [kWh]",
+                "heat": f"EPS_DHW_{index}_HEAT [kWh]",
+            })
+            shared = any(supply.source is loop for zone in self.model.conditioned_zones
+                         for supply in zone.supply_systems)
+            fraction = (load["load"] / load["heat"].where(load["heat"] > 0)).fillna(0).clip(0, 1) if shared else 1.0
+            hotwater["solar_thermal"] += pd.Series(solar[loop.ID]["available"], index=months) * fraction
+            hotwater_used["solar_thermal"] += (
+                pd.Series(solar[loop.ID]["used"], index=months) * fraction
+            ).clip(upper=load["load"].clip(lower=0))
+        # Fixture heat in the use run excludes fuel-cell preheat.
+        hotwater_total = self.get_hotwater_use()["load"] + hotwater_used["fuel_cell"]
+
+        # Lighting [kWh]: allocate each zone's avoided artificial lighting
+        # to prism/light duct by the effective aperture (area * efficiency).
+        lighting_used = pd.DataFrame(0.0, index=months, columns=["prism", "light_duct"])
+        for zone in self.model.zone:
+            prefix = "EPS_DL_" + zone.ID.encode().hex().upper()
+            report = f"{prefix}_MONTHLY"
+            if report not in self.result_use.tbl or zone.effective_daylight_area <= 0:
+                continue
+            saved = self.result_use.get_monthly_table(report, {"saved": f"{prefix}_SAVED [kWh]"})["saved"]
+            for name, kind in (("prism", Prism), ("light_duct", LightDuct)):
+                area = sum(system.area * system.efficiency for system in zone.lighting_systems
+                           if isinstance(system, kind))
+                lighting_used[name] += saved * area / zone.effective_daylight_area
+
+        lighting = zero.copy()
+        table = self.result_use.tbl.get("EndUseEnergyConsumptionElectricityMonthly")
+        if table is not None:
+            columns = [column for column in table.columns
+                       if column.startswith(("INTERIORLIGHTS", "EXTERIORLIGHTS"))]
+            lighting = pd.Series(table[columns].iloc[:12].sum(axis=1).to_numpy(dtype=float), index=months)
+        lighting_total = lighting + lighting_used.sum(axis=1)
+
+        # Common output structure: one monthly series per quantity, ratio 0–1.
+        results = {}
+        for name, production, utilization, total_use in (
+            ("electricity", electricity, electricity_used, electricity_total),
+            ("hotwater", hotwater, hotwater_used, hotwater_total),
+            ("lighting", None, lighting_used, lighting_total),
+        ):
+            result = {}
+            utilization["total"] = utilization.sum(axis=1)
+            if production is not None:
+                production["total"] = production.sum(axis=1)
+
+            for kind, used in utilization.items():
+                result[f"{kind}_production"] = None if production is None else production[kind].round(self.VALID_DIGITS).tolist()
+                result[f"{kind}_utilization"] = used.round(self.VALID_DIGITS).tolist()
+                result[f"{kind}_utilization_ratio"] = None if production is None else [
+                    round(u / p, 4) if p > 0 else None for u, p in zip(used, production[kind])
+                ]
+            result["total_use"] = total_use.round(self.VALID_DIGITS).tolist()
+            result["share"] = [
+                round(u / t, 4) if t > 0 else None for u, t in zip(utilization["total"], total_use)
+            ]
+            results[name] = result
+
+        return results
     
     def to_dict(self) -> dict:
         
@@ -1711,10 +1838,13 @@ class GreenRetrofitResult:
                 "cost"       : df_cost.to_dict(),
             },
             "hvac_results": {
-                "averaged_heating_unmet_hours": rounded(unmet_heating_hours),
-                "averaged_cooling_unmet_hours": rounded(unmet_cooling_hours),
-                "averaged_heating_unmet_deltaT": rounded(unmet_heating_deltaT),
-                "averaged_cooling_unmet_deltaT": rounded(unmet_cooling_deltaT),
+                "comfort": {
+                    "averaged_heating_unmet_hours": rounded(unmet_heating_hours),
+                    "averaged_cooling_unmet_hours": rounded(unmet_cooling_hours),
+                    "averaged_heating_unmet_deltaT": rounded(unmet_heating_deltaT),
+                    "averaged_cooling_unmet_deltaT": rounded(unmet_cooling_deltaT),   
+                },
+                "alternative_energy": self.to_alternative_energy(),
             },
         }
         

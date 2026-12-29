@@ -905,6 +905,11 @@ class Zone:
                 f"SET DaylightLux = (@Max 0 (EPS_DL_Beam + EPS_DL_Sky)) * {factor}",
                 f"SET Fraction = @Max 0 (1 - (DaylightLux / {target}))",
                 f"SET {prefix}_Power = {prefix}_Design * {prefix}_Schedule * Fraction",
+                f"SET SavedEnergy = {prefix}_Design * {prefix}_Schedule * (1 - Fraction) * ZoneTimeStep * 3600",
+            ]),
+            IdfObject("EnergyManagementSystem:OutputVariable", [
+                f"{prefix}_Saved Energy", "SavedEnergy", "Summed",
+                "ZoneTimestep", f"{prefix}_Control", "J",
             ]),
             IdfObject("EnergyManagementSystem:ProgramCallingManager", [
                 f"{prefix}_Manager", "BeginZoneTimestepBeforeInitHeatBalance", f"{prefix}_Control",

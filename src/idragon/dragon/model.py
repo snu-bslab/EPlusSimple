@@ -1019,6 +1019,34 @@ class EnergyModel:
             self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
             self.add_auxiliary_outputs(idf)
 
+            # Gross AC production by generation type, before battery storage.
+            # EnergyPlus 26.2: ElectricPowerServiceManager.cc, WindTurbine.cc.
+            for name, kind, variable in (
+                ("PV", "ElectricLoadCenter:Inverter:Simple", "Inverter AC Output Electricity Energy"),
+                ("WIND", "Generator:WindTurbine", "Generator Produced AC Electricity Energy"),
+            ):
+                meter = f"EPS_{name}_ELECTRICITY"
+                fields = [meter, "Generic"]
+                for obj in idf[kind]:
+                    fields.extend([obj["Name"], variable])
+                if len(fields) > 2:
+                    idf["Meter:Custom"].append(fields)
+                    idf["Output:Table:Monthly"].append([
+                        f"EPS_{name}_MONTHLY", 6, meter, "SumOrAverage",
+                    ])
+
+            # One monthly saved-energy meter per daylit zone. GRR allocates
+            # each zone's avoided lighting to its installed daylighting types.
+            for obj in idf["EnergyManagementSystem:OutputVariable"]:
+                name = obj["Name"]
+                if name.startswith("EPS_DL_") and name.endswith("_Saved Energy"):
+                    prefix = name.removesuffix("_Saved Energy")
+                    meter = f"{prefix}_SAVED"
+                    idf["Meter:Custom"].append([meter, "Generic", "EMS", name])
+                    idf["Output:Table:Monthly"].append([
+                        f"{prefix}_MONTHLY", 6, meter, "SumOrAverage",
+                    ])
+
         # ISO 13370:2017 Annex F, apply after radiant floor layers and source location.
         if weather is not None:
             self.add_iso_ground_boundary(idf, weather)
