@@ -7,6 +7,7 @@
 from __future__ import annotations
 import os
 import re
+import sys
 import json
 import math
 from time     import perf_counter
@@ -22,6 +23,7 @@ from copy     import (
 )
 
 # third-party modules
+from tqdm import tqdm
 import pandas as pd
 
 # local modules
@@ -1116,6 +1118,7 @@ class GreenRetrofitModel:
         # while the use IDF is converted and its sizing-only simulations
         # execute, leaving one process for sizing within the n-process budget.
         if calculate_demand:
+            tqdm.write("[Demand] Started", file=sys.stderr)
             t = perf_counter()
             idf_demand = em.to_idf(mode="demand", weather=weather)
             times["demand_conversion"] = perf_counter() - t
@@ -1123,27 +1126,40 @@ class GreenRetrofitModel:
                 t = perf_counter()
                 result_demand = idf_demand.run(epw_path, n=1)
                 times["demand_run"] = perf_counter() - t
+                tqdm.write("[Demand] Completed", file=sys.stderr)
+                tqdm.write("[Sizing] Started", file=sys.stderr)
                 t = perf_counter()
                 idf_use = em.to_idf(mode="use", weather=weather)
                 times["use_conversion"] = perf_counter() - t
+                tqdm.write("[Sizing] Completed", file=sys.stderr)
             else:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     t = perf_counter()
                     demand = executor.submit(idf_demand.run, epw_path, n=n-1)
                     demand.add_done_callback(partial(record_elapsed, times, "demand_run", t))
+                    demand.add_done_callback(lambda future: tqdm.write(
+                        "[Demand] Failed" if future.cancelled() or future.exception() is not None
+                        else "[Demand] Completed", file=sys.stderr,
+                    ))
+                    tqdm.write("[Sizing] Started", file=sys.stderr)
                     t = perf_counter()
                     idf_use = em.to_idf(mode="use", weather=weather)
                     times["use_conversion"] = perf_counter() - t
+                    tqdm.write("[Sizing] Completed", file=sys.stderr)
                     result_demand = demand.result()
         else:
             result_demand = None
+            tqdm.write("[Sizing] Started", file=sys.stderr)
             t = perf_counter()
             idf_use = em.to_idf(mode="use", weather=weather)
             times["use_conversion"] = perf_counter() - t
+            tqdm.write("[Sizing] Completed", file=sys.stderr)
 
+        tqdm.write("[Use] Started", file=sys.stderr)
         t = perf_counter()
         result_use = idf_use.run(epw_path, n=n)
         times["use_run"] = perf_counter() - t
+        tqdm.write("[Use] Completed", file=sys.stderr)
         times["total"] = perf_counter() - start
 
         return GreenRetrofitResult(

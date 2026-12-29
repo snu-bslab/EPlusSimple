@@ -797,7 +797,11 @@ def _verbose_idf_stdout(
     lock = progress_lock or nullcontext()
     completed = 0
     simulating = False
+    end_message = None
     for line in proc.stdout:
+        if line.startswith(("EnergyPlus Completed Successfully", "EnergyPlus Terminated")):
+            end_message = line.strip()
+            continue
         if line.startswith("Starting Simulation"):
             simulating = True
 
@@ -822,6 +826,8 @@ def _verbose_idf_stdout(
 
     if own_bar:
         progress.close()
+        if end_message is not None:
+            print(end_message, file=sys.stderr, flush=True)
     return
     
 def _launch_energyplus(
@@ -848,7 +854,7 @@ def _launch_energyplus(
     
     if verbose or progress is not None:
         with subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=None if verbose else subprocess.STDOUT,
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="UTF-8", errors="replace", text=True, cwd=run_dir,
         ) as proc:
             start_date, end_date = _parse_runperiod_from_idf(idfpath)
