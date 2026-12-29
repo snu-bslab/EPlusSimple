@@ -8,9 +8,9 @@ title: EPlusSimple
 
 type: software
 
-version: 0.10.0
+version: 0.10.1
 
-date-released: 2026-12-28
+date-released: 2026-12-29
 
 license: MIT
 
@@ -67,7 +67,7 @@ preferred-citation:
 
   title: EPlusSimple
 
-  version: 0.10.0
+  version: 0.10.1
 
   year: 2026
 

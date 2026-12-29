@@ -1,6 +1,26 @@
 
 \chapter{버전별 변경사항}
 
+\newversionsection{0.10.1}{2026-12-29}{
+    \begin{itemize}
+        \item 직팽식 히트펌프(\texttt{dx\_heatpump})의 냉방 또는 난방 용량에 0을 입력하여 난방전용 또는 냉방전용 설비를 정의할 수 있도록 지원. 두 용량 중 하나 이상은 0이 아니어야 함.
+        \item 연간 시뮬레이션 기간을 분할하여 병렬로 계산하는 기능 추가. EPlusSimple의 실행 함수에 \texttt{n}(기본값 2)을 지정할 수 있으며, \texttt{n=1}인 경우 기존과 같이 연간 연속 계산. 요구량 계산과 소요량 IDF 변환도 병렬로 수행.
+        \item GRR의 \texttt{meta.time}에 요구량 및 소요량 IDF 변환시간, 실행시간 및 전체 소요시간(초), \texttt{meta.system}에 CPU 모델명, 논리 코어 수 및 병렬 실행 수를 추가.
+        \item GRR의 \texttt{hvac\_results.alternative\_energy}에 대체에너지 생산량·활용량·활용비율 및 용도별 전체 사용량·부담비율을 추가. 전력은 태양광·풍력·연료전지, 급탕은 태양열·연료전지 회수열, 조명은 프리즘·광덕트에 의한 절감량을 구분하여 집계. 에너지량은 월별 총량(kWh)으로 제공.
+    \end{itemize}
+}{
+    \begin{itemize}
+        \item 복수 냉난방 설비의 자동 용량산정 알고리즘 개선.
+        \item 복수 공급설비 및 생산설비의 부하분담을 순번제어 방식으로 개선. 매일 운전 우선순위를 변경하고 선순위 설비부터 필요한 부하를 순차적으로 분담.
+        \item 직팽식 실내기 및 공조기 급기풍량을 EnergyPlus의 설계풍량 산정 결과에 근거하여 결정하도록 변경.
+        \item GRR의 기존 냉난방 미충족시간 및 평균 설정온도 편차를 \texttt{hvac\_results.comfort} 아래로 이동.
+    \end{itemize}
+}{
+    \par -
+}{
+    \par -
+}
+
 \newversionsection{0.10.0}{2026-12-28}{
     \begin{itemize}
         \item 흡수식 냉온수기(\texttt{absorption\_chiller\_heater})를 냉,온수 생산설비로 추가. 냉방 COP와 용량, 난방 효율과 용량을 각각 입력. 천연가스, LPG 및 난방유를 연료로 사용 가능.
