@@ -4125,39 +4125,66 @@ class SequentialLoadFractionController(
 class RadiantFloorConstructionAppender(SupplySystemToIdfPostProcessor):
     
     def run(self, idf:IDF) -> None:
-        
+
         target_surfaces = self.supply.get_target_surfaces(self.zone)
         target_construction_names = [
             f"{surf.construction.name}:for:{surf.name}"
             for surf in target_surfaces
         ]
-        
-        target_adjacent_construction_names = [
-            f"{surf.adjacent.construction.name}:for:{surf.adjacent.name}"
+
+        target_adjacent_surfaces = [
+            surf.adjacent
             for surf in target_surfaces
             if surf.adjacent is not None
         ]
-        
+        target_adjacent_construction_names = [
+            f"{surf.construction.name}:for:{surf.name}"
+            for surf in target_adjacent_surfaces
+        ]
+
+        # EP CTF internal-source constructions are sensitive to high diffusivity.
+        # https://github.com/NREL/EnergyPlus/blob/v26.2.0/src/EnergyPlus/Construction.cc
+        # Retain resistance for negligible-capacity layers (J/m2-K).
+        MAX_NO_MASS_HEAT_CAPACITY = 100
+        no_mass_names = {
+            layer.idf_layer_name: f"NoMass:{layer.idf_layer_name}"
+            for surf in target_surfaces + target_adjacent_surfaces
+            for layer in surf.construction.layers
+            if layer.heat_capacity <= MAX_NO_MASS_HEAT_CAPACITY
+        }
+        for name, no_mass_name in no_mass_names.items():
+            material = idf["Material"][name]
+            idf.append(IdfObject("Material:NoMass", [
+                no_mass_name,
+                material["Roughness"],
+                max(0.001, material["Thickness"] / material["Conductivity"]),
+                material["Thermal Absorptance"],
+                material["Solar Absorptance"],
+                material["Visible Absorptance"],
+            ]))
+
         for idfobj in idf["Construction"]:
-            
+
             if idfobj["Name"] in target_construction_names:
-                
-                cur_layers = len([field for field in idfobj.values() if field is not None]) -1
+
+                cur_layers = len([field for field in idfobj.values() if field is not None]) - 1
+                for n in range(1, cur_layers + 1):
+                    idfobj[n] = no_mass_names.get(idfobj[n], idfobj[n])
                 idfobj[cur_layers+1] = self.supply.idf_get_lowerlayername(self.zone)
                 idfobj[cur_layers+2] = self.supply.idf_get_upperlayername(self.zone)
-                
+
             if idfobj["Name"] in target_adjacent_construction_names:
-                            
-                cur_layers = len([field for field in idfobj.values() if field is not None]) -1
+
+                cur_layers = len([field for field in idfobj.values() if field is not None]) - 1
                 for n, material_name in zip(range(3, 3+cur_layers), [
                     field for field
                     in list(idfobj.values())[1:]
                     if field is not None
                 ]):
-                    idfobj[n] = material_name
+                    idfobj[n] = no_mass_names.get(material_name, material_name)
                 idfobj[1] = self.supply.idf_get_upperlayername(self.zone)
                 idfobj[2] = self.supply.idf_get_lowerlayername(self.zone)
-    
+
         return
 
 class SupplySystem(ABC):
