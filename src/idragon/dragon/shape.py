@@ -857,6 +857,44 @@ class Zone:
             ),
         ]
 
+    def to_idf_free_cooling_object(self) -> list[IdfObject]:
+
+        occupant = self.profile.occupant
+        cooling = self.profile.cooling_setpoint
+        if (
+            not self.is_conditioned
+            or not self.supply.coolable
+            or not isinstance(occupant, Schedule)
+            or occupant.max <= 0
+            or not isinstance(cooling, Schedule)
+            or not any(
+                surface.boundary is SurfaceBoundaryCondition.OUTDOOR
+                and surface.window
+                for surface in self.surface
+            )
+        ):
+            return []
+
+        threshold = cooling - 0.1
+        threshold.name = f"FreeCoolingThreshold:{self.name}"
+
+        # E+ 26.2: ZoneVentilation:DesignFlowRate, natural ventilation.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-airflow.html
+        return [
+            threshold.to_idf_object(),
+            IdfObject("ZoneVentilation:DesignFlowRate", {
+                "Name": f"FreeCooling:{self.name}",
+                "Zone or ZoneList or Space or SpaceList Name": self.name,
+                "Schedule Name": occupant.name + f"_normalized:for:{self.name}:occupant",
+                "Design Flow Rate Calculation Method": "AirChanges/Hour",
+                "Air Changes per Hour": 3,
+                "Ventilation Type": "Natural",
+                "Minimum Indoor Temperature Schedule Name": threshold.name,
+                "Maximum Outdoor Temperature Schedule Name": cooling.name,
+                "Delta Temperature": 2,
+            }, ignore_default=False),
+        ]
+
     def to_idf_lighting_object(self) -> list[IdfObject]:
 
         if not isinstance(self.profile.lighting, Schedule):
@@ -972,6 +1010,7 @@ class Zone:
             
         # ventilation
         load_objs.extend(self.to_idf_ventilation_object(include_hvac=include_hvac))
+        load_objs.extend(self.to_idf_free_cooling_object())
 
         return load_objs
         

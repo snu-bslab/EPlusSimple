@@ -502,7 +502,46 @@ class EnergyModel:
         idf["Meter:CustomDecrement"].append(fields)
 
         return meter
-    
+
+    @staticmethod
+    def add_free_cooling_sizing_control(idf:IDF) -> None:
+
+        names = [
+            obj["Name"]
+            for obj in idf["ZoneVentilation:DesignFlowRate"]
+            if obj["Name"].startswith("FreeCooling:")
+        ]
+        if not names:
+            return
+
+        sizing_count = sum(len(idf[kind]) for kind in (
+            "SizingPeriod:DesignDay",
+            "SizingPeriod:WeatherFileDays",
+            "SizingPeriod:WeatherFileConditionType",
+        ))
+
+        # E+ 26.2 EMS: CurrentEnvironment, Null, Zone Ventilation actuator.
+        # https://bigladdersoftware.com/epx/docs/26-2/ems-application-guide/ems-application-guide.html
+        actuators = [f"EPS_FREE_COOLING_{index}" for index in range(len(names))]
+        for actuator, name in zip(actuators, names):
+            idf["EnergyManagementSystem:Actuator"].append([
+                actuator, name, "Zone Ventilation", "Air Exchange Flow Rate",
+            ])
+
+        idf["EnergyManagementSystem:Program"].append([
+            "EPS_FREE_COOLING_SIZING",
+            "SET Gate = NULL",
+            f"IF CurrentEnvironment <= {sizing_count}",
+            "SET Gate = 0",
+            "ENDIF",
+            *[f"SET {actuator} = Gate" for actuator in actuators],
+        ])
+        idf["EnergyManagementSystem:ProgramCallingManager"].append([
+            "EPS_FREE_COOLING_SIZING_MANAGER",
+            "BeginZoneTimestepBeforeInitHeatBalance",
+            "EPS_FREE_COOLING_SIZING",
+        ])
+
     @staticmethod
     def add_absorption_chiller_outputs(idf:IDF) -> None:
 
@@ -911,8 +950,9 @@ class EnergyModel:
             
         created_sources = set()
         if mode == "use":
-            # HVAC: Source
-            
+            EnergyModel.add_free_cooling_sizing_control(idf)
+
+            # HVAC: Source            
             for zone in self.conditioned_zones:
                 for source in zone.supply.sources:
 
