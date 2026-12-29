@@ -2628,7 +2628,7 @@ class SourceGroup:
             pump_type = "Pump:VariableSpeed:Condensate"
             pump_flow_field = "Design Steam Volume Flow Rate"
             pump_name = f"VSDPump_for_{self.idf_objname}"
-        elif ice_storage or self.pump_type == "constant":
+        elif self.pump_type == "constant":
             pump_type = "Pump:ConstantSpeed"
             pump_flow_field = "Design Flow Rate"
             pump_name = f"ConstantPump_for_{self.idf_objname}"
@@ -2643,6 +2643,27 @@ class SourceGroup:
         pump_efficiency = 0.9 if setting_source is None else setting_source.pump_efficiency
         
         components = []
+        if ice_storage:
+            recirculation_name = f"{self.idf_loopname} IceChargeRecirculation"
+            recirculation_inlet = f"{recirculation_name} InletNode"
+            recirculation_outlet = f"{recirculation_name} OutletNode"
+            # 40% glycol approximate volumetric heat capacity, 4 K charging
+            # design temperature span, and the existing 10-hour charge window.
+            charge_flow = sum(storage.capacity for storage in self.storages if isinstance(storage, IceStorage)) / 10 * 1000 / (3.8e6 * 4)
+            storage_demand = (*storage_demand, ("LoadProfile:Plant", recirculation_name, recirculation_inlet, recirculation_outlet))
+            components += [
+                IdfObject("LoadProfile:Plant", {
+                    "Name": recirculation_name,
+                    "Inlet Node Name": recirculation_inlet,
+                    "Outlet Node Name": recirculation_outlet,
+                    "Load Schedule Name": "ALLOFF",
+                    "Peak Flow Rate": charge_flow,
+                    "Flow Rate Fraction Schedule Name": f"{recirculation_name} FlowFraction",
+                    "Plant Loop Fluid Type": "Water",
+                }),
+                IdfObject("Schedule:Constant", {"Name": f"{recirculation_name} FlowFraction", "Hourly Value": 0}),
+            ]
+
         for index, system in enumerate(self.systems):
             if isinstance(system, WaterSourceHeatPump):
                 temperatures = (source_temperatures or {}).get(type(system))
@@ -2693,27 +2714,11 @@ class SourceGroup:
         
         demand_inlet_type = pipe_type
         demand_inlet_name = f"{self.idf_loopname} Demand Inlet Pipe"
-        if ice_storage:
-            demand_inlet_type = "Pump:ConstantSpeed" if self.pump_type == "constant" else "Pump:VariableSpeed"
-            demand_inlet_name = f"{self.idf_loopname} Secondary Pump"
-            demand_flow_field = "Design Flow Rate" if self.pump_type == "constant" else "Design Maximum Flow Rate"
-            components.append(IdfObject(demand_inlet_type, {
-                "Name": demand_inlet_name,
-                # KICT/MOLIT (2014), Evaluation Method Standardization, pp.223–225.
-                "End-Use Subcategory": "EPS_COOLING",
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-                demand_flow_field: "autosize",
-                "Design Power Consumption": "autosize",
-                "Motor Efficiency": 0.9,
-                "Pump Control Type": "Intermittent",
-            }, ignore_default=False))
-        else:
-            non_functional_pipes.append(IdfObject(pipe_type, {
-                "Name": demand_inlet_name,
-                "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
-            }, ignore_default=False))
+        non_functional_pipes.append(IdfObject(pipe_type, {
+            "Name": demand_inlet_name,
+            "Inlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
+            "Outlet Node Name": f"{self.idf_loopname} Demand Inlet Pipe OutletNode",
+        }, ignore_default=False))
 
         branches = [
             # supply
@@ -2994,12 +2999,6 @@ class SourceGroup:
                     "Glycol Type": "EthyleneGlycol",
                     "Glycol Concentration": 0.4,
                 }, ignore_default=True),
-                IdfObject("SetpointManager:Scheduled", {
-                    "Name": f"{self.idf_loopname} Secondary SetpointManager",
-                    "Control Variable": "Temperature",
-                    "Schedule Name": f"{self.idf_loopname} StorageSetpointTemperature",
-                    "Setpoint Node or NodeList Name": f"{self.idf_loopname} Demand Inlet Pipe InletNode",
-                }, ignore_default=True),
             ] + self.to_idf_storage_schedule_object(setpoint_temperature) + self.to_idf_ice_storage_control_object(setpoint_temperature)
         else:
             loop_controls.append(IdfObject("Schedule:Constant", {
@@ -3037,10 +3036,7 @@ class SourceGroup:
                 "Availability Manager List Name": f"{self.idf_loopname} AvailabilityManagerAssignmentList",
                 "Fluid Type": "UserDefinedFluidType" if ice_storage else fluid_name,
                 "Load Distribution Scheme": distribution,
-                **({
-                    "User Defined Fluid Type": f"{self.idf_loopname} EthyleneGlycol40Percent",
-                    "Common Pipe Simulation": "TwoWayCommonPipe",
-                } if ice_storage else {}),
+                **({"User Defined Fluid Type": f"{self.idf_loopname} EthyleneGlycol40Percent"} if ice_storage else {}),
             }, ignore_default=False),
             IdfObject("Sizing:Plant",{
                 "Plant or Condenser Loop Name": self.idf_loopname,
@@ -3188,69 +3184,6 @@ class ChilledWaterSourceGroup(SourceGroup):
             }, ignore_default=True),
         ]
 
-    def to_idf_chilled_water_storage_object(self,
-        charging_group:ChilledWaterSourceGroup|None=None,
-        *,
-        source_temperatures:dict|None=None,
-        ) -> list[IdfObject]:
-
-        ice_only = charging_group is not None and not self.storages
-        primary = charging_group if ice_only else ChilledWaterSourceGroup(
-            f"$STORAGE_CHARGING$:{self.name}",
-            self.systems if charging_group is None else [],
-            [],
-            self.pump_type,
-        )
-        secondary = ChilledWaterSourceGroup(
-            self.name,
-            [] if charging_group is None else [system for system in self.systems if not isinstance(system, Chiller)],
-            [],
-            self.pump_type,
-        )
-        components = [] if ice_only else self.to_idf_storage_schedule_object(self.setpoint_temperature-0.5)
-        primary_supply, primary_demand, secondary_supply = [], [], []
-        previous_node = None
-
-        for index, storage in enumerate(self.storages):
-            name = storage.idf_get_objname(self, index)
-            inlet_node = storage.idf_get_inletnodename(self, index) if previous_node is None else previous_node
-            outlet_node = storage.idf_get_outletnodename(self, index)
-            components += storage.to_idf_main_object(self, index, inlet_node_name=inlet_node)
-            secondary_supply.append((storage.idf_objtypename, name, inlet_node, outlet_node))
-            primary_demand.append((
-                storage.idf_objtypename, name,
-                storage.idf_get_sourceinletnodename(self, index),
-                storage.idf_get_sourceoutletnodename(self, index),
-            ))
-            previous_node = outlet_node
-
-        name = f"{self.idf_loopname} DirectCoolingHeatExchanger"
-        components += self.to_idf_storage_heat_exchanger_object(name, previous_node, load_based=bool(secondary.systems))
-        inlet_node = f"{name} ChilledWater InletNode" if previous_node is None else previous_node
-        secondary_supply.append(("HeatExchanger:FluidToFluid", name, inlet_node, f"{name} ChilledWater OutletNode"))
-        primary_demand.append(("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode"))
-
-        if charging_group is not None and not ice_only:
-            name = f"{primary.idf_loopname} ChargingHeatExchanger"
-            components += self.to_idf_storage_heat_exchanger_object(name)
-            primary_supply.append(("HeatExchanger:FluidToFluid", name, f"{name} ChilledWater InletNode", f"{name} ChilledWater OutletNode"))
-            components += SourceGroup.to_idf_object(
-                charging_group,
-                storage_demand=[("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode")],
-                storage_setpoint=self.setpoint_temperature-1.5,
-                source_temperatures=source_temperatures,
-            )
-
-        return components + SourceGroup.to_idf_object(
-            primary, storage_supply=primary_supply, storage_demand=primary_demand,
-            storage_setpoint=self.setpoint_temperature-1,
-            source_temperatures=source_temperatures,
-        ) + SourceGroup.to_idf_object(
-            secondary, storage_supply=secondary_supply,
-            storage_setpoint=self.setpoint_temperature,
-            source_temperatures=source_temperatures,
-        )
-
     def to_idf_ice_storage_control_object(self,
         setpoint_temperature:int|float,
         ) -> list[IdfObject]:
@@ -3291,6 +3224,16 @@ class ChilledWaterSourceGroup(SourceGroup):
             f"  SET {prefix}_Setpoint = {setpoint_temperature:g}",
             "ENDIF",
         ]
+        objects.append(IdfObject("EnergyManagementSystem:Actuator", [
+            f"{prefix}_ChargeFlow", f"{self.idf_loopname} IceChargeRecirculation FlowFraction",
+            "Schedule:Constant", "Schedule Value",
+        ]))
+        lines += [
+            f"SET {prefix}_ChargeFlow = 0",
+            f"IF (WarmupFlag == 0) && ({prefix}_Clock > 0) && ({prefix}_ChargeNeeded > 0)",
+            f"  SET {prefix}_ChargeFlow = 1",
+            "ENDIF",
+        ]
         return objects + [
             IdfObject("EnergyManagementSystem:GlobalVariable", [f"{prefix}_ChargeNeeded"]),
             IdfObject("EnergyManagementSystem:Program", [f"{prefix}_Program", *lines]),
@@ -3301,231 +3244,166 @@ class ChilledWaterSourceGroup(SourceGroup):
         
     def idf_get_ice_storage_group(self) -> ChilledWaterSourceGroup:
 
-        if (
-            not any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
-            and all(isinstance(system, Chiller) for system in self.systems)
-        ):
-            return self
-
         return ChilledWaterSourceGroup(
             f"$STORAGE_ICE$:{self.name}",
             [system for system in self.systems if isinstance(system, Chiller)],
             [storage for storage in self.storages if isinstance(storage, IceStorage)],
-            self.pump_type,
+            "variable",
         )
 
-    def to_idf_ice_pump_control_object(self,
-        objects:list[IdfObject],
-        availabilities:tuple[str, ...],
-        ) -> list[IdfObject]:
+    def to_idf_ice_pump_control_object(self, objects:list[IdfObject]) -> list[IdfObject]:
 
-        if not availabilities:
+        if not any(isinstance(storage, IceStorage) for storage in self.storages):
             return []
 
         ice_group = self.idf_get_ice_storage_group()
-        mixed_storage = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
         prefix = "IceStorage_" + ice_group.idf_loopname.encode().hex()
 
         primary_schedule = f"{ice_group.idf_loopname} IcePumpAvailability"
-        secondary_schedule = (
-            primary_schedule
-            if mixed_storage
-            else f"{ice_group.idf_loopname} IceSecondaryPumpAvailability"
-        )
-        pump_schedules = {
-            f"ConstantPump_for_{ice_group.idf_objname}": primary_schedule,
-            f"{ice_group.idf_loopname} Secondary Pump": secondary_schedule,
-        }
+        flow_limit_schedule = f"{ice_group.idf_loopname} IceChargeFlowLimit"
+        pump_name = f"VSDPump_for_{ice_group.idf_objname}"
+        water_pump_name = f"{'ConstantPump' if self.pump_type == 'constant' else 'VSDPump'}_for_{self.idf_objname}"
+        pump_schedules = {pump_name: flow_limit_schedule}
         pump_schedules.update({
             f"VSDPump_for_{chiller.coolingtower.idf_get_objname(chiller, ice_group, index)}": primary_schedule
             for index, chiller in enumerate(ice_group.systems)
             if isinstance(chiller, Chiller) and chiller.coolingtower is not None
         })
         for obj in objects:
-            if obj.idd.name not in ("Pump:ConstantSpeed", "Pump:VariableSpeed"):
-                continue
-            if obj["Name"] in pump_schedules:
+            if obj.idd.name in ("Pump:ConstantSpeed", "Pump:VariableSpeed") and obj["Name"] in pump_schedules:
                 obj["Pump Flow Rate Schedule Name"] = pump_schedules[obj["Name"]]
 
-        controls = [(f"{prefix}_Pump", primary_schedule)]
-        if not mixed_storage:
-            controls.append((f"{prefix}_SecondaryPump", secondary_schedule))
-
-        # In a mixed system the ice loop also supplies the water charging HX.
-        # Keep the entire charging window available even when ice is full.
-        charging_condition = f"({prefix}_Clock > 0)"
-        if not mixed_storage:
-            charging_condition += f" && ({prefix}_ChargeNeeded > 0)"
-
+        # Charge-side volume turns over at least enough to reach within 0.1 K
+        # of -5 C over the existing charge window. Normal cooling uses native flow.
+        loop = next(obj for obj in objects if obj.idd.name == "PlantLoop" and obj["Name"] == ice_group.idf_loopname)
+        charge_fraction = float(loop["Loop Circulation Time"] or 2) / 600 * math.log((self.setpoint_temperature + 4) / 0.1)
+        charge_mass = sum(storage.capacity for storage in ice_group.storages) / 10 * 1000 / (3600 * 4)
+        control_objects = [
+            IdfObject("Schedule:Constant", {"Name": primary_schedule, "Hourly Value": 1}),
+            IdfObject("Schedule:Constant", {"Name": flow_limit_schedule, "Hourly Value": 1}),
+            IdfObject("EnergyManagementSystem:Sensor", [f"{prefix}_WaterFlow", water_pump_name, "Pump Mass Flow Rate"]),
+            IdfObject("EnergyManagementSystem:InternalVariable", [f"{prefix}_WaterRatedFlow", water_pump_name, "Pump Maximum Mass Flow Rate"]),
+            IdfObject("EnergyManagementSystem:InternalVariable", [f"{prefix}_RatedMassFlow", pump_name, "Pump Maximum Mass Flow Rate"]),
+            IdfObject("EnergyManagementSystem:Actuator", [f"{prefix}_Pump", primary_schedule, "Schedule:Constant", "Schedule Value"]),
+            IdfObject("EnergyManagementSystem:Actuator", [f"{prefix}_FlowLimit", flow_limit_schedule, "Schedule:Constant", "Schedule Value"]),
+        ]
+        # Both source operation and charge flow should be permitted for actual
+        # water-side demand; no-load charging only needs its design charge flow.
         lines = [
-            *(f"SET {actuator} = 0" for actuator, _ in controls),
-            "IF (WarmupFlag > 0) || (Holiday == 2) || (Holiday == 3)",
-            *(f"  SET {actuator} = 1" for actuator, _ in controls),
-            "ENDIF",
-            f"IF {charging_condition}",
-            f"  SET {prefix}_Pump = 1",
+            f"SET {prefix}_Pump = 1",
+            f"SET {prefix}_FlowLimit = 1",
+            f"IF (WarmupFlag == 0) && (Holiday <> 2) && (Holiday <> 3)",
+            f"  SET {prefix}_FlowLimit = 0",
+            f"  IF {prefix}_WaterRatedFlow > 0",
+            f"    SET {prefix}_FlowLimit = @Max 0 ({prefix}_WaterFlow / {prefix}_WaterRatedFlow)",
+            "  ENDIF",
+            f"  IF ({prefix}_Clock > 0) && ({prefix}_ChargeNeeded > 0) && ({prefix}_RatedMassFlow > 0)",
+            f"    SET {prefix}_FlowLimit = {prefix}_FlowLimit + (@Max {charge_fraction:.12g} ({charge_mass:.12g} / {prefix}_RatedMassFlow))",
+            "  ENDIF",
+            f"  SET {prefix}_FlowLimit = @Min 1 {prefix}_FlowLimit",
+            f"  IF {prefix}_FlowLimit <= 0",
+            f"    SET {prefix}_Pump = 0",
+            "  ENDIF",
             "ENDIF",
         ]
-        control_objects = []
-        for index, availability in enumerate(availabilities, 1):
-            sensor = f"{prefix}_Cooling{index}"
-            control_objects.append(IdfObject("EnergyManagementSystem:Sensor", [
-                sensor, availability, "Schedule Value",
-            ]))
-            lines += [
-                f"IF {sensor} > 0",
-                *(f"  SET {actuator} = 1" for actuator, _ in controls),
-                "ENDIF",
-            ]
-
-        for obj in objects:
-            if obj.idd.name == "EnergyManagementSystem:ProgramCallingManager" and obj["Name"] == f"{prefix}_Manager":
-                obj["Program Name 2"] = f"{prefix}_PumpProgram"
-                break
-
-        for actuator, schedule in controls:
-            control_objects += [
-                IdfObject("Schedule:Constant", {
-                    "Name": schedule,
-                    "Hourly Value": 1,
-                }),
-                IdfObject("EnergyManagementSystem:Actuator", [
-                    actuator, schedule, "Schedule:Constant", "Schedule Value",
-                ]),
-            ]
         return control_objects + [
-            IdfObject("EnergyManagementSystem:Program", [
-                f"{prefix}_PumpProgram", *lines,
+            IdfObject("EnergyManagementSystem:Program", [f"{prefix}_PumpProgram", *lines]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                f"{prefix}_DemandManager", "InsideHVACSystemIterationLoop", f"{prefix}_PumpProgram",
             ]),
         ]
         
-    def to_idf_mixed_storage_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
+    def to_idf_storage_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
 
-        ice_group = self.idf_get_ice_storage_group()
-        water_group = ChilledWaterSourceGroup(
-            self.name,
-            self.systems,
-            [storage for storage in self.storages if isinstance(storage, ChilledWaterStorage)],
-            self.pump_type,
+        # Direct water storage: every tank on the common water inlet side.
+        # Independent brine loop serves water loop through a native heat exchanger.
+        storages = [storage for storage in self.storages if isinstance(storage, ChilledWaterStorage)]
+        ice = any(isinstance(storage, IceStorage) for storage in self.storages)
+        group = ChilledWaterSourceGroup(
+            self.name, [system for system in self.systems if not ice or not isinstance(system, Chiller)], [], self.pump_type
         )
-
-        return water_group.to_idf_chilled_water_storage_object(ice_group, source_temperatures=source_temperatures)
-
-    def to_idf_direct_chilled_water_storage_object(self,
-        storage:ChilledWaterStorage,
-        chiller:Chiller,
-        ) -> list[IdfObject]:
-
-        # KCS 31 25 10:2026, 2.12.1(2): direct or separate water circuits.
-        # EnergyPlus 26.2 I/O Reference, Cold Thermal Storage Objects:
-        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-water-heaters.html#cold-thermal-storage-objects
-        # Retain the existing chiller-downstream layout and temperature offsets;
-        # these offsets are model assumptions, not prescribed reference values.
         charge_temperature = self.setpoint_temperature - 1
         storage_temperature = self.setpoint_temperature - 0.5
-        tank_name = storage.idf_get_objname(self, 0)
-        tank_inlet = storage.idf_get_inletnodename(self, 0)
-        tank_outlet = chiller.idf_get_inletnodename(self, 0)
-
-        tank = storage.to_idf_main_object(self, 0)[0]
-        tank["Use Side Outlet Node Name"] = tank_outlet
-        for field in (
-            "Source Side Inlet Node Name",
-            "Source Side Outlet Node Name",
-            "Source Side Availability Schedule Name",
-            "Source Side Design Flow Rate",
-            "Tank Recovery Time",
-        ):
-            tank[field] = None
-
-        # EnergyPlus 26.2 IDD, LoadProfile:Plant: specify zero thermal load
-        # and a nonzero peak flow; the fraction schedule requests circulation.
-        # Peak Flow Rate is not autosizable in this object.
         recirculation_name = f"{self.idf_loopname} StorageChargeRecirculation"
         recirculation_inlet = f"{recirculation_name} InletNode"
         recirculation_outlet = f"{recirculation_name} OutletNode"
         recirculation_flow_schedule = f"{recirculation_name} FlowFraction"
-        loop_objects = super().to_idf_object(storage_demand=(
-            ("LoadProfile:Plant", recirculation_name,
-             recirculation_inlet, recirculation_outlet),
-        ))
+        components, supply = [], []
+        if ice:
+            ice_group = self.idf_get_ice_storage_group()
+            name = f"{self.idf_loopname} DirectCoolingHeatExchanger"
+            components += self.to_idf_storage_heat_exchanger_object(name, load_based=bool(group.systems))
+            supply = [("HeatExchanger:FluidToFluid", name, f"{name} ChilledWater InletNode", f"{name} ChilledWater OutletNode")]
+            components += SourceGroup.to_idf_object(
+                ice_group,
+                storage_demand=[("HeatExchanger:FluidToFluid", name, f"{name} SourceWater InletNode", f"{name} SourceWater OutletNode")],
+                storage_setpoint=self.setpoint_temperature-1,
+                source_temperatures=source_temperatures,
+            )
+        loop_objects = SourceGroup.to_idf_object(
+            group,
+            storage_supply=supply,
+            storage_demand=(("LoadProfile:Plant", recirculation_name, recirculation_inlet, recirculation_outlet),) if storages else (),
+            storage_setpoint=self.setpoint_temperature,
+            source_temperatures=source_temperatures,
+        )
+        if not storages:
+            return components + loop_objects
 
-        # Retain the original chiller branch name and cooling-load operation.
-        main_branch = next(obj for obj in loop_objects
-            if obj.idd.name == "Branch"
-            and obj["Name"] == f"{self.idf_loopname} Supply MainComponent")
-        for field in ("Object Type", "Name", "Inlet Node Name", "Outlet Node Name"):
-            main_branch[f"Component 2 {field}"] = main_branch[f"Component 1 {field}"]
-        main_branch.update({
-            "Component 1 Object Type": storage.idf_objtypename,
-            "Component 1 Name": tank_name,
-            "Component 1 Inlet Node Name": tank_inlet,
-            "Component 1 Outlet Node Name": tank_outlet,
-        })
-        pump = next(obj for obj in loop_objects
-            if obj.idd.name == "Pump:VariableSpeed"
-            and obj["Name"] == f"VSDPump_for_{self.idf_objname}")
-        pump["Pump Control Type"] = "Intermittent"
+        main_branch = next(obj for obj in loop_objects if obj.idd.name == "Branch" and obj["Name"] == f"{self.idf_loopname} Supply Inlet")
+        previous_node = main_branch["Component 1 Outlet Node Name"]
+        for index, storage in enumerate(storages):
+            tank = storage.to_idf_main_object(self, index)[0]
+            outlet_node = storage.idf_get_outletnodename(self, index)
+            tank["Use Side Inlet Node Name"] = previous_node
+            tank["Use Side Outlet Node Name"] = outlet_node
+            for field in (
+                "Source Side Inlet Node Name", "Source Side Outlet Node Name",
+                "Source Side Availability Schedule Name", "Source Side Design Flow Rate", "Tank Recovery Time",
+            ):
+                tank[field] = None
+            components.append(tank)
+            main_branch[f"Component {index+2} Object Type"] = storage.idf_objtypename
+            main_branch[f"Component {index+2} Name"] = storage.idf_get_objname(self,index)
+            main_branch[f"Component {index+2} Inlet Node Name"] = previous_node
+            main_branch[f"Component {index+2} Outlet Node Name"] = outlet_node
+            previous_node = outlet_node
 
-        # EnergyPlus 26.2 Engineering Reference, Autosizing Plant Connection Flow Rates:
-        # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/water-thermal-tanks-includes-water-heaters.html#autosizing-plant-connection-flow-rates
-        # Adapt its mixed-tank recovery formula (effectiveness = 1) to our
-        # existing 23:00-09:00 charging window, 4 K nominal storage temperature
-        # span, and charge stop tolerance of 0.1 K. The temperatures and hours
-        # are the existing internal model assumptions, not standard defaults.
         recovery_time = 10 * Unit.HOUR2SEC
         start_temperature = storage_temperature + 4
         stop_temperature = storage_temperature + 0.1
-        charge_flow_rate = storage.volume / recovery_time * math.log(
-            (start_temperature - charge_temperature)
-            / (stop_temperature - charge_temperature)
+        charge_flow_rate = sum(storage.volume for storage in storages) / recovery_time * math.log(
+            (start_temperature - charge_temperature) / (stop_temperature - charge_temperature)
         )
         prefix = f"WaterTES_{self.name.encode('utf-8').hex()}"
         charge_schedule = f"{self.idf_loopname} StorageCharging"
         loop_setpoint = f"{self.idf_loopname} SetpointTemperature"
-        return loop_objects + [
-            tank,
-            IdfObject("LoadProfile:Plant", {
-                "Name": recirculation_name,
-                "Inlet Node Name": recirculation_inlet,
-                "Outlet Node Name": recirculation_outlet,
-                "Load Schedule Name": "ALLOFF",
-                "Peak Flow Rate": charge_flow_rate,
-                "Flow Rate Fraction Schedule Name": recirculation_flow_schedule,
-                "Plant Loop Fluid Type": "Water",
-            }),
-            IdfObject("Schedule:Constant", {
-                "Name": recirculation_flow_schedule,
-                "Hourly Value": 0,
-            }),
-            IdfObject("EnergyManagementSystem:Sensor", [
-                f"{prefix}_ChargeWindow", charge_schedule, "Schedule Value",
-            ]),
-            IdfObject("EnergyManagementSystem:Sensor", [
-                f"{prefix}_TankTemperature", tank_name,
+        for index, storage in enumerate(storages):
+            components.append(IdfObject("EnergyManagementSystem:Sensor", [
+                f"{prefix}_TankTemperature{index}", storage.idf_get_objname(self,index),
                 "Chilled Water Thermal Storage Tank Final Tank Temperature",
-            ]),
-            IdfObject("EnergyManagementSystem:Actuator", [
-                f"{prefix}_ChargeFlow", recirculation_flow_schedule,
-                "Schedule:Constant", "Schedule Value",
-            ]),
-            IdfObject("EnergyManagementSystem:Actuator", [
-                f"{prefix}_LoopSetpoint", loop_setpoint,
-                "Schedule:Constant", "Schedule Value",
-            ]),
+            ]))
+        condition = " || ".join(f"({prefix}_TankTemperature{index} > {stop_temperature:g})" for index in range(len(storages)))
+        return components + loop_objects + [
+            IdfObject("LoadProfile:Plant", {
+                "Name": recirculation_name, "Inlet Node Name": recirculation_inlet, "Outlet Node Name": recirculation_outlet,
+                "Load Schedule Name": "ALLOFF", "Peak Flow Rate": charge_flow_rate,
+                "Flow Rate Fraction Schedule Name": recirculation_flow_schedule, "Plant Loop Fluid Type": "Water",
+            }),
+            IdfObject("Schedule:Constant", {"Name": recirculation_flow_schedule, "Hourly Value": 0}),
+            IdfObject("EnergyManagementSystem:Sensor", [f"{prefix}_ChargeWindow", charge_schedule, "Schedule Value"]),
+            IdfObject("EnergyManagementSystem:Actuator", [f"{prefix}_ChargeFlow", recirculation_flow_schedule, "Schedule:Constant", "Schedule Value"]),
+            IdfObject("EnergyManagementSystem:Actuator", [f"{prefix}_LoopSetpoint", loop_setpoint, "Schedule:Constant", "Schedule Value"]),
             IdfObject("EnergyManagementSystem:Program", [
                 f"{prefix}_Program",
                 f"SET {prefix}_ChargeFlow = 0",
                 f"SET {prefix}_LoopSetpoint = {self.setpoint_temperature:g}",
-                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({prefix}_TankTemperature > {stop_temperature:g})",
+                f"IF (WarmupFlag == 0) && ({prefix}_ChargeWindow > 0) && ({condition})",
                 f"  SET {prefix}_ChargeFlow = 1",
                 f"  SET {prefix}_LoopSetpoint = {charge_temperature:g}",
                 "ENDIF",
             ]),
-            IdfObject("EnergyManagementSystem:ProgramCallingManager", [
-                f"{prefix}_Manager", "AfterPredictorBeforeHVACManagers",
-                f"{prefix}_Program",
-            ]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", [f"{prefix}_Manager", "AfterPredictorBeforeHVACManagers", f"{prefix}_Program"]),
         ] + self.to_idf_storage_schedule_object(storage_temperature)
 
     def to_idf_object(self, *, source_temperatures:dict|None=None) -> list[IdfObject]:
@@ -3534,32 +3412,11 @@ class ChilledWaterSourceGroup(SourceGroup):
             return super().to_idf_object(source_temperatures=source_temperatures)
 
         has_ice = any(isinstance(storage, IceStorage) for storage in self.storages)
-        has_water = any(isinstance(storage, ChilledWaterStorage) for storage in self.storages)
 
         if has_ice and not any(isinstance(system, Chiller) for system in self.systems):
             raise ValueError("Ice storage requires electric chillers.")
 
-        if has_ice:
-            if has_water or any(not isinstance(system, Chiller) for system in self.systems):
-                return self.to_idf_mixed_storage_object(source_temperatures=source_temperatures)
-            return super().to_idf_object(source_temperatures=source_temperatures)
-
-        # KCS 31 25 10:2026, 2.12.1 and 2.12.5:
-        # https://www.kcsc.re.kr/standardCode/viewer/KCS%2031%2025%2010%3A2026-02-23
-        # Direct water storage need not depend on compressor, condenser, or
-        # whether the capacity is specified. Keep this implementation's tested
-        # scope of one chiller, one tank, variable pump, and 6 C supply.
-        if len(self.storages) == 1 and len(self.systems) == 1:
-            storage = self.storages[0]
-            chiller = self.systems[0]
-            if (
-                isinstance(storage, ChilledWaterStorage)
-                and isinstance(chiller, Chiller)
-                and self.pump_type == "variable"
-                and self.setpoint_temperature == 6
-            ):
-                return self.to_idf_direct_chilled_water_storage_object(storage, chiller)
-        return self.to_idf_chilled_water_storage_object(source_temperatures=source_temperatures)
+        return self.to_idf_storage_object(source_temperatures=source_temperatures)
     
 
 class RefrigerantSourceGroup(SourceGroup):

@@ -39,8 +39,6 @@ from .hvac import (
     GroundSourceHeatPump,
     DomesticHotWater  ,
     DemandBranchAppender,
-    FanCoilUnit       ,
-    HydronicAirHandlingUnit,
     IceStorage        ,
     SupplyGroup      ,
     Generator        ,
@@ -871,24 +869,6 @@ class EnergyModel:
             processor.run(idf)
             
         return
-    
-    def idf_get_ice_pump_availabilities(self, source:ChilledWaterSourceGroup) -> tuple[str, ...]:
-
-        if not any(isinstance(storage, IceStorage) for storage in source.storages):
-            return ()
-        names:dict[str, None] = {}
-        for zone in self.conditioned_zones:
-            for system, availability in zip(zone.supply.systems, zone.supply.availabilities):
-                if system.source is not source:
-                    continue
-                # Unknown demand paths retain native control.
-                if not isinstance(system, (FanCoilUnit, HydronicAirHandlingUnit)) or not system.coolable:
-                    return ()
-                schedule = zone.profile.hvac_availability if availability is None else availability
-                if schedule is None:
-                    return ()
-                names[schedule.name] = None
-        return tuple(names)
         
     def to_idf(self,
         mode:Literal["use","demand"]="use",
@@ -965,9 +945,7 @@ class EnergyModel:
                         else source.to_idf_object()
                     )
                     if isinstance(source, ChilledWaterSourceGroup):
-                        source_objects += source.to_idf_ice_pump_control_object(
-                            source_objects, self.idf_get_ice_pump_availabilities(source),
-                        )
+                        source_objects += source.to_idf_ice_pump_control_object(source_objects)
 
                     idf.append(*source_objects)
                     created_sources.add(source)
