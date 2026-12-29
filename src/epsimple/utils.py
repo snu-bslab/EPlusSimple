@@ -9,10 +9,12 @@ import re
 import sys
 import json
 import warnings
+import platform
 import importlib
 import subprocess
 from uuid     import uuid4
 from copy     import deepcopy
+from time     import perf_counter
 from datetime import datetime
 from typing   import (
     Any          ,
@@ -79,6 +81,38 @@ def check_modules(modules:list[str]):
     # return normal code (0)
     else:
         return 0, []
+    
+    
+# ---------------------------------------------------------------------------- #
+#                                SIMULATION META                               #
+# ---------------------------------------------------------------------------- #
+
+def record_elapsed(times:dict, key:str, start:float, future:Any) -> None:
+    times[key] = perf_counter() - start
+
+
+def get_system_info() -> dict:
+
+    cpu_model = platform.processor() or platform.machine()
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                cpu_model = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        elif os.path.isfile("/proc/cpuinfo"):
+            with open("/proc/cpuinfo", encoding="utf-8") as file:
+                for line in file:
+                    if line.split(":",1)[0].strip() == "model name":
+                        cpu_model = line.split(":",1)[1].strip()
+                        break
+    except OSError:
+        pass
+
+    return {
+        "cpu_model": cpu_model,
+        "num_core" : os.cpu_count(),
+    }
 
 # ---------------------------------------------------------------------------- #
 #                             EXCEL GUI: VARIABLES                             #

@@ -9,10 +9,12 @@ import os
 import re
 import json
 import math
+from time     import perf_counter
 from types    import SimpleNamespace
 from typing   import Literal
 from pathlib  import Path
 from datetime import datetime
+from functools import partial
 from concurrent.futures import ThreadPoolExecutor
 from copy     import (
     copy    ,
@@ -79,11 +81,12 @@ from . import (
 )
 from ..utils import (
     excel2grjson,
+    get_system_info,
+    record_elapsed,
 )
 from ..constants import (
     PackageInfo
 )
-
 
 # ---------------------------------------------------------------------------- #
 #                                   VARIABLES                                  #
@@ -1095,10 +1098,13 @@ class GreenRetrofitModel:
     """ run
     """
     
-    def run(self, calculate_demand:bool=True, *, n:int=2) -> idragon.EnergyPlusResult:
+    def run(self, calculate_demand:bool=True, *, n:int=2) -> GreenRetrofitResult:
 
         if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 12:
             raise ValueError("n must be an integer between 1 and 12.")
+
+        start = perf_counter()
+        times = {"demand_conversion": None, "demand_run": None}
 
         em = self.to_dragon()
         epw_path = str(self.weather_filepath)
@@ -1108,25 +1114,44 @@ class GreenRetrofitModel:
         # while the use IDF is converted and its sizing-only simulations
         # execute, leaving one process for sizing within the n-process budget.
         if calculate_demand:
+            t = perf_counter()
             idf_demand = em.to_idf(mode="demand", weather=weather)
+            times["demand_conversion"] = perf_counter() - t
             if n == 1:
+                t = perf_counter()
                 result_demand = idf_demand.run(epw_path, n=1)
+                times["demand_run"] = perf_counter() - t
+                t = perf_counter()
                 idf_use = em.to_idf(mode="use", weather=weather)
+                times["use_conversion"] = perf_counter() - t
             else:
                 with ThreadPoolExecutor(max_workers=1) as executor:
+                    t = perf_counter()
                     demand = executor.submit(idf_demand.run, epw_path, n=n-1)
+                    demand.add_done_callback(partial(record_elapsed, times, "demand_run", t))
+                    t = perf_counter()
                     idf_use = em.to_idf(mode="use", weather=weather)
+                    times["use_conversion"] = perf_counter() - t
                     result_demand = demand.result()
         else:
             result_demand = None
+            t = perf_counter()
             idf_use = em.to_idf(mode="use", weather=weather)
+            times["use_conversion"] = perf_counter() - t
 
+        t = perf_counter()
         result_use = idf_use.run(epw_path, n=n)
+        times["use_run"] = perf_counter() - t
+        times["total"] = perf_counter() - start
 
         return GreenRetrofitResult(
             self  ,
             result_demand,
             result_use   ,
+            meta={
+                "time": {k: round(v, 3) if v is not None else None for k,v in times.items()},
+                "system": {**get_system_info(), "num_workers": n},
+            },
         )
         
     """ representation
@@ -1147,18 +1172,19 @@ class GreenRetrofitResult:
         model :GreenRetrofitModel,
         result_demand:idragon.EnergyPlusResult|None,
         result_use   :idragon.EnergyPlusResult     ,
+        *,
+        meta:dict|None=None,
         ) -> None:
-        
+
         self.model  = model
         self.result_demand = result_demand
         self.result_use    = result_use
-        
+        self.meta = {"version": PackageInfo.VERSION, **(meta or {})}
+
         if result_demand is not None and result_demand.tbl is None:
             raise EnergyPlusError(self.result_demand.err)
-        
         if result_use.tbl is None:
-            raise EnergyPlusError(self.result_use.err)
-        
+            raise EnergyPlusError(self.result_use.err)        
     
     @property
     def area(self) -> float:
@@ -1661,9 +1687,7 @@ class GreenRetrofitResult:
         
         # convert result dataframe to a dictionary tree
         result_dict = {
-            "meta": {
-                "version": PackageInfo.VERSION,
-            },
+            "meta": self.meta,
             "building": {
                 "area": self.model.enduse_areas,
                 "specs": {
