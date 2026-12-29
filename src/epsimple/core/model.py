@@ -270,12 +270,14 @@ class GreenRetrofitModel:
     def _get_open_connected_zones(self, zones:list[Zone]) -> set[Zone]:
 
         # Only reporting-area classification; do not change zone HVAC assignments.
+        # Open floors/ceilings connect vertical voids; open walls do not extend area.
         # GRM stores an interzone surface on one side, so connect both directions.
         adjacency = {zone: set() for zone in self.zone}
         for zone in self.zone:
             for surface in zone.surface:
                 if (
                     surface.boundary == SurfaceBoundaryCondition.ZONE
+                    and surface.type in (SurfaceType.FLOOR, SurfaceType.CEILING)
                     and surface.construction is OpenConstruction()
                     and surface.adjacent_zone in adjacency
                 ):
