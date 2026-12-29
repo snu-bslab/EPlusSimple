@@ -7161,9 +7161,12 @@ class CapacityGroup:
 
 
 class EnergyPlusAutosizer:
+
     def __init__(self, idf: IDF):
         self.idf = idf
         self.deferred = []
+        self.source_limits = self._fixed_source_limits()
+        self.zone_shares = {}
         self.groups = self._plant_groups() + self._zone_groups()
         self.changes = []
         self.skipped = []
@@ -7172,30 +7175,143 @@ class EnergyPlusAutosizer:
     @property
     def requires_sizing(self):
         return (
-            bool(self.groups or EnergyPlusAirflowSizer(self.idf).targets)
+            bool(any(g.level == "plant" or len(g.members)>1 for g in self.groups) or EnergyPlusAirflowSizer(self.idf).targets)
             and bool(len(self.idf["SimulationControl"]))
             and _field(self.idf["SimulationControl"][0], "Run Simulation for Weather File Run Periods", "No") == "Yes"
         )
 
+    def _fixed_source_limits(self):
+        """Nominal capacity budget and actual connected terminal keys."""
+        limits = {}
+        vrf_counts = Counter()
+        for source in self.idf["AirConditioner:VariableRefrigerantFlow"]:
+            terminals = _find_idf_object(self.idf, "ZoneTerminalUnitList", source["Zone Terminal Unit List Name"])
+            if terminals is None:
+                continue
+            vrf_counts.update(n for _, n in _numbered(terminals, "Zone Terminal Unit Name {}"))
+            for mode, field in (("Heating", "Gross Rated Heating Capacity"), ("Cooling", "Gross Rated Total Cooling Capacity")):
+                capacity = _field(source, field)
+                if _positive(capacity):
+                    keys = {("ZoneHVAC:TerminalUnit:VariableRefrigerantFlow", n, mode)
+                            for _, n in _numbered(terminals, "Zone Terminal Unit Name {}")}
+                    limits[(source["Heat Pump Name"], mode)] = (capacity, keys)
+
+        limits = {k: v for k, v in limits.items() if all(vrf_counts[n] == 1 for _, n, _ in v[1])}
+
+        def components(loop, side):
+            bl = _find_idf_object(self.idf, "BranchList", _field(loop, side + " Side Branch List Name"))
+            if bl is None:
+                return []
+            return [(kind, _field(branch, f"Component {i} Name"))
+                    for _, name in _numbered(bl, "Branch {} Name")
+                    for branch in [_find_idf_object(self.idf, "Branch", name)] if branch is not None
+                    for i, kind in _numbered(branch, "Component {} Object Type")
+                    if not kind.startswith(("Pipe:", "Pump:"))]
+
+        for loop in self.idf["PlantLoop"]:
+            supply, demand = components(loop, "Plant"), components(loop, "Demand")
+            # Storage, heat exchangers, service-water and unknown topology are not
+            # an exclusive fixed source budget for these zone terminals.
+            if not supply or not demand or any(kind not in PLANT_CAPACITY for kind, _ in supply):
+                continue
+            objects = [_find_idf_object(self.idf, kind, name) for kind, name in supply]
+            capacities = [_field(obj, PLANT_CAPACITY[kind][0]) if obj is not None else None
+                          for obj, (kind, _) in zip(objects, supply)]
+            if not all(_positive(c) for c in capacities):
+                continue
+            modes = {"Cooling" if "Chiller" in kind or kind.endswith(":Cooling") or kind == "DistrictCooling"
+                     else "Heating" for kind, _ in supply}
+            if len(modes) != 1:
+                continue
+            mode = modes.pop()
+            limits[(_name(loop), mode)] = (sum(capacities), {(kind, name, mode) for kind, name in demand})
+        return limits
+
+    @staticmethod
+    def _terminal_key(member):
+        if member.terminal_kind == "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow":
+            return member.terminal_kind, member.terminal_name, member.mode
+        return member.kind, member.name, member.mode
+
+    def _source_shares(self, data):
+        """Allocate each fixed source budget once across its eligible terminal load."""
+        groups = [g for g in self.groups if g.level == "zone"]
+        base, demand, members = {}, {}, {}
+        for group in groups:
+            total = data["zones"].get((group.name.casefold(), group.mode.casefold()))
+            if not _positive(total):
+                continue
+            shares = allocate_shares([None if m.autosized else float(m.value)/total for m in group.members])
+            for member, share in zip(group.members, shares):
+                key = self._terminal_key(member)
+                full = self._design_capacity(data, member) if member.terminal_kind == "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow" else total
+                if _positive(full):
+                    base[key] = share
+                    demand[key] = full * share
+                    members[key] = member
+
+        effective = dict(base)
+        constrained, headroom = set(), {}
+        for source, (capacity, keys) in self.source_limits.items():
+            # Every connected terminal must be accounted for, otherwise do not
+            # apportion a shared source to only the known subset.
+            if not keys or not keys <= demand.keys() or keys & constrained:
+                continue
+            fixed = sum(demand[k] for k in keys if not members[k].autosized)
+            auto = sum(demand[k] for k in keys if members[k].autosized)
+            if auto <= 0:
+                continue
+            ratio = min(1., max(0., capacity-fixed)/auto)
+            for key in keys:
+                constrained.add(key)
+                if members[key].autosized:
+                    effective[key] *= ratio
+            if capacity > fixed + auto:
+                headroom[source] = (capacity - fixed - auto, keys)
+
+        # First allow the unrestricted Auto peers to cover the residual. If
+        # all peers are fixed-source, use available source headroom instead.
+        requests = {}
+        for group in groups:
+            keys = [self._terminal_key(m) for m in group.members]
+            if not all(k in base for k in keys):
+                continue
+            flexible = [k for k, m in zip(keys, group.members) if m.autosized and k not in constrained]
+            residual = max(0., 1-sum(effective[k] for k in keys))
+            if flexible:
+                for k in flexible:
+                    effective[k] += residual/len(flexible)
+            else:
+                available = [k for k in keys if members[k].autosized and any(k in ks for _, ks in headroom.values())]
+                for k in available:
+                    requests[k] = residual/len(available)
+
+        # A shared fixed-source headroom is consumed at most once.
+        for capacity, keys in headroom.values():
+            requested = sum(requests.get(k, 0)*demand[k]/base[k] for k in keys)
+            if requested > 0:
+                factor = min(1., capacity/requested)
+                for k in keys:
+                    effective[k] += requests.get(k, 0)*factor
+
+        result = {}
+        for group in groups:
+            keys = [self._terminal_key(m) for m in group.members]
+            if all(k in base for k in keys):
+                # Do not shrink a terminal merely because the upstream heat
+                # source is smaller. This preserves native UA/airflow sizing.
+                # The source itself limits delivered heat.
+                result[(group.name, group.mode)] = [max(base[k], effective[k]) for k in keys]
+        return result
 
     def _plant_groups(self):
         groups = []
         for loop in self.idf['PlantLoop']:
-            branches = []
-            for side in ('Plant','Demand'):
-                branchlist=_find_idf_object(self.idf, 'BranchList',_field(loop,side+' Side Branch List Name'))
-                if branchlist is not None:
-                    for _,name in _numbered(branchlist,'Branch {} Name'):
-                        branch=_find_idf_object(self.idf, 'Branch',name)
-                        if branch is not None:
-                            branches.extend(t for _, t in _numbered(branch, 'Component {} Object Type'))
-            if any(t.startswith('ThermalStorage:') for t in branches):
-                continue
             scheme = _find_idf_object(self.idf, 'PlantEquipmentOperationSchemes', _field(loop, 'Plant Equipment Operation Scheme Name'))
             if scheme is None:
                 continue
             # The operation scheme must describe the same peer set for every
-            # load range. Staged backup, component setpoint and TES are not peers.
+            # load range. Ice storage is independently setpoint-controlled.
             sets = {'Heating': [], 'Cooling': []}
             for i, kind in _numbered(scheme, 'Control Scheme {} Object Type'):
                 if kind not in ('PlantEquipmentOperation:HeatingLoad', 'PlantEquipmentOperation:CoolingLoad'):
@@ -7369,7 +7485,10 @@ class EnergyPlusAutosizer:
                     reasons.append('different availability schedules')
                 if active>1 and reasons:
                     self.deferred.append((zone,mode,tuple(reasons)))
-                if not reasons and len(members)>1 and any(m.autosized for m in members):
+                if not reasons and members and (
+                    len(members)>1 and any(m.autosized for m in members)
+                    or any(self._terminal_key(m) in keys for _, keys in self.source_limits.values() for m in members)
+                ):
                     groups.append(CapacityGroup('zone',zone,mode,tuple(members)))
         return groups
 
@@ -7412,7 +7531,9 @@ class EnergyPlusAutosizer:
         if not _positive(total):
             self.skipped.append((group.name,group.mode,'missing EP zone design capacity'))
             return
-        shares=allocate_shares([None if m.autosized else float(m.value)/total for m in group.members])
+        shares = self.zone_shares.get((group.name, group.mode))
+        if shares is None:
+            shares = allocate_shares([None if m.autosized else float(m.value)/total for m in group.members])
         vrf_sizes={}
         for m in group.members:
             if m.terminal_kind!='ZoneHVAC:TerminalUnit:VariableRefrigerantFlow':
@@ -7518,6 +7639,7 @@ class EnergyPlusAutosizer:
         return sizing_idf if resized.changes else self.idf
 
     def apply_sizing(self, data, level=None):
+        self.zone_shares = self._source_shares(data) if level != "plant" else {}
         for group in self.groups:
             if level is not None and group.level != level:
                 continue
