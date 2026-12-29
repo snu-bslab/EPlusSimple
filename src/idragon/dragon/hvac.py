@@ -15,10 +15,8 @@ from enum    import Enum
 import warnings
 import calendar
 import hashlib
-import random
 import re
 from datetime import date, timedelta
-from itertools import permutations
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from calendar import monthrange
@@ -7657,8 +7655,6 @@ class EnergyPlusAutosizer:
 
 class EnergyPlusRotation:
 
-    # Daily reproducible priority; not a user-facing equipment parameter.
-    SEED = 20261228
     RECOVERY_TOLERANCE = 0.1  # K; restore capacity before 0.5 K occupied unmet criterion
 
     def __init__(self, idf:IDF, sizing:dict|None=None) -> None:
@@ -7667,36 +7663,21 @@ class EnergyPlusRotation:
         self.changes = []
         self.skipped = []
 
-
-
     def _size(self, kind:str, name:str, description:str, unit:str='W'):
         return _component_size(self.sizing, kind, name, description, unit, ("user-specified ", "design size ", ""))
 
-    @classmethod
-    def _rng(cls, key:str, day:int|str) -> random.Random:
-        digest = hashlib.sha256(f'{cls.SEED}|{key}|{day}'.encode()).digest()
-        return random.Random(int.from_bytes(digest[:8], 'big'))
-
-    @classmethod
-    def _ranks(cls, names:tuple[str,...], key:str) -> tuple[list[tuple[str,...]], list[int]]:
-        names = tuple(sorted(names))
-        n = len(names)
-        if n <= 3:
-            ranks = list(permutations(names))
-        else:
-            rng = cls._rng(key, 'permutations')
-            base = list(names)
-            rng.shuffle(base)
-            ranks = [tuple(base[i:]+base[:i]) for i in range(min(n, 8))]
-            while len(ranks) < 8:
-                order = list(names)
-                rng.shuffle(order)
-                order = tuple(order)
-                if order not in ranks:
-                    ranks.append(order)
-        days = 366 if calendar.isleap(Setting.DEFAULT_YEAR) else 365
-        daily = [cls._rng(key, day).randrange(len(ranks)) for day in range(1, days+1)]
-        return ranks, daily
+    @staticmethod
+    def _daily_ranks(names:tuple[str,...]) -> list[tuple[str,...]]:
+        order=tuple(sorted(names))
+        n=len(order)
+        days=366 if calendar.isleap(Setting.DEFAULT_YEAR) else 365
+        ranks=[]
+        for day in range(days):
+            # Avoid fixing the lead to a weekday when n is a multiple of seven.
+            shift=day//n if n%7==0 else 0
+            first=(day+shift)%n
+            ranks.append(order[first:]+order[:first])
+        return ranks
 
     @staticmethod
     def _daily_schedule(name:str, values:list[int], schedule_type:str) -> list:
@@ -7709,76 +7690,40 @@ class EnergyPlusRotation:
             fields.extend([f'Through: {day.month}/{day.day}', 'For: AllDays', 'Until: 24:00', value])
         return fields
 
-    @staticmethod
-    def choose_minimum(capacities:dict[str,float], demand:float, priority:tuple[str,...]) -> tuple[str,...]:
-        """Choose the first feasible minimum-count subset in random priority."""
-        if demand <= 0:
-            return ()
-        priority = tuple(key for key in priority if capacities.get(key, 0) > 0)
-        descending = sorted((capacities[key] for key in priority), reverse=True)
-        if demand >= math.fsum(descending):
-            return priority
-        count = next(n for n in range(1, len(descending)+1) if math.fsum(descending[:n]) >= demand-1e-9)
-        chosen = []
-        accumulated = 0.
-        for i, key in enumerate(priority):
-            slots = count-len(chosen)-1
-            tail = sorted((capacities[k] for k in priority[i+1:]), reverse=True)
-            if len(tail) >= slots and accumulated+capacities[key]+math.fsum(tail[:slots]) >= demand-1e-9:
-                chosen.append(key)
-                accumulated += capacities[key]
-                if len(chosen) == count:
-                    break
-        return tuple(chosen)
-
-    def _plant_storage(self, plant:IdfObject) -> bool:
-        for side in ('Plant', 'Demand'):
-            branches = _find_idf_object(self.idf, 'BranchList', _field(plant, side+' Side Branch List Name'))
-            if branches is None:
-                continue
-            i = 1
-            while name := _field(branches, f'Branch {i} Name'):
-                branch = _find_idf_object(self.idf, 'Branch', name)
-                if branch is not None:
-                    j = 1
-                    while kind := _field(branch, f'Component {j} Object Type'):
-                        if kind.startswith('ThermalStorage:'):
-                            return True
-                        j += 1
-                i += 1
-        return False
-
     def _plant_groups(self):
-        for plant in self.idf['PlantLoop']:
-            if plant['Load Distribution Scheme'] not in ('UniformLoad', 'UniformPLR'):
+        for plant in self.idf["PlantLoop"]:
+            scheme = _find_idf_object(self.idf, "PlantEquipmentOperationSchemes", plant["Plant Equipment Operation Scheme Name"])
+            if scheme is None or _field(scheme, "Control Scheme 2 Object Type") is not None:
                 continue
-            if self._plant_storage(plant) or 'STORAGE' in plant['Name'].upper():
+            if str(_field(scheme, "Control Scheme 1 Schedule Name")).casefold() != "allon":
                 continue
-            scheme = _find_idf_object(self.idf, 'PlantEquipmentOperationSchemes', plant['Plant Equipment Operation Scheme Name'])
-            if scheme is None or _field(scheme, 'Control Scheme 2 Object Type') is not None:
+            kind = _field(scheme, "Control Scheme 1 Object Type")
+            operation = _find_idf_object(self.idf, kind, _field(scheme, "Control Scheme 1 Name"))
+            if operation is None:
                 continue
-            kind = _field(scheme, 'Control Scheme 1 Object Type')
-            if kind not in ('PlantEquipmentOperation:HeatingLoad', 'PlantEquipmentOperation:CoolingLoad'):
+            if kind in ("PlantEquipmentOperation:HeatingLoad", "PlantEquipmentOperation:CoolingLoad"):
+                if plant["Load Distribution Scheme"] not in ("UniformLoad", "UniformPLR", "SequentialLoad"):
+                    continue
+                if _field(operation, "Range 2 Equipment List Name") is not None:
+                    continue
+                equipment = _find_idf_object(self.idf, "PlantEquipmentList", _field(operation, "Range 1 Equipment List Name"))
+                if equipment is None:
+                    continue
+                members = [(t,_field(equipment,f"Equipment {i} Name"))
+                           for i,t in _numbered(equipment,"Equipment {} Object Type")]
+                if len(members) < 2:
+                    continue
+                # A storage heat exchanger is an available chilled-water supply
+                # path, not a second compressor. Its native capacity and storage
+                # control remain independent of the producer schedule.
+                if any(t not in PLANT_CAPACITY and not (
+                    t == "HeatExchanger:FluidToFluid" and n.endswith(" DirectCoolingHeatExchanger")
+                ) for t,n in members):
+                    continue
+            else:
                 continue
-            if str(_field(scheme, 'Control Scheme 1 Schedule Name')).casefold() != 'allon':
-                continue
-            operation = _find_idf_object(self.idf, kind, _field(scheme, 'Control Scheme 1 Name'))
-            if operation is None or _field(operation, 'Range 2 Equipment List Name') is not None:
-                continue
-            equipment = _find_idf_object(self.idf, 'PlantEquipmentList', _field(operation, 'Range 1 Equipment List Name'))
-            if equipment is None:
-                continue
-            members = []
-            i = 1
-            while object_type := _field(equipment, f'Equipment {i} Object Type'):
-                members.append((object_type, _field(equipment, f'Equipment {i} Name')))
-                i += 1
-            if len(members) < 2:
-                continue
-            if any(k not in PLANT_CAPACITY or not _find_idf_object(self.idf, k, n) for k,n in members):
-                self.skipped.append(('plant', plant['Name'], 'unsupported equipment'))
-                continue
-            yield plant, scheme, kind, operation, equipment, members
+            if all(_find_idf_object(self.idf,t,n) is not None for t,n in members):
+                yield plant, scheme, kind, operation, members
 
     @staticmethod
     def _identities(members:list[tuple[str,str]]) -> dict[str,tuple[str,str]]:
@@ -7801,64 +7746,82 @@ class EnergyPlusRotation:
         maximum = _field(obj, 'Maximum Part Load Ratio', 1)
         return float(value) * (float(maximum) if _positive(maximum) else 1.)
 
-    @classmethod
-    def _plant_ranges(cls, capacities:dict[str,float], rank:tuple[str,...]) -> list|None:
-        # At increasing demand a selected feasible subset remains the first
-        # feasible minimum-count subset until the sum of its capacities is
-        # exceeded. Walk only these transitions, not all subset sums.
-        # EP PlantEquipmentOperation:HeatingLoad/CoolingLoad: ten native ranges.
-        ranges = []
-        lower = 0.
-        while lower < 1e20:
-            demand = math.nextafter(lower + 1e-9, math.inf)
-            selected = cls.choose_minimum(capacities, demand, rank)
-            order = selected + tuple(k for k in rank if k not in selected)
-            upper = 1e20 if len(selected) == len(rank) else math.fsum(capacities[k] for k in selected)
-            if upper <= lower:
-                return None
-            if ranges and ranges[-1][2] == order:
-                ranges[-1] = (ranges[-1][0], upper, order)
-            else:
-                ranges.append((lower, upper, order))
-            if len(ranges) > 10:
-                return None
-            lower = upper
-        return ranges
-
     def _apply_plant(self) -> None:
-        for plant, scheme, kind, operation, equipment, members in self._plant_groups():
+        for plant, scheme, kind, operation, members in self._plant_groups():
+            name = plant["Name"]
             identities = self._identities(members)
-            capacities = {key:self._plant_capacity(*member) for key,member in identities.items()}
-            if not all(_positive(c) for c in capacities.values()):
-                self.skipped.append(('plant', plant['Name'], 'nominal capacity unavailable'))
-                continue
-            ranks, daily = self._ranks(tuple(identities), plant['Name'])
-            ranges = [self._plant_ranges(capacities, rank) for rank in ranks]
-            if any(r is None for r in ranges):
-                self.skipped.append(('plant', plant['Name'], 'native load-range limit'))
-                continue
-            plant['Load Distribution Scheme'] = 'SequentialUniformPLR'
-            for i, rank in enumerate(ranks, 1):
-                suffix = f' Rotation {i}'
-                schedule = scheme['Name']+suffix
-                self.idf['Schedule:Compact'].append(self._daily_schedule(
-                    schedule, [int(day == i-1) for day in daily], 'ScheduleTypeLimits:Onoff'))
-                opname = operation['Name']+suffix
-                opfields = {'Name':opname}
-                for j,(lower,upper,order) in enumerate(ranges[i-1],1):
-                    eqname = equipment['Name']+suffix+f' Range {j}'
-                    fields = {'Name':eqname}
-                    for k,key in enumerate(order,1):
-                        et,en = identities[key]
-                        fields.update({f'Equipment {k} Object Type':et, f'Equipment {k} Name':en})
-                    self.idf['PlantEquipmentList'].append(fields)
-                    opfields.update({f'Load Range {j} Lower Limit':lower, f'Load Range {j} Upper Limit':upper,
-                                     f'Range {j} Equipment List Name':eqname})
-                self.idf[kind].append(opfields)
-                scheme.update({f'Control Scheme {i} Object Type':kind,
-                               f'Control Scheme {i} Name':opname,
-                               f'Control Scheme {i} Schedule Name':schedule})
-            self.changes.append(('plant', plant['Name'], 'nominal minimum count; native available-capacity dispatch'))
+            # EP 26.2: only 8 native operation schemes. Grouping contiguous
+            # ranks extends a daily cycle to every source without extra ranges.
+            # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/idd/Energy%2B.idd.in
+            keys = tuple(sorted(identities))
+            n, group_count = len(keys), min(len(keys), 8)
+            buckets = [keys[n*i//group_count:n*(i+1)//group_count] for i in range(group_count)]
+            leaders = [rank[0] for rank in self._daily_ranks(keys)]
+            daily = [next(i for i,g in enumerate(buckets) if leader in g) for leader in leaders]
+            disabled = [set(buckets[i][:buckets[i].index(lead)]) for i,lead in zip(daily,leaders)]
+            # Only individual source branches may be disabled. A storage/HX
+            # branch is never shut off by this production rotation controller.
+            branchlist = _find_idf_object(self.idf,"BranchList",plant["Plant Side Branch List Name"])
+            branches = {}
+            for _, branchname in _numbered(branchlist,"Branch {} Name"):
+                branch = _find_idf_object(self.idf,"Branch",branchname)
+                comps = [(typ,_field(branch,f"Component {i} Name"))
+                         for i,typ in _numbered(branch,"Component {} Object Type")]
+                if len(comps)==1 and comps[0][0] in PLANT_CAPACITY:
+                    branches[comps[0]]=branchname
+            plant["Load Distribution Scheme"]="SequentialLoad"
+            for i,bucket in enumerate(buckets,1):
+                suffix=f" Lead rotation {i}"
+                groups=buckets[i-1:]+buckets[:i-1]
+                rank=tuple(k for group in groups for k in group)
+                schedule=scheme["Name"]+suffix
+                self.idf["Schedule:Compact"].append(self._daily_schedule(
+                    schedule,[int(day==i-1) for day in daily],"ScheduleTypeLimits:Onoff"))
+                opname=operation["Name"]+suffix
+                eqname=opname+" EquipmentList"
+                fields={"Name":eqname}
+                for j,key in enumerate(rank,1):
+                    et,en=identities[key]
+                    fields.update({f"Equipment {j} Object Type":et,f"Equipment {j} Name":en})
+                self.idf["PlantEquipmentList"].append(fields)
+                self.idf[kind].append({"Name":opname,"Load Range 1 Lower Limit":0,
+                                       "Load Range 1 Upper Limit":1e20,"Range 1 Equipment List Name":eqname})
+                scheme.update({f"Control Scheme {i} Object Type":kind,
+                               f"Control Scheme {i} Name":opname,
+                               f"Control Scheme {i} Schedule Name":schedule})
+            p="GenPL"+hashlib.sha256(name.encode()).hexdigest()[:10]
+            lines=[]
+            # EP 26.2 EMS branch supervisory control. For large groups only,
+            # disable the preceding branches until the remaining capacity or
+            # actual unassigned load requires them; never gate storage branches.
+            # https://bigladdersoftware.com/epx/docs/26-2/ems-application-guide/ems-application-guide.html#plant-supervisory-control
+            controls=[]
+            releases=[]
+            capacities={k:(self._plant_capacity(*identities[k]) or 0)
+                        for k in keys if identities[k][0] in PLANT_CAPACITY}
+            for i,key in enumerate(keys):
+                mask=[int(key in d) for d in disabled]
+                if not any(mask) or identities[key] not in branches:continue
+                sch=p+"Mask"+str(i)
+                self.idf["Schedule:Compact"].append(self._daily_schedule(sch,mask,"ScheduleTypeLimits:Onoff"))
+                self.idf["EnergyManagementSystem:Sensor"].append([p+"M"+str(i),sch,"Schedule Value"])
+                self.idf["EnergyManagementSystem:Actuator"].append([p+"A"+str(i),branches[identities[key]],"Supply Side Branch","On/Off Supervisory"])
+                controls.extend([f"IF {p}M{i} > 0",f"SET {p}A{i} = 0","ELSE",f"SET {p}A{i} = Null","ENDIF"])
+                releases.append(f"SET {p}A{i} = Null")
+            if controls:
+                mode="Heating" if kind.endswith("HeatingLoad") else "Cooling"
+                self.idf["EnergyManagementSystem:Sensor"].append([p+"Load",name,f"Plant Supply Side {mode} Demand Rate"])
+                self.idf["EnergyManagementSystem:Sensor"].append([p+"ND",name,"Plant Supply Side Not Distributed Demand Rate"])
+                threshold=p+"Threshold"
+                values=[sum(capacities.get(key,0) for key in keys if key not in d) for d in disabled]
+                self.idf["Schedule:Compact"].append(self._daily_schedule(threshold,values,"ScheduleTypeLimits:Real"))
+                self.idf["EnergyManagementSystem:Sensor"].append([p+"Threshold",threshold,"Schedule Value"])
+                lines += [f"IF ((@Abs {p}Load) < {p}Threshold) && ((@Abs {p}ND) < 1)",
+                          *controls,"ELSE",*releases,"ENDIF"]
+            if lines:
+                self.idf["EnergyManagementSystem:Program"].append([p+"Control",*lines])
+                self.idf["EnergyManagementSystem:ProgramCallingManager"].append([p+"Manager","InsideHVACSystemIterationLoop",p+"Control"])
+            self.changes.append(("plant",name,"daily sequential dispatch; storage operation retained"))
 
     def _zone_capacity(self, kind:str, name:str, mode:str) -> tuple[float|None,str,str]|None:
         obj = _find_idf_object(self.idf, kind,name)
@@ -7997,8 +7960,8 @@ class EnergyPlusRotation:
         zone_groups = list(self._zone_groups())
         if not plant_groups and not zone_groups:
             return self.idf
-        unresolved = any(not _positive(self._plant_capacity(*m))
-                         for *_,members in plant_groups for m in members)
+        unresolved = any(len(members)>8 and any(t in PLANT_CAPACITY and not _positive(self._plant_capacity(t,n))
+                         for t,n in members) for *_,members in plant_groups)
         unresolved |= any(not _positive(m[4]) for _,_,_,members,_,_ in zone_groups for m in members)
         if self.sizing is None and unresolved:
             sizing_idf = EnergyPlusAutosizer(self.idf).to_sizing_idf()
@@ -8020,9 +7983,8 @@ class EnergyPlusRotation:
 
     def _apply_zone(self) -> None:
         # E+ 26.2: https://github.com/NREL/EnergyPlus/blob/v26.2.0/src/EnergyPlus/ZoneEquipmentManager.cc
-        # SequentialLoad updates the actual
-        # remaining output after each terminal. Static sequence is not the
-        # random selection order; EMS allocates the selected subset.
+        # SequentialLoad uses actual residual load in static simulation order.
+        # The daily priority specifies the planned output, not execution order.
         for eq, zone, mode, entries, mandatory, inactive in self._zone_groups():
             if not all(_positive(x[4]) for x in entries):
                 self.skipped.append(('zone', zone, mode, 'nominal sensible capacity unavailable'))
@@ -8033,32 +7995,17 @@ class EnergyPlusRotation:
                 eq[f'Zone Equipment {j} {seqfield}'] = n
             N = len(entries)
             identity = tuple((x[3] for x in entries))
-            # Preserve the same seeded priorities for small groups as the
-            # verified plant/zone controller. Larger groups use a full daily
-            # shuffled permutation; every member can be lead, no N=6 limit.
-            if N <= 6:
-                ranks, daily = self._ranks(identity, zone + mode)
-                daily_rank = [ranks[d] for d in daily]
-            else:
-                daily_rank = []
-                for day in range(1, 367 if calendar.isleap(Setting.DEFAULT_YEAR) else 366):
-                    r = list(sorted(identity))
-                    self._rng(zone + mode, day).shuffle(r)
-                    daily_rank.append(tuple(r))
+            daily_rank = self._daily_ranks(identity)
             p = 'GenZR' + hashlib.sha256((zone + mode).encode()).hexdigest()[:10]
-            desc = sorted(range(N), key=lambda i: (-entries[i][4], identity[i]))
             for j, name in enumerate(identity):
                 rankname = p + 'Rank' + str(j)
                 compact = self._daily_schedule(rankname, [r.index(name) + 1 for r in daily_rank], 'ScheduleTypeLimits:Real')
                 self.idf['Schedule:Compact'].append(compact)
                 self.idf['EnergyManagementSystem:Sensor'].append([p + 'R' + str(j), rankname, 'Schedule Value'])
-            # Shared variables are required because candidate checks are Erl subroutines.
-            for var in [p + 'Q', p + 'Pos', p + 'Slots', p + 'Acc'] + [p + x + str(i) for i in range(N) for x in ('C', 'S')]:
-                self.idf['EnergyManagementSystem:GlobalVariable'].append([var])
             self.idf['EnergyManagementSystem:Sensor'].append([p + 'L', zone, 'Zone Predicted Sensible Load to ' + mode + ' Setpoint Heat Transfer Rate'])
             self.idf['EnergyManagementSystem:Sensor'].append([p + 'T', zone, 'Zone Air Temperature'])
             self.idf['EnergyManagementSystem:Sensor'].append([p + 'SP', zone, 'Zone Thermostat ' + mode + ' Setpoint Temperature'])
-            lines = [f'SET {p}Q = ' + (p + 'L' if mode == 'Heating' else '-' + p + 'L'), f'SET {p}Pick = 0']
+            lines = [f'SET {p}Q = ' + (p + 'L' if mode == 'Heating' else '-' + p + 'L')]
             for i, (seq, j, typ, name, c, category, avail) in enumerate(entries):
                 f = p + 'Frac' + str(i)
                 self.idf['Schedule:Constant'].append([f, 'ScheduleTypeLimits:Fraction', 1])
@@ -8082,52 +8029,26 @@ class EnergyPlusRotation:
                     self.idf[typ][name]['Availability Schedule Name'] = av
                     self.idf['EnergyManagementSystem:Actuator'].append([p + 'Rad' + str(i), av, 'Schedule:Constant', 'Schedule Value'])
                     lines.append(f'SET {p}Rad{i} = 0')
-            # First find the smallest feasible count from available nominal capacities.
-            lines.append(f'IF {p}Q > 1')
-            lines += [f'SET {p}Slots = 0', f'SET {p}Acc = 0']
-            for j in desc:
-                lines += [
-                    f'IF ({p}C{j} > 0) && ({p}Acc < {p}Q)',
-                    f'SET {p}Slots = {p}Slots + 1',
-                    f'SET {p}Acc = {p}Acc + {p}C{j}',
-                    'ENDIF',
-                ]
-            lines += [f'IF {p}Acc >= {p}Q', f'SET {p}Acc = 0', f'SET {p}Pos = 1', f'WHILE ({p}Pos <= {N}) && ({p}Slots > 0)']
-            # Lexicographic feasible subset in seeded priority, checking the
-            # largest remaining capacities rather than enumerating combinations.
+            # Fill nominal capacity in daily order until the predicted load
+            # is covered. No minimum-count or capacity-ranked subset search.
+            lines += [
+                f'IF {p}Q > 1',
+                f'SET {p}Unallocated = {p}Q',
+                f'SET {p}Pos = 1',
+                f'WHILE ({p}Pos <= {N}) && ({p}Unallocated > 0)',
+            ]
             for j in range(N):
-                sub = [
-                    p + 'Candidate' + str(j),
-                    f'IF ({p}R{j} == {p}Pos) && ({p}C{j} > 0) && ({p}Slots > 0)',
-                    f'SET {p}Top = 0',
-                    f'SET {p}Count = 0',
-                ]
-                for k in desc:
-                    if j == k:
-                        continue
-                    sub += [
-                        f'IF ({p}R{k} > {p}Pos) && ({p}C{k} > 0) && ({p}Count < ({p}Slots - 1))',
-                        f'SET {p}Top = {p}Top + {p}C{k}',
-                        f'SET {p}Count = {p}Count + 1',
-                        'ENDIF',
-                    ]
-                sub += [
-                    f'IF ({p}Count >= ({p}Slots - 1)) && (({p}Acc + {p}C{j} + {p}Top) >= {p}Q)',
-                    f'SET {p}S{j} = {p}C{j}',
-                    f'SET {p}Acc = {p}Acc + {p}C{j}',
-                    f'SET {p}Slots = {p}Slots - 1',
-                    'ENDIF',
+                lines += [
+                    f'IF {p}R{j} == {p}Pos',
+                    f'SET {p}S{j} = @Min {p}C{j} {p}Unallocated',
+                    f'SET {p}Unallocated = {p}Unallocated - {p}S{j}',
                     'ENDIF',
                 ]
-                self.idf['EnergyManagementSystem:Subroutine'].append(sub)
-                lines.append(f'RUN {sub[0]}')
-            lines += [f'SET {p}Pos = {p}Pos + 1', 'ENDWHILE', f'IF {p}Slots == 0', f'SET {p}Pick = 1', 'ENDIF', 'ENDIF']
+            lines += [f'SET {p}Pos = {p}Pos + 1', 'ENDWHILE']
             # If the preceding room state is outside the tolerance, release
-            # all available equipment for comfort recovery. This is not an
-            # instantaneous physical-capacity guarantee.
+            # all available equipment for comfort recovery.
             expr = f'{p}SP - {p}T' if mode == 'Heating' else f'{p}T - {p}SP'
-            lines += [f'IF ({expr}) > {self.RECOVERY_TOLERANCE}', f'SET {p}Pick = 0', 'ENDIF']
-            lines += [f'IF {p}Pick == 0']
+            lines += [f'IF ({expr}) > {self.RECOVERY_TOLERANCE}']
             for i in range(N):
                 lines.append(f'SET {p}S{i} = {p}C{i}')
             lines += ['ENDIF']
@@ -8159,7 +8080,7 @@ class EnergyPlusRotation:
             self.idf['EnergyManagementSystem:ProgramCallingManager'].append([
                 p + 'Manager', 'AfterPredictorBeforeHVACManagers', p + 'Control'
             ])
-            self.changes.append(('zone', zone, mode, 'nominal minimum count; sequential residual; comfort recovery'))
+            self.changes.append(('zone', zone, mode, 'daily sequential priority; actual residual; comfort recovery'))
 
 
 # ---------------------------------------------------------------------------- #
