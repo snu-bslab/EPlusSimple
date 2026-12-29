@@ -2743,14 +2743,8 @@ class SourceGroup:
             branches[0]["Component 2 Inlet Node Name"] = inlet
             branches[0]["Component 2 Outlet Node Name"] = collector.idf_get_outletnodename(self, 0)
 
-        ice_components = []
         if ice_storage:
             previous_node = f"{pump_name} Water OutletNode"
-            cooling_capacity = max(
-                sum(storage.capacity for storage in self.storages) * 1000 / 10,
-                sum(system.capacity for system in self.systems if system.capacity is not None),
-            )
-            storage_flow_rate = cooling_capacity / (1040 * 3600 * 4)
             for index, storage in enumerate(self.storages):
                 name = storage.idf_get_objname(self, index)
                 outlet_node = storage.idf_get_outletnodename(self, index)
@@ -2759,7 +2753,6 @@ class SourceGroup:
                 branches[0][f"Component {index+2} Name"] = name
                 branches[0][f"Component {index+2} Inlet Node Name"] = previous_node
                 branches[0][f"Component {index+2} Outlet Node Name"] = outlet_node
-                ice_components.append((storage.idf_objtypename, name, previous_node, outlet_node, storage_flow_rate, "Dual"))
                 previous_node = outlet_node
 
         main_branch_names = []
@@ -2898,14 +2891,10 @@ class SourceGroup:
             connectors[3][f"Outlet Branch {index+2} Name"] = f"{name} Charging Branch"
             connectors[4][f"Inlet Branch {index+2} Name"] = f"{name} Charging Branch"
 
-        if ice_storage or (storage_supply and not self.systems):
+        if storage_supply and not self.systems:
             operation_type = "PlantEquipmentOperation:ComponentSetpoint"
             operation = IdfObject(operation_type, {"Name": f"{self.idf_loopname} Operation"}, ignore_default=True)
-            operation_components = ice_components + [
-                (system.idf_get_objtypename(self), system.idf_get_objname(self, index),
-                 system.idf_get_inletnodename(self, index), system.idf_get_outletnodename(self, index), "autosize", "Cooling")
-                for index, system in enumerate(self.systems)
-            ] + [
+            operation_components = [
                 (objtype, name, inlet_node, outlet_node, "autosize", "Cooling")
                 for objtype, name, inlet_node, outlet_node in storage_supply
             ]
@@ -2976,6 +2965,22 @@ class SourceGroup:
         ]
         
         if ice_storage:
+            # Ice stays upstream in series. Its physical charge/discharge
+            # setpoint remains separate from the parallel chiller load scheme.
+            for index, storage in enumerate(self.storages):
+                loop_controls.append(IdfObject("SetpointManager:Scheduled", {
+                    "Name": f"{storage.idf_get_objname(self, index)} StorageSetpointManager",
+                    "Control Variable": "Temperature",
+                    "Schedule Name": f"{self.idf_loopname} StorageSetpointTemperature",
+                    "Setpoint Node or NodeList Name": storage.idf_get_outletnodename(self, index),
+                }, ignore_default=True))
+            for index, system in enumerate(self.systems):
+                loop_controls.append(IdfObject("SetpointManager:Scheduled", {
+                    "Name": f"{system.idf_get_objname(self, index)} StorageSetpointManager",
+                    "Control Variable": "Temperature",
+                    "Schedule Name": f"{self.idf_loopname} SetpointTemperature",
+                    "Setpoint Node or NodeList Name": system.idf_get_outletnodename(self, index),
+                }, ignore_default=True))
             loop_controls += [
                 IdfObject("Schedule:Compact", [
                     f"{self.idf_loopname} SetpointTemperature", None,
@@ -3265,6 +3270,16 @@ class ChilledWaterSourceGroup(SourceGroup):
             if not isinstance(storage, IceStorage):
                 continue
             name = f"{prefix}_Tank{index+1}"
+            run = f"{prefix}_Run{index+1}"
+            # EP 26.2 SimpleIceStorageData::simulate computes actual tank
+            # heat transfer from inlet temperature, flow and outlet setpoint.
+            # The plant component actuator supplies only its run permission.
+            # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/IceThermalStorage.cc
+            objects.append(IdfObject("EnergyManagementSystem:Actuator", [
+                run, storage.idf_get_objname(self, index),
+                "Plant Component ThermalStorage:Ice:Simple", "On/Off Supervisory",
+            ]))
+            lines.append(f"SET {run} = 1")
             objects.append(IdfObject("EnergyManagementSystem:Sensor", [
                 name, storage.idf_get_objname(self, index), "Ice Thermal Storage End Fraction",
             ]))
