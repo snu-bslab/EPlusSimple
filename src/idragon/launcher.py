@@ -7,6 +7,7 @@
 from __future__ import annotations
 import os
 import re
+import sys
 import csv
 import math
 import shutil
@@ -14,10 +15,12 @@ import tempfile
 import subprocess
 from io       import StringIO
 from copy     import deepcopy
+from time     import perf_counter
 from datetime import datetime
 from pathlib  import Path
 from concurrent.futures import ThreadPoolExecutor
-from time import perf_counter
+from threading  import Lock
+from contextlib import nullcontext
 
 # third-party modules
 import pandas as pd
@@ -672,7 +675,10 @@ def run_parallel_periods(
             run_dir = os.path.join(directory, "output")
             os.makedirs(run_dir)
             try:
-                status, files = _launch_energyplus(source, weather, ep_dir, run_dir, verbose=False)
+                status, files = _launch_energyplus(
+                    source, weather, ep_dir, run_dir, verbose=False,
+                    progress=progress, progress_lock=progress_lock,
+                )
                 # Preserve diagnostics even if a fatal run lacks the elapsed-time
                 # line required by the legacy parse_err function.
                 diagnostics = []
@@ -720,16 +726,19 @@ def run_parallel_periods(
         return months, result
 
     workers = min(n, os.cpu_count() or n)
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        completed = executor.map(run_period, groups)
-        if verbose:
-            completed = tqdm(completed, total=n, ncols=100, desc="Running RunPeriods")
-        segments = list(completed)
+    year = int(idf["RunPeriod"][0]["Begin Year"])
+    total = (datetime(year, 12, 31) - datetime(year, 1, 1)).days + 1
+    progress_lock = Lock()
+    with (tqdm(total=total, ncols=100, desc="EP running...") if verbose else nullcontext()) as progress:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            segments = list(executor.map(run_period, groups))
 
     result = EnergyPlusResult.merge_segments(
         segments, elapsed=perf_counter()-started, monthly_reports=monthly_reports,
     )
     result.time = perf_counter()-started
+    if verbose and result.tbl is not None:
+        print("EnergyPlus Completed Successfully.", file=sys.stderr, flush=True)
     return result
 
 def _expand_idf(
@@ -775,28 +784,44 @@ def _verbose_idf_stdout(
     proc      :subprocess.Popen,
     start_date:datetime,
     end_date  :datetime,
+    *,
+    progress=None,
+    progress_lock=None,
     ) -> None:
-       
-    pbar = tqdm(total=(end_date - start_date).days+1, ncols=100, desc="EP running...")
+
+    total = (end_date - start_date).days + 1
+    own_bar = progress is None
+    if own_bar:
+        progress = tqdm(total=total, ncols=100, desc="EP running...")
+
+    lock = progress_lock or nullcontext()
+    completed = 0
     simulating = False
     for line in proc.stdout:
-        
         if line.startswith("Starting Simulation"):
-            simulating=True
-            current_date = start_date
-            
-        if not simulating:
+            simulating = True
+
+        if not simulating and own_bar:
             print(f"\r{line.strip():<80}", end="", flush=True)
-        
+
         if line.startswith("Continuing Simulation"):
-            datetime_str = re.sub(r"^(\d{2}/\d{2})$",rf"\1/{Setting.DEFAULT_YEAR}",re.search(r"(?<=at )\d{2}/\d{2}(/\d{4})?(?= for)", line).group(0))
-            updated_date = datetime.strptime(datetime_str, r"%m/%d/%Y")
-            pbar.update((updated_date-current_date).days)
-            current_date = deepcopy(updated_date)
-    
-        if line.startswith("EnergyPlus Run Time"):
-            pbar.update(pbar.total - pbar.n)
-            pbar.close()
+            match = re.search(r"(?<=at )\d{2}/\d{2}(/\d{4})?(?= for)", line)
+            if match is not None:
+                date = match.group(0)
+                if len(date) == 5:
+                    date += f"/{start_date.year}"
+                day = (datetime.strptime(date, r"%m/%d/%Y") - start_date).days
+                day = min(total, max(completed, day))
+                with lock:
+                    progress.update(day - completed)
+                completed = day
+
+    if proc.wait() == 0:
+        with lock:
+            progress.update(total - completed)
+
+    if own_bar:
+        progress.close()
     return
     
 def _launch_energyplus(
@@ -806,6 +831,8 @@ def _launch_energyplus(
     run_dir:str,
     *,
     verbose:bool=True,
+    progress=None,
+    progress_lock=None,
     ) -> tuple[int, list[str]]:
     
     expanded_idfpath = _expand_idf(idfpath, ep_dir)
@@ -819,10 +846,13 @@ def _launch_energyplus(
         expanded_idfpath      ,
     ]
     
-    if verbose:
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, encoding="UTF-8", errors="replace",text=True, cwd=run_dir) as proc:
+    if verbose or progress is not None:
+        with subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=None if verbose else subprocess.STDOUT,
+            encoding="UTF-8", errors="replace", text=True, cwd=run_dir,
+        ) as proc:
             start_date, end_date = _parse_runperiod_from_idf(idfpath)
-            _verbose_idf_stdout(proc, start_date, end_date)
+            _verbose_idf_stdout(proc, start_date, end_date, progress=progress, progress_lock=progress_lock)
             status = proc.wait()
     
     else:
