@@ -335,21 +335,42 @@ class GreenRetrofitModel:
         
     @property
     def enduse_areas(self) -> dict[str, float]:
-        return {
-            "total"      : self.area,
-            "heating"    : self.heating_area,
-            "cooling"    : self.cooling_area,
-            "hotwater"   : self.hotwater_area,
-            "lighting"   : self.lighting_area,
-            "equipment"  : sum(zone.get_area(self) for zone in self.zone if (zone.profile.equipment or 0) > 0),
-            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
-            "circulation": sum(
-                zone.get_area(self) for zone in self.zone
+        zones = self.zone
+        areas = {zone: zone.get_area(self) for zone in zones}
+
+        zones_by_use = {
+            "heating": [zone for zone in zones if zone.is_heatable],
+            "cooling": [zone for zone in zones if zone.is_coolable],
+            "hotwater": [zone for zone in zones if (zone.profile.domestic_hotwater or 0) > 0],
+            "lighting": [zone for zone in zones if zone.get_lighting_density(self) > 0],
+            "equipment": [zone for zone in zones if (zone.profile.equipment or 0) > 0],
+            "circulation": [
+                zone for zone in zones
                 if zone.ventilation_systems
                 or any(isinstance(system, AirHandlingUnit) for system in zone.supply_systems)
-            ),
-            "generation" : self.generation_area or self.area,
+            ],
         }
+        zones_by_use["generation"] = (
+            zones_by_use["heating"] + zones_by_use["cooling"]
+            + zones_by_use["hotwater"] + zones_by_use["lighting"]
+        )
+
+        result = {"total": sum(areas.values())}
+        for use, assigned in zones_by_use.items():
+            connected = self._get_open_connected_zones(assigned)
+            for zone in assigned:
+                if areas[zone] == 0 and not any(
+                    areas[adjacent] > 0
+                    for adjacent in self._get_open_connected_zones([zone])
+                ):
+                    raise ValueError(
+                        f"Zone {zone.ID} has no physical floor area for {use} "
+                        "in its open-connected space."
+                    )
+            result[use] = sum(areas[zone] for zone in zones if zone in connected)
+
+        result["generation"] = result["generation"] or result["total"]
+        return result
     
     @property
     def exteriorwalls(self) -> list[Surface]:
@@ -519,7 +540,7 @@ class GreenRetrofitModel:
         for zone in self.zone:
             zone_area = zone.get_area(self)
             areasum += zone_area
-            lightdensity_areasum += zone.get_lighting_density(self) * zone_area
+            lightdensity_areasum += zone.get_lighting_density(self) * zone.get_area(self, include_open=True)
         
         if areasum > 0:
             return lightdensity_areasum / areasum
@@ -1210,49 +1231,7 @@ class GreenRetrofitResult:
     
     @property
     def enduse_areas(self) -> dict[str, float]:
-
-        # A connected open space is a single space for area reporting only.
-        # Count physical floors; do not alter the model or equipment assignment.
-        zones = self.model.zone
-        areas = {zone: zone.get_area(self.model) for zone in zones}
-
-        zones_by_use = {
-            "heating"    : [zone for zone in zones if zone.is_heatable],
-            "cooling"    : [zone for zone in zones if zone.is_coolable],
-            "hotwater"   : [zone for zone in zones if (zone.profile.domestic_hotwater or 0) > 0],
-            "lighting"   : [zone for zone in zones if zone.get_lighting_density(self.model) > 0],
-            "equipment"  : [zone for zone in zones if (zone.profile.equipment or 0) > 0],
-            # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119.
-            "circulation": [
-                zone for zone in zones
-                if zone.ventilation_systems
-                or any(isinstance(system, AirHandlingUnit) for system in zone.supply_systems)
-            ],
-        }
-        zones_by_use["generation"] = (
-            zones_by_use["heating"] + zones_by_use["cooling"]
-            + zones_by_use["hotwater"] + zones_by_use["lighting"]
-        )
-
-        result = {"total": sum(areas.values())}
-        for use, assigned in zones_by_use.items():
-            connected = self.model._get_open_connected_zones(assigned)
-
-            # A zero-area component cannot be normalized using a different space.
-            for zone in assigned:
-                if areas[zone] == 0 and not any(
-                    areas[adjacent] > 0
-                    for adjacent in self.model._get_open_connected_zones([zone])
-                ):
-                    raise ValueError(
-                        f"Zone {zone.ID} has no physical floor area for {use} "
-                        "in its open-connected space."
-                    )
-
-            result[use] = sum(areas[zone] for zone in zones if zone in connected)
-
-        result["generation"] = result["generation"] or result["total"]
-        return result
+        return self.model.enduse_areas
     
     def _has_hotwater_load(self, result:idragon.EnergyPlusResult) -> bool:
         # A completely inactive calendar also omits the fixtures and their meters.
