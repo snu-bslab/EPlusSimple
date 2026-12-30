@@ -4,7 +4,7 @@
 # ------------------------------------------------------------------------ #
 
 # built-in modules
-import pandas as pd
+from __future__ import annotations
 import os
 import re
 import sys
@@ -23,12 +23,12 @@ from typing   import (
 )
 
 # third-party modules
-import pandas as pd
 
 # local modules
 from .constants import Unit
 if TYPE_CHECKING:
     from .core.construction import SurfaceConstruction  
+    import pandas as pd
     
 # ---------------------------------------------------------------------------- #
 #                                SIMULATION META                               #

@@ -723,14 +723,14 @@ function Remove-EnergyPlusPruneEntry {
 
     if ($hasWildcard) {
         $globPath = Join-Path $TargetEnergyPlusDir $Pattern
-        $matches = @(Get-ChildItem -Path $globPath -Force -ErrorAction SilentlyContinue)
+        $matchedItems = @(Get-ChildItem -Path $globPath -Force -ErrorAction SilentlyContinue)
 
-        if ($matches.Count -eq 0) {
+        if ($matchedItems.Count -eq 0) {
             Write-Log "EnergyPlus prune pattern not found, skipped: $Pattern"
             return
         }
 
-        foreach ($match in $matches) {
+        foreach ($match in $matchedItems) {
             if (-not (Test-PathUnderDirectory -Parent $TargetEnergyPlusDir -Child $match.FullName)) {
                 throw "Refusing to prune outside EnergyPlus directory: $($match.FullName)"
             }

@@ -28,13 +28,10 @@ from .core import (
 from .utils import (
     excel2grjson,
 )
-from .debug import (
-    debug_excel,
-    report_result,
-    ReportCode,
-    report_to_records,
-    merge_report_codes,
-)
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .debug import ReportCode
 
 # ---------------------------------------------------------------------------- #
 #                                MAIN FUNCTIONS                                #

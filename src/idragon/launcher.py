@@ -492,6 +492,7 @@ def run(
     output_dir =None,
     delete     =True,
     n:int      =1,
+    as_dataframe:bool=True
     ) -> EnergyPlusResult|list[EnergyPlusResult]:
     
     _check_parallel_options(n, output_dir, delete)
@@ -511,12 +512,12 @@ def run(
         )
     
     if len(idfpath) == 1:
-        return run_single(idfpath[0], weather[0], verbose=verbose, ep_dir=ep_dir, output_dir=output_dir, delete=delete, n=n)
+        return run_single(idfpath[0], weather[0], verbose=verbose, ep_dir=ep_dir, output_dir=output_dir, delete=delete, n=n, as_dataframe=as_dataframe)
     
     else:
         multirun_iterator = tqdm(zip(idfpath, weather), ncols=100, desc="Running IDF files")
         return [
-            run_single(idfpath_single, weather_single, verbose=False, ep_dir=ep_dir, delete=delete, n=n)
+            run_single(idfpath_single, weather_single, verbose=False, ep_dir=ep_dir, delete=delete, n=n, as_dataframe=as_dataframe)
             for idfpath_single, weather_single in multirun_iterator
             ]
 

@@ -25,6 +25,8 @@ from typing import (
     Generator,
     Callable ,
     overload ,
+    TYPE_CHECKING,
+    ContextManager,
 )
 from collections import (
     defaultdict,
@@ -49,6 +51,9 @@ from .launcher import (
     run,
     run_parallel_periods,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # ---------------------------------------------------------------------------- #
 #                                  EXCEPTIONS                                  #
@@ -2039,7 +2044,7 @@ class IdfObjectList(UserList):
         import pandas as pd
         return pd.DataFrame([idf_object.data for idf_object in self])
         
-    def as_dataframe(self) -> IdfObjectLinkedDataFrame:
+    def as_dataframe(self) -> ContextManager[pd.DataFrame]:
         """ construct a context manager with field values
         * refers to the docstring of 'IdfObjectLinkedDataFrame'
         

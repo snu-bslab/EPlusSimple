@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import csv
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 # third-party modules
 
@@ -24,6 +25,9 @@ from idragon.dragon import (
     Schedule    ,
     ScheduleType,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # ---------------------------------------------------------------------------- #
 #                                    PROFILE                                   #
