@@ -3480,6 +3480,71 @@ class RefrigerantSourceGroup(SourceGroup):
         cop = sum(weight * rated_cop for weight, rated_cop in zip(weights, cops)) / sum(weights)
     
         return capacity, cop
+
+    @staticmethod
+    def add_operating_limit_controls(idf:IDF) -> None:
+        # EP 26.2 HVACVariableRefrigerantFlow.cc: mode selection can use
+        # remaining zone load after preceding ventilation equipment.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc#L10609-L10616
+        # Preserve the outdoor unit's existing operating limits, while
+        # preventing the unavailable coil from requesting that mode.
+        objects = []
+        gates = {}
+        program = ["EPS_VRF_GATE_CONTROL"]
+        for source in idf["AirConditioner:VariableRefrigerantFlow"]:
+            if source["Condenser Type"] != "AirCooled":
+                continue
+            terminal_list = idf["ZoneTerminalUnitList"][lambda obj: obj["Zone Terminal Unit List Name"] == source["Zone Terminal Unit List Name"]][0]
+            for field, name in terminal_list.items():
+                if not field.startswith("Zone Terminal Unit Name ") or not name:
+                    continue
+                terminal = idf["ZoneHVAC:TerminalUnit:VariableRefrigerantFlow"][lambda obj: obj["Zone Terminal Unit Name"] == name][0]
+                for mode, schedule_field in (
+                    ("Cooling", "Availability Schedule Name"),
+                    ("Heating", "Availability Schedule"),
+                ):
+                    coil_name = terminal[f"{mode} Coil Object Name"]
+                    if not coil_name:
+                        continue
+                    coil = idf[terminal[f"{mode} Coil Object Type"]][coil_name]
+                    schedule = coil[schedule_field] or "ALLON"
+                    if schedule == "ALLOFF":
+                        continue
+                    low = source[f"Minimum Condenser Inlet Node Temperature in {mode} Mode"]
+                    high = source[f"Maximum Condenser Inlet Node Temperature in {mode} Mode"]
+                    key = (schedule, low, high)
+                    if key not in gates:
+                        gate = f"EPS_VRF_GATE_{len(gates)+1}"
+                        gates[key] = gate
+                        objects.extend([
+                            IdfObject("Schedule:Constant", [gate, None, 1]),
+                            IdfObject("EnergyManagementSystem:Sensor", [
+                                f"{gate}_ORIG", schedule, "Schedule Value",
+                            ]),
+                            IdfObject("EnergyManagementSystem:Actuator", [
+                                f"{gate}_ACT", gate, "Schedule:Constant", "Schedule Value",
+                            ]),
+                        ])
+                        program.extend([
+                            f"SET {gate}_ACT = {gate}_ORIG",
+                            f"IF EPS_VRF_GATE_OAT < {low} || EPS_VRF_GATE_OAT > {high}",
+                            f"SET {gate}_ACT = 0",
+                            "ENDIF",
+                        ])
+                    coil[schedule_field] = gates[key]
+
+        if gates:
+            idf.append(
+                IdfObject("EnergyManagementSystem:Sensor", [
+                    "EPS_VRF_GATE_OAT", "Environment", "Site Outdoor Air Drybulb Temperature",
+                ]),
+                *objects,
+                IdfObject("EnergyManagementSystem:Program", program),
+                IdfObject("EnergyManagementSystem:ProgramCallingManager", [
+                    "EPS_VRF_GATE_MANAGER", "BeginZoneTimestepBeforeInitHeatBalance",
+                    "EPS_VRF_GATE_CONTROL",
+                ]),
+            )
     
     def to_idf_object(self) -> list[IdfObject]:
 

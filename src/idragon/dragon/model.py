@@ -35,6 +35,7 @@ from .shape import (
 from .hvac import (   
     ChilledWaterSourceGroup,
     HotWaterSourceGroup,
+    RefrigerantSourceGroup,
     WaterSourceHeatPump,
     GroundSourceHeatPump,
     DomesticHotWater  ,
@@ -963,7 +964,8 @@ class EnergyModel:
             # This must run after supply systems and zones have been added to the IDF
             for zone in self.conditioned_zones:
                 EnergyModel.add_supply_system(idf, zone, zone.supply) 
-        
+            RefrigerantSourceGroup.add_operating_limit_controls(idf)
+            
         elif mode == "demand":
             demand_names = [
                 EnergyModel.add_demand_system(idf, zone)
