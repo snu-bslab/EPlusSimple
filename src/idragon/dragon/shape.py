@@ -695,6 +695,13 @@ class Zone:
         return sum(surface.area for surface in self.floor_surface)
     
     @property
+    def design_infiltration_flow(self) -> float:
+        # Nominal zone volume (floor area x height); ACH is constant in EPS.
+        elevations = [vertex.z for surface in self.surface for vertex in surface.vertex]
+        height = max(elevations, default=0) - min(elevations, default=0)
+        return self.infiltration * self.floor_area * height / 3600
+    
+    @property
     def design_ventilation_flow(self) -> float:
         """Design outdoor airflow based on the maximum occupant count [m3/s]."""
 
@@ -730,7 +737,7 @@ class Zone:
     def uses_energy_recovery_ventilator(self) -> bool:
         return (
             self.ventilation is not None
-            and self.design_ventilation_flow > 0
+            and self.ventilation.idf_get_airflow_rate(self) > 0
             and not (self.is_conditioned and self.supply.has_air_handling_unit)
         )
 
@@ -816,13 +823,13 @@ class Zone:
         include_hvac:bool=True,
         ) -> list[IdfObject]:
 
-        # Demand keeps basic outdoor air, independent of HVAC heat recovery.
-        # An active AHU supplies all necessary outdoor air in use mode.
+        # Demand: required outdoor air minus nominal infiltration, without heat recovery.
+        # AHU outdoor-air supply remains unchanged in use mode.
         if include_hvac and self.is_conditioned and self.supply.has_air_handling_unit:
             return []
 
         occupant = self.profile.occupant
-        if not isinstance(occupant, Schedule) or occupant.max == 0:
+        if not isinstance(occupant, Schedule) or self.design_ventilation_flow <= 0:
             return []
 
         # EnergyPlus 26.2 I/O Reference, ZoneVentilation:DesignFlowRate:
@@ -830,12 +837,14 @@ class Zone:
         # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-airflow.html
         # Normalize by the annual maximum, as in SupplyGroup.idf_get_ventilation_schedules().
         outdoor_air_fraction = (occupant / occupant.max).astype(ScheduleType.FRACTION)
+        outdoor_air_fraction = (outdoor_air_fraction.astype(ScheduleType.REAL) - self.design_infiltration_flow / self.design_ventilation_flow).clip(0, 1)
         if include_hvac and self.uses_energy_recovery_ventilator:
             erv_fraction = self.ventilation.idf_get_airflow_rate(self) / self.design_ventilation_flow
-            erv_availability = (occupant > 0).astype(ScheduleType.FRACTION)
+            erv_availability = self.ventilation.idf_get_availability(self).astype(ScheduleType.REAL)
             outdoor_air_fraction = (outdoor_air_fraction - erv_availability * erv_fraction).clip(0, 1)
             if outdoor_air_fraction.max <= 0:
                 return []
+        outdoor_air_fraction = outdoor_air_fraction.astype(ScheduleType.FRACTION)
         outdoor_air_fraction.name = f"ZoneVent_for_{self.name}_OutdoorAirFraction"
 
         BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3

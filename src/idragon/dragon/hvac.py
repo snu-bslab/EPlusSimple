@@ -6251,14 +6251,20 @@ class EnergyRecoveryVentilator:
         return sensible, min(1.0, max(0.0, latent))
 
     def idf_get_airflow_rate(self, zone:Zone) -> float:
-        required = zone.design_ventilation_flow
+        required = max(0, zone.design_ventilation_flow - zone.design_infiltration_flow)
         return required if self.airflow_rate is None else min(required, self.airflow_rate)
+
+    def idf_get_availability(self, zone:Zone) -> Schedule:
+        required = zone.design_ventilation_flow
+        flow = self.idf_get_airflow_rate(zone)
+        occupant = zone.profile.occupant
+        return occupant / occupant.max >= min(1, (flow + zone.design_infiltration_flow) / required)
 
     def to_idf_object(self, zone:Zone) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
 
         name = self.idf_get_objname(zone)
         flow = self.idf_get_airflow_rate(zone)
-        availability = zone.profile.occupant > 0
+        availability = self.idf_get_availability(zone)
         availability.name = f"{name} Availability"
 
         heating_sensible, heating_latent = self.get_effectiveness(self.heating_efficiency, heating=True)
