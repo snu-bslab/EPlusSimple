@@ -2641,16 +2641,17 @@ class IDF(StaticIndexedDict):
         ep_dir :str =None,
         verbose:bool=True,
         n      :int=1,
+        as_dataframe:bool=True,
         ) -> EnergyPlusResult:
 
         if n != 1:
-            return run_parallel_periods(self, weather, ep_dir=ep_dir, n=n, verbose=verbose)
+            return run_parallel_periods(self, weather, ep_dir=ep_dir, n=n, verbose=verbose, as_dataframe=as_dataframe)
 
         temp_dir = tempfile.mkdtemp(prefix=PackageInfo.NAME)
         temp_filepath = os.path.join(temp_dir, self.default_filename)
         self.write(temp_filepath)
         
-        result = run(temp_filepath, weather, ep_dir=ep_dir, verbose=verbose, delete=True, n=n)
+        result = run(temp_filepath, weather, ep_dir=ep_dir, verbose=verbose, delete=True, n=n, as_dataframe=as_dataframe)
         shutil.rmtree(temp_dir)
         
         return result

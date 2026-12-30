@@ -1134,6 +1134,7 @@ class EnergyModel:
         ep_dir: str | None = None,
         verbose: bool = True,
         n: int = 1,
+        as_dataframe:bool=True,
     ) -> EnergyPlusResult:
         
         return self.to_idf(
@@ -1143,4 +1144,5 @@ class EnergyModel:
             ep_dir=ep_dir,
             verbose=verbose,
             n=n,
+            as_dataframe=as_dataframe,
         )

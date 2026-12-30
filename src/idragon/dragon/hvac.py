@@ -7686,11 +7686,11 @@ class EnergyPlusAutosizer:
 
         def valid(result):
             return result.sizing is not None and result.err is not None and (
-                result.err.empty or not (result.err['type'] == 'Severe').any()
+                not any(row['type'] in ('Severe', 'Fatal') for row in result.err)
             )
 
         sizing_idf = self.to_sizing_idf()
-        first = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False)
+        first = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False, as_dataframe=False)
         if not valid(first):
             warnings.warn('Autosize capacity sharing skipped: sizing failed or incomplete.')
             self.skipped.append(('all','all','initial sizing failed or incomplete'))
@@ -7705,7 +7705,7 @@ class EnergyPlusAutosizer:
         plant_data = first.sizing
         if resized.changes:
             # The plant design flow depends on the newly allocated terminal loads.
-            second = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False)
+            second = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False, as_dataframe=False)
             if valid(second):
                 plant_data = second.sizing
             else:
@@ -8052,8 +8052,8 @@ class EnergyPlusRotation:
         unresolved |= any(not _positive(m[4]) for _,_,_,members,_,_ in zone_groups for m in members)
         if self.sizing is None and unresolved:
             sizing_idf = EnergyPlusAutosizer(self.idf).to_sizing_idf()
-            result = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False)
-            if result.sizing is not None and result.err is not None and (result.err.empty or not (result.err['type']=='Severe').any()):
+            result = sizing_idf.run(weather, ep_dir=ep_dir, verbose=False, as_dataframe=False)
+            if result.sizing is not None and result.err is not None and not any(row['type'] in ('Severe', 'Fatal') for row in result.err):
                 self.sizing = result.sizing
             else:
                 warnings.warn('Rotation sizing unavailable; unresolved groups retain their existing control.')

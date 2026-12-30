@@ -108,11 +108,11 @@ class InvalidAddressError(Exception):
 
 class EnergyPlusError(Exception):
     
-    def __init__(self, err:pd.DataFrame):
+    def __init__(self, err:list[dict]):
         
         if err is not None:
             err_message = "===EnergyPlusError===\n" +\
-                "\n".join(err.query("type=='Severe' | type=='Fatal'")["title"].values)
+                "\n".join((row["title"] for row in err if row["type"] in ("Severe", "Fatal")))
         else:
             err_message = "EP ERROR파일조차 생성되지 않음."
                       
@@ -1148,7 +1148,7 @@ class GreenRetrofitModel:
             times["demand_conversion"] = perf_counter() - t
             if n == 1:
                 t = perf_counter()
-                result_demand = idf_demand.run(epw_path, n=1)
+                result_demand = idf_demand.run(epw_path, n=1, as_dataframe=False)
                 times["demand_run"] = perf_counter() - t
                 tqdm.write("[Demand] Completed", file=sys.stderr)
                 tqdm.write("[Sizing] Started", file=sys.stderr)
@@ -1159,7 +1159,7 @@ class GreenRetrofitModel:
             else:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     t = perf_counter()
-                    demand = executor.submit(idf_demand.run, epw_path, n=n-1)
+                    demand = executor.submit(idf_demand.run, epw_path, n=n-1, as_dataframe=False)
                     demand.add_done_callback(partial(record_elapsed, times, "demand_run", t))
                     demand.add_done_callback(lambda future: tqdm.write(
                         "[Demand] Failed" if future.cancelled() or future.exception() is not None
@@ -1181,7 +1181,7 @@ class GreenRetrofitModel:
 
         tqdm.write("[Use] Started", file=sys.stderr)
         t = perf_counter()
-        result_use = idf_use.run(epw_path, n=n)
+        result_use = idf_use.run(epw_path, n=n, as_dataframe=False)
         times["use_run"] = perf_counter() - t
         tqdm.write("[Use] Completed", file=sys.stderr)
         times["total"] = perf_counter() - start
@@ -1219,8 +1219,8 @@ class GreenRetrofitResult:
         ) -> None:
 
         self.model  = model
-        self.result_demand = result_demand
-        self.result_use    = result_use
+        self.result_demand = self._native_result(result_demand)
+        self.result_use    = self._native_result(result_use)
         self.meta = {"version": PackageInfo.VERSION, **(meta or {})}
 
         if result_demand is not None and result_demand.tbl is None:
@@ -1228,6 +1228,34 @@ class GreenRetrofitResult:
         if result_use.tbl is None:
             raise EnergyPlusError(self.result_use.err)        
     
+    @staticmethod
+    def _native_result(result):
+        if result is None or not result.as_dataframe:
+            return result
+        result = deepcopy(result)
+        result.to_native()
+        return result
+
+    @staticmethod
+    def _sum_monthly(*series):
+        return [sum(values) for values in zip(*series)] if series else [0.0]*12
+
+    @staticmethod
+    def _round_monthly(values, digits):
+        # Preserve the original DataFrame.round vector rounding (scale, round, unscale).
+        scale = 10**digits
+        return [round(value*scale)/scale for value in values]
+
+    @staticmethod
+    def _fraction(numerator, denominator):
+        return [min(1.0, max(0.0, n/d)) if d > 0 else 0.0 for n, d in zip(numerator, denominator)]
+
+    def _sum_report(self, report, prefixes):
+        if report not in self.result_use.tbl:
+            return [0.0]*12
+        columns = {col: col for col in self.result_use.tbl[report]["columns"] if col.startswith(tuple(prefixes))}
+        return self._sum_monthly(*self.result_use.get_monthly_table(report, columns).values())
+
     @property
     def area(self) -> float:
         return self.model.area
@@ -1250,17 +1278,17 @@ class GreenRetrofitResult:
         
         """Monthly fixture demand [kWh], or delivered heat for a use-only run."""
         if self.result_demand is None:
-            return self.get_hotwater_use()["load"].tolist()
+            return self.get_hotwater_use()["load"]
         if not self._has_hotwater_load(self.result_demand):
             return [0.0] * 12
         return self.result_demand.get_monthly_table(
             "EPS_DHW_MONTHLY",
             {"load": "EPS_DHW_LOAD [kWh]"},
-        )["load"].tolist()
+        )["load"]
         
-    def get_hotwater_use(self) -> pd.DataFrame:
+    def get_hotwater_use(self) -> dict[str, list[float]]:
         """Monthly heat delivered and plant inputs attributable to DHW [kWh]."""
-        usage = pd.DataFrame(0.0, index=range(1, 13), columns=["load", *Fuel.__members__])
+        usage = {name: [0.0]*12 for name in ("load", *Fuel.__members__)}
         if not self.model.hotwater or not self._has_hotwater_load(self.result_use):
             return usage
         heating_loops = {
@@ -1288,16 +1316,13 @@ class GreenRetrofitResult:
                     columns[Fuel.ELECTRICITY.name] = f"{prefix}_ELECTRICITY [kWh]"
                     
             table = self.result_use.get_monthly_table(f"{prefix}_MONTHLY", columns)
-            usage["load"] += table["load"]
+            usage["load"] = self._sum_monthly(usage["load"], table["load"])
             
             # EPlusSimple allocation: a shared loop serves DHW and space heating.
             # Limit the DHW share to the measured input, even with pump heat or carryover.
-            share = 1.0
-            if loop.ID in heating_loops:
-                heat = table["heat"]
-                share = (table["load"] / heat.where(heat > 0)).fillna(0).clip(0, 1)
-            for fuel in table.columns.drop(["load", "heat"]):
-                usage[fuel] += table[fuel] * share
+            share = self._fraction(table["load"], table["heat"]) if loop.ID in heating_loops else [1.0]*12
+            for fuel in table.keys() - {"load", "heat"}:
+                usage[fuel] = [old + value*fraction for old, value, fraction in zip(usage[fuel], table[fuel], share)]
         return usage
     
     def get_solar_thermal_energy(self) -> dict[str, dict[str, list[float]]]:
@@ -1318,8 +1343,8 @@ class GreenRetrofitResult:
                 "available": f"{prefix}_AVAILABLE [kWh]",
                 "used"     : f"{prefix}_USED [kWh]",
             })
-            table["unused"] = (table["available"] - table["used"]).clip(lower=0)
-            energy[loop.ID] = table.round(6).to_dict(orient="list")
+            table["unused"] = [max(0.0, a-u) for a,u in zip(table["available"], table["used"])]
+            energy[loop.ID] = {key: self._round_monthly(values, 6) for key, values in table.items()}
 
         return energy
     
@@ -1338,25 +1363,23 @@ class GreenRetrofitResult:
                 "naturalgas" : "EPS_FUEL_CELL_NATURALGAS [kWh]",
                 "hotwater"   : "EPS_FUEL_CELL_HEAT_RECOVERY [kWh]",
             },
-        ).to_dict(orient="list")
+        )
         
         # Actual preheat in the plant calculation, not theoretical waste heat.
         if "EPS_DHW_RECOVERY_MONTHLY" in self.result_use.tbl:
             energy["hotwater"] = self.result_use.get_monthly_table(
                 "EPS_DHW_RECOVERY_MONTHLY",
                 {"hotwater": "EPS_DHW_RECOVERY_APPLIED [kWh]"},
-            )["hotwater"].tolist()
+            )["hotwater"]
         else:
             energy["hotwater"] = [0.0] * 12
         return energy
 
-    def get_auxiliary_uses(self) -> pd.DataFrame:
+    def get_auxiliary_uses(self) -> dict[str,list[float]]:
         """Fan and pump electricity [kWh], split by the served end use."""
         # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
         # 156–158, 193–194, 223–225, 233–240.
-        uses = pd.DataFrame(0.0, index=range(1, 13), columns=[
-            "heating", "cooling", "hotwater", "circulation",
-        ])
+        uses = {use: [0.0]*12 for use in ("heating", "cooling", "hotwater", "circulation")}
         for report in self.result_use.tbl:
             if report != "EPS_AUXILIARY_MONTHLY" and not re.fullmatch(
                 r"EPS_AUX_(DX|SHARED)_\d+_MONTHLY", report,
@@ -1364,15 +1387,15 @@ class GreenRetrofitResult:
                 continue
             columns = {
                 column.removesuffix(" [kWh]"): column
-                for column in self.result_use.tbl[report].columns
+                for column in self.result_use.tbl[report]["columns"]
                 if column.startswith("EPS_AUX_") and column.endswith(" [kWh]")
             }
             table = self.result_use.get_monthly_table(report, columns)
             if report == "EPS_AUXILIARY_MONTHLY":
-                for use in uses.columns:
+                for use in uses:
                     name = f"EPS_AUX_{use.upper()}"
                     if name in table:
-                        uses[use] += table[name]
+                        uses[use] = self._sum_monthly(uses[use], table[name])
                 continue
 
             # Allocate standby after the system-timestep active split.
@@ -1382,21 +1405,18 @@ class GreenRetrofitResult:
             heating = table[f"{name}_HEATING"]
             remaining = table[f"{name}_{other.upper()}"]
             idle = table[f"{name}_IDLE"]
-            active = heating + remaining
-            annual = active.sum()
-            default = (
-                heating.sum() / annual if annual > 0
-                else float(any(zone.is_heatable for zone in self.model.zone))
-            )
-            ratio = heating.div(active.where(active > 0)).fillna(default)
-            uses["heating"] += heating + idle * ratio
-            uses[other] += remaining + idle * (1 - ratio)
+            active = self._sum_monthly(heating, remaining)
+            annual = sum(active)
+            default = sum(heating)/annual if annual > 0 else float(any(zone.is_heatable for zone in self.model.zone))
+            ratio = [h/a if a > 0 else default for h,a in zip(heating,active)]
+            uses["heating"] = [old+h+i*r for old,h,i,r in zip(uses["heating"],heating,idle,ratio)]
+            uses[other] = [old+o+i*(1-r) for old,o,i,r in zip(uses[other],remaining,idle,ratio)]
 
         return uses    
 
-    def get_crankcase_heating_use(self) -> pd.Series:
+    def get_crankcase_heating_use(self) -> list[float]:
         """VRF crankcase electricity [kWh] to move from native Cooling to Heating."""
-        heating = pd.Series(0.0, index=range(1, 13))
+        heating = [0.0]*12
         for report in self.result_use.tbl:
             if not re.fullmatch(r"EPS_CRANKCASE_\d+_MONTHLY", report):
                 continue
@@ -1408,65 +1428,30 @@ class GreenRetrofitResult:
             # There is no actual mode while idle. Allocate by this unit's
             # monthly delivered heat/cool ratio; annual ratio if month is idle.
             # If never active all year, keep the existing native Cooling label.
-            load = table["LOAD_HEATING"] + table["LOAD_COOLING"]
-            annual = load.sum()
-            default = table["LOAD_HEATING"].sum() / annual if annual > 0 else 0.0
-            ratio = table["LOAD_HEATING"].div(load.where(load > 0)).fillna(default)
-            heating += table["HEATING"] + table["IDLE"] * ratio
+            load = self._sum_monthly(table["LOAD_HEATING"], table["LOAD_COOLING"])
+            annual = sum(load)
+            default = sum(table["LOAD_HEATING"])/annual if annual > 0 else 0.0
+            ratio = [h/l if l > 0 else default for h,l in zip(table["LOAD_HEATING"],load)]
+            heating = [old+h+i*r for old,h,i,r in zip(heating,table["HEATING"],table["IDLE"],ratio)]
 
         return heating
 
-    def to_demands(self) -> pd.DataFrame | None:
-        """Return monthly demand in kWh/m2.
-
-        Return None when demand was not calculated.
-        Keep full precision until serialization or summary.
-        """
+    def to_demands(self) -> dict[str,list[float]]|None:
+        """Monthly demand in kWh/m2; None when demand was not calculated."""
         if self.result_demand is None:
             return None
-
-        # 건물 전체 월별 냉난방 요구량 [kWh].
-        demand = self.result_demand.get_demand_monthly(
-            expected_system_count=len(self.model.conditioned_zones),
-        )
-
-        # 효율을 적용하기 전의 건물 전체 급탕 부하 [kWh].
+        demand = self.result_demand.get_demand_monthly(expected_system_count=len(self.model.conditioned_zones))
         demand["hotwater"] = self.get_domestic_hotwater_energy()
-
-        # 건물 전체 조명 에너지 [kWh].
-        demand["lighting"] = 0.0
-
-        table = self.result_use.tbl.get(
-            "EndUseEnergyConsumptionElectricityMonthly"
-        )
-
-        if table is not None:
-            lighting_columns = [
-                column
-                for column in table.columns
-                if column.startswith(
-                    ("INTERIORLIGHTS", "EXTERIORLIGHTS")
-                )
-            ]
-
-            demand["lighting"] = (
-                table[lighting_columns]
-                .iloc[:12]
-                .apply(pd.to_numeric, errors="raise")
-                .sum(axis=1)
-                .to_numpy(dtype=float)
-            )
-
-        # 모든 용도를 한 번만 면적당 값으로 환산.
+        demand["lighting"] = self._sum_report("EndUseEnergyConsumptionElectricityMonthly", ("INTERIORLIGHTS","EXTERIORLIGHTS"))
         areas = self.enduse_areas
-        for use in demand.columns:
+        for use, values in demand.items():
             area = areas[use]
-            if area == 0 and demand[use].ne(0).any():
+            if area == 0 and any(values):
                 raise ValueError(f"Nonzero {use} demand with zero area.")
-            demand[use] = demand[use] / (area or 1)
+            demand[use] = [v/(area or 1) for v in values]
         return demand
-    
-    def to_site_uses(self) -> pd.DataFrame:
+
+    def to_site_uses(self) -> dict[str,dict[str,list[float]]]:
         
         usecol_map = {
             "heating"    : ["HEATING"],
@@ -1486,317 +1471,209 @@ class GreenRetrofitResult:
             Fuel.BIOMASS        : "Coal"       ,
         }
         
-        df_site = pd.DataFrame(index=[v.name for v in Fuel], columns=list(usecol_map.keys())).map(lambda _: [float(0)]*12)
-        for fuel_type in fuel_name_in_energyplus.keys():
-            
-            # check if the fuel is used
-            table_name = f"EndUseEnergyConsumption{fuel_name_in_energyplus[fuel_type]}Monthly"
-            if table_name not in self.result_use.tbl:
-                continue
-            
-            # extract end-use data
-            df   = self.result_use.tbl[table_name]
-            fuel = fuel_type.name
-            for use in df_site.columns:
-                target_cols = [col for col in df.columns if any(col.startswith(usecol) for usecol in usecol_map[use])]                
-                df_site.loc[fuel,use] = df[target_cols].sum(axis=1).iloc[:12].astype(float).tolist()
-            
-        # KICT/MOLIT (2014), Evaluation Method Standardization, pp.114–119,
-        # 156–158, 193–194, 223–225, 233–240.
-        # Reclassify electricity before applying end-use area normalization.
-        # Custom meters report more digits than the standard monthly table.
+        site = {use: {fuel.name: [0.0]*12 for fuel in Fuel} for use in usecol_map}
+        for fuel_type, ep_name in fuel_name_in_energyplus.items():
+            report = f"EndUseEnergyConsumption{ep_name}Monthly"
+            for use, prefixes in usecol_map.items():
+                site[use][fuel_type.name] = self._sum_report(report, prefixes)
+
+        # Reclassify electricity using actual fan/pump end uses before normalization.
         aux = self.get_auxiliary_uses()
         fuel = Fuel.ELECTRICITY.name
-        native = pd.Series(df_site.loc[fuel, "circulation"], index=aux.index)
-        if (native - aux.sum(axis=1)).abs().max() > 0.03:
+        if any(abs(n-a) > 0.03 for n,a in zip(site["circulation"][fuel], self._sum_monthly(*aux.values()))):
             raise ValueError("Fan/pump electricity balance mismatch; rerun with auxiliary output meters.")
         for use in ("heating", "cooling", "hotwater"):
-            df_site.loc[fuel, use] = (
-                pd.Series(df_site.loc[fuel, use], index=aux.index) + aux[use]
-            ).tolist()
-        df_site.loc[fuel, "circulation"] = aux["circulation"].tolist()
-        
-        # Native VRF crankcase electricity is already part of Cooling.
+            site[use][fuel] = self._sum_monthly(site[use][fuel], aux[use])
+        site["circulation"][fuel] = aux["circulation"]
+
         crankcase = self.get_crankcase_heating_use()
         if not any(zone.is_coolable for zone in self.model.zone):
-            # Standard and custom monthly tables differ in output precision.
-            # In heating-only buildings, remove only the rounding residual.
-            cooling = pd.Series(df_site.loc[fuel, "cooling"], index=crankcase.index)
-            crankcase = crankcase.where((cooling - crankcase).abs() > 0.0051, cooling)
-        df_site.loc[fuel, "heating"] = (
-            pd.Series(df_site.loc[fuel, "heating"], index=crankcase.index) + crankcase
-        ).tolist()
-        df_site.loc[fuel, "cooling"] = (
-            pd.Series(df_site.loc[fuel, "cooling"], index=crankcase.index) - crankcase
-        ).tolist()
+            crankcase = [r if abs(c-r)>0.0051 else c for c,r in zip(site["cooling"][fuel],crankcase)]
+        site["heating"][fuel] = self._sum_monthly(site["heating"][fuel], crankcase)
+        site["cooling"][fuel] = [c-r for c,r in zip(site["cooling"][fuel],crankcase)]
 
-        # district heating and cooling
-        table = self.result_use.tbl.get("EPS_DISTRICT_MONTHLY")
-        if table is not None:
-
+        report = "EPS_DISTRICT_MONTHLY"
+        if report in self.result_use.tbl:
+            columns = self.result_use.tbl[report]["columns"]
             column = "DISTRICTHEATINGWATER:PLANT [kWh]"
-            if column in table.columns:
-                total = table[column].iloc[:12].astype(float)
-                cooling = pd.Series(0.0, index=total.index)
-
-                absorption_table = self.result_use.tbl.get("EPS_ABSORPTION_DISTRICT_MONTHLY")
-                if absorption_table is not None:
-                    cooling = absorption_table["EPS_DISTRICT_ABSORPTION_COOLING [kWh]"].iloc[:12].astype(float)
-
-                df_site.loc[Fuel.DISTRICTHEATING.name, "heating"] = (total - cooling).tolist()
-                df_site.loc[Fuel.DISTRICTHEATING.name, "cooling"] = cooling.tolist()
-
+            if column in columns:
+                total = self.result_use.get_monthly_table(report, {"total":column})["total"]
+                cooling = self._sum_report("EPS_ABSORPTION_DISTRICT_MONTHLY", ("EPS_DISTRICT_ABSORPTION_COOLING [kWh]",))
+                site["heating"][Fuel.DISTRICTHEATING.name] = [t-c for t,c in zip(total,cooling)]
+                site["cooling"][Fuel.DISTRICTHEATING.name] = cooling
             column = "DISTRICTCOOLING:PLANT [kWh]"
-            if column in table.columns:
-                df_site.loc[Fuel.DISTRICTCOOLING.name, "cooling"] = table[column].iloc[:12].astype(float).tolist()
+            if column in columns:
+                site["cooling"][Fuel.DISTRICTCOOLING.name] = self.result_use.get_monthly_table(report, {"cooling":column})["cooling"]
 
-        # EnergyPlus 26.2 (Boilers.cc, PlantLoopHeatPumpEIR.cc): plant fuel is metered under Heating.
-        # EPlusSimple also assigns the district balance after absorption cooling to heating.
-        # Reclassify DHW source energy before rounding; pumps were split above.
+        # Reclassify DHW source energy before rounding.
         hotwater = self.get_hotwater_use()
         fuel_cell_energy = self.get_fuel_cell_energy()
-        load = hotwater["load"]
-        for fuel in df_site.index:
-            heating = pd.Series(df_site.loc[fuel, "heating"], index=load.index)
-            water = pd.Series(df_site.loc[fuel, "hotwater"], index=load.index)
+        for fuel in site["heating"]:
+            heating = site["heating"][fuel]
+            water = site["hotwater"][fuel]
             dhw = hotwater[fuel]
-            # Standard and custom monthly tables differ in output precision.
             if not any(zone.is_heatable for zone in self.model.zone) and self.model.hotwater:
-                dhw = dhw.where((heating - dhw).abs() > 0.0051, heating)
-            df_site.loc[fuel, "heating"] = (heating - dhw).clip(lower=0).tolist()
-            df_site.loc[fuel, "hotwater"] = (water + dhw).tolist()
+                dhw = [d if abs(h-d)>0.0051 else h for h,d in zip(heating,dhw)]
+            site["heating"][fuel] = [max(0.0,h-d) for h,d in zip(heating,dhw)]
+            site["hotwater"][fuel] = self._sum_monthly(water, dhw)
 
-        # fuel consumed by fuel cells
         if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
-            df_site.loc[Fuel.NATURALGAS.name, "generators"] = [
-                -value
-                for value in fuel_cell_energy["naturalgas"]
-            ]
+            site["generators"][Fuel.NATURALGAS.name] = [-value for value in fuel_cell_energy["naturalgas"]]
 
-        # On-site PV generation used within the facility
-        table_name = "ELECTRICITYBALANCEMONTHLY"
+        report = "ELECTRICITYBALANCEMONTHLY"
+        if report in self.result_use.tbl:
+            columns = {column.split(" [")[0]: column for column in self.result_use.tbl[report]["columns"]}
+            balance = self.result_use.get_monthly_table(report, {
+                "produced": columns["ELECTRICITYPRODUCED:FACILITY"],
+                "surplus": columns["ELECTRICITYSURPLUSSOLD:FACILITY"],
+            })
+            site["generators"][Fuel.ELECTRICITY.name] = [max(0.0,p-s) for p,s in zip(balance["produced"], balance["surplus"])]
 
-        if table_name in self.result_use.tbl:
-            df_electricity_balance = self.result_use.tbl[table_name].copy()
-            df_electricity_balance.columns = [re.sub(r" \[\w*\]","",col) for col in df_electricity_balance.columns]
-
-            electricity_produced = (df_electricity_balance["ELECTRICITYPRODUCED:FACILITY"   ].iloc[:12].astype(float))
-            electricity_surplus  = (df_electricity_balance["ELECTRICITYSURPLUSSOLD:FACILITY"].iloc[:12].astype(float))
-            electricity_used_onsite = (electricity_produced - electricity_surplus).clip(lower=0.0)
-
-            df_site.loc["ELECTRICITY","generators",] = [
-                value
-                for value in electricity_used_onsite
-            ]
-        
         areas = self.enduse_areas
-        for use in df_site.columns:
+        for use, fuels in site.items():
             area = areas["generation" if use == "generators" else use]
-            if area == 0 and any(abs(v) > 1e-9 for values in df_site[use] for v in values):
+            if area == 0 and any(abs(v)>1e-9 for values in fuels.values() for v in values):
                 raise ValueError(f"Nonzero {use} energy with zero area.")
-            df_site[use] = df_site[use].map(
-                lambda values: [round(v / (area or 1), self.VALID_DIGITS) for v in values]
-            )
+            for fuel, values in fuels.items():
+                fuels[fuel] = [round(v/(area or 1),self.VALID_DIGITS) for v in values]
+        return site
 
-        return df_site
-    
-    def to_source_uses(self) -> pd.DataFrame:
-        
-        df_source = deepcopy(self.to_site_uses())
-        for idx in df_source.index:
-            coeff = Site2Source[idx].value
-            df_source.loc[idx] = df_source.loc[idx].map(lambda l: [round(v*coeff,GreenRetrofitResult.VALID_DIGITS) for v in l])
-        
-        return df_source
-    
-    def to_co2(self) -> pd.DataFrame:
-        
-        df_co2 = deepcopy(self.to_site_uses())
-        for idx in df_co2.index:
-            coeff = Site2CO2[idx].value
-            df_co2.loc[idx] = df_co2.loc[idx].map(lambda l: [round(v*coeff,GreenRetrofitResult.VALID_DIGITS) for v in l])
-        
-        return df_co2
-    
-    def to_cost(self) -> pd.DataFrame:
-        
-        df_cost = deepcopy(self.to_site_uses())
-        for idx in df_cost.index:
-            coeff = Site2Cost[idx].value
-            df_cost.loc[idx] = df_cost.loc[idx].map(lambda l: [round(v*coeff,GreenRetrofitResult.VALID_DIGITS) for v in l])
-        
-        return df_cost
+    def _convert_uses(self, coefficients, site=None) -> dict:
+        if site is None:
+            site = self.to_site_uses()
+        return {use: {fuel: [round(v*coefficients[fuel].value, self.VALID_DIGITS) for v in values]
+                      for fuel,values in fuels.items()} for use,fuels in site.items()}
 
-    def get_averaged_unmet(self, mode:Literal["heating", "cooling"]) -> tuple[float|None, float|None]:
+    def to_source_uses(self) -> dict:
+        return self._convert_uses(Site2Source)
 
+    def to_co2(self) -> dict:
+        return self._convert_uses(Site2CO2)
+
+    def to_cost(self) -> dict:
+        return self._convert_uses(Site2Cost)
+
+    def get_averaged_unmet(self, mode:Literal["heating", "cooling"]) -> tuple[float|None,float|None]:
         if mode == "heating":
             zones = [zone for zone in self.model.zone if zone.is_heatable]
         elif mode == "cooling":
             zones = [zone for zone in self.model.zone if zone.is_coolable]
         else:
             raise ValueError(f"Unknown HVAC mode: {mode}")
-
-        # Geometric area weights the simulated, directly equipped thermal zones.
-        areas = pd.Series({
-            zone.ID.upper(): zone.get_area(self.model, include_open=True)
-            for zone in zones
-            if zone.get_area(self.model, include_open=True) > 0
-        }, dtype=float)
-
+        areas = {zone.ID.upper(): zone.get_area(self.model, include_open=True) for zone in zones
+                 if zone.get_area(self.model, include_open=True)>0}
         table = self.result_use.tbl.get("EPS_UNMET_ANNUAL")
-        if areas.empty or table is None:
+        if not areas or table is None:
             return None, None
-
-        table = table.loc[areas.index]
-        hours = table[f"{mode}_hours"].astype(float)
-        if any(not math.isfinite(value) or value < 0 for value in hours):
-            raise ValueError(f"Invalid {mode} unmet hours.")
-
-        weights = hours * areas
-        weight_sum = weights.sum()
-        if weight_sum == 0:
-            return 0.0, None
-
-        # Average temperature deviation only over affected area-hours.
-        active = weights > 0
-        temperature = table.loc[active, f"{mode}_temperature"].astype(float)
-        setpoint = table.loc[active, f"{mode}_setpoint"].astype(float)
-        deltaT = setpoint - temperature if mode == "heating" else temperature - setpoint
-        if any(not math.isfinite(value) for value in deltaT):
-            raise ValueError(f"Invalid {mode} unmet temperature deviation.")
-
-        return (
-            float(weight_sum / areas.sum()),
-            float((deltaT * weights[active]).sum() / weight_sum),
-        )
+        rows = dict(zip(table["index"],table["data"]))
+        fields = {name:i for i,name in enumerate(table["columns"])}
+        weight_sum = delta_sum = 0.0
+        for zone, area in areas.items():
+            row = rows[zone]
+            hours = float(row[fields[f"{mode}_hours"]])
+            if not math.isfinite(hours) or hours < 0:
+                raise ValueError(f"Invalid {mode} unmet hours.")
+            weight = hours*area
+            weight_sum += weight
+            if weight > 0:
+                temperature = float(row[fields[f"{mode}_temperature"]])
+                setpoint = float(row[fields[f"{mode}_setpoint"]])
+                delta = setpoint-temperature if mode=="heating" else temperature-setpoint
+                if not math.isfinite(delta):
+                    raise ValueError(f"Invalid {mode} unmet temperature deviation.")
+                delta_sum += delta*weight
+        return (weight_sum/sum(areas.values()), delta_sum/weight_sum) if weight_sum else (0.0,None)
 
     def to_alternative_energy(self) -> dict:
 
-        months = range(1, 13)
-        zero = pd.Series(0.0, index=months)
-
-        # Electricity [kWh]: gross AC generation and self-consumption.
-        electricity = pd.DataFrame(0.0, index=months, columns=["pv", "wind", "fuel_cell"])
-        for name in ("pv", "wind"):
+        electricity = {name:[0.0]*12 for name in ("pv","wind","fuel_cell")}
+        for name in ("pv","wind"):
             report = f"EPS_{name.upper()}_MONTHLY"
             if report in self.result_use.tbl:
-                electricity[name] = self.result_use.get_monthly_table(report, {
-                    name: f"EPS_{name.upper()}_ELECTRICITY [kWh]",
-                })[name]
+                electricity[name] = self.result_use.get_monthly_table(report, {name:f"EPS_{name.upper()}_ELECTRICITY [kWh]"})[name]
 
-        # Existing fuel-cell meter also reports the recoverable heat.
-        hotwater = pd.DataFrame(0.0, index=months, columns=["solar_thermal", "fuel_cell"])
-        if any(isinstance(system, FuelCellSystem) for system in self.model.generators):
+        hotwater = {name:[0.0]*12 for name in ("solar_thermal","fuel_cell")}
+        if any(isinstance(system,FuelCellSystem) for system in self.model.generators):
             fc = self.result_use.get_monthly_table("EPS_FUEL_CELL_MONTHLY", {
-                "electricity": "EPS_FUEL_CELL_ELECTRICITY [kWh]",
-                "hotwater"   : "EPS_FUEL_CELL_HEAT_RECOVERY [kWh]",
+                "electricity":"EPS_FUEL_CELL_ELECTRICITY [kWh]", "hotwater":"EPS_FUEL_CELL_HEAT_RECOVERY [kWh]",
             })
             electricity["fuel_cell"] = fc["electricity"]
             hotwater["fuel_cell"] = fc["hotwater"]
 
-        onsite = purchased = zero.copy()
+        onsite = [0.0]*12
+        purchased = [0.0]*12
         report = "ELECTRICITYBALANCEMONTHLY"
         if report in self.result_use.tbl:
-            columns = {column.split(" [")[0]: column for column in self.result_use.tbl[report].columns}
+            columns = {column.split(" [")[0]:column for column in self.result_use.tbl[report]["columns"]}
             balance = self.result_use.get_monthly_table(report, {
-                "production": columns["ELECTRICITYPRODUCED:FACILITY"],
-                "purchased" : columns["ELECTRICITYPURCHASED:FACILITY"],
-                "surplus"   : columns["ELECTRICITYSURPLUSSOLD:FACILITY"],
+                "production":columns["ELECTRICITYPRODUCED:FACILITY"],
+                "purchased":columns["ELECTRICITYPURCHASED:FACILITY"],
+                "surplus":columns["ELECTRICITYSURPLUSSOLD:FACILITY"],
             })
-            onsite = (balance["production"] - balance["surplus"]).clip(lower=0)
+            onsite = [max(0.0,p-s) for p,s in zip(balance["production"],balance["surplus"])]
             purchased = balance["purchased"]
 
         electricity_used = electricity.copy()
-        # Fuel cells follow residual load. Attribute the remaining on-site use
-        # to PV/wind by their monthly AC production share, including ESS use.
-        electricity_used["fuel_cell"] = electricity["fuel_cell"].clip(upper=onsite)
-        renewable = electricity[["pv", "wind"]]
-        renewable_total = renewable.sum(axis=1)
-        annual_mix = renewable.sum() / renewable_total.sum() if renewable_total.sum() > 0 else renewable.sum()
-        mix = renewable.div(renewable_total.where(renewable_total > 0), axis=0).fillna(annual_mix)
-        electricity_used[["pv", "wind"]] = mix.mul(
-            (onsite - electricity_used["fuel_cell"]).clip(lower=0), axis=0,
-        )
-        electricity_total = purchased + onsite
+        # Preserve main's existing monthly attribution rule in this refactor.
+        electricity_used["fuel_cell"] = [min(f,o) for f,o in zip(electricity["fuel_cell"],onsite)]
+        renewable_total = self._sum_monthly(electricity["pv"],electricity["wind"])
+        annual = sum(renewable_total)
+        residual = [max(0.0,o-f) for o,f in zip(onsite,electricity_used["fuel_cell"])]
+        for name in ("pv","wind"):
+            default = sum(electricity[name])/annual if annual > 0 else 0.0
+            electricity_used[name] = [r*(v/t if t > 0 else default) for r,v,t in zip(residual,electricity[name],renewable_total)]
+        electricity_total = self._sum_monthly(purchased, onsite)
 
-        # DHW [kWh of heat]: available/used solar heat and recovered fuel-cell heat.
         hotwater_used = hotwater.copy()
         if "EPS_DHW_RECOVERY_MONTHLY" in self.result_use.tbl:
-            hotwater_used["fuel_cell"] = self.result_use.get_monthly_table(
-                "EPS_DHW_RECOVERY_MONTHLY", {"applied": "EPS_DHW_RECOVERY_APPLIED [kWh]"},
-            )["applied"].clip(lower=0)
+            hotwater_used["fuel_cell"] = [max(0.0,v) for v in self.result_use.get_monthly_table(
+                "EPS_DHW_RECOVERY_MONTHLY", {"applied":"EPS_DHW_RECOVERY_APPLIED [kWh]"})["applied"]]
         else:
-            hotwater_used["fuel_cell"] = 0.0
-
-        # Allocate shared heating/DHW plant output by the delivered DHW fraction,
-        # consistently with get_hotwater_use(). A dedicated loop has a share of 1.
+            hotwater_used["fuel_cell"] = [0.0]*12
         solar = self.get_solar_thermal_energy()
-        for index, loop in enumerate(self.model.hotwater, start=1):
+        for index, loop in enumerate(self.model.hotwater,start=1):
             report = f"EPS_DHW_{index}_MONTHLY"
             if loop.ID not in solar or report not in self.result_use.tbl:
                 continue
-            load = self.result_use.get_monthly_table(report, {
-                "load": f"EPS_DHW_{index}_LOAD [kWh]",
-                "heat": f"EPS_DHW_{index}_HEAT [kWh]",
-            })
-            shared = any(supply.source is loop for zone in self.model.conditioned_zones
-                         for supply in zone.supply_systems)
-            fraction = (load["load"] / load["heat"].where(load["heat"] > 0)).fillna(0).clip(0, 1) if shared else 1.0
-            hotwater["solar_thermal"] += pd.Series(solar[loop.ID]["available"], index=months) * fraction
-            hotwater_used["solar_thermal"] += (
-                pd.Series(solar[loop.ID]["used"], index=months) * fraction
-            ).clip(upper=load["load"].clip(lower=0))
-        # Fixture heat in the use run excludes fuel-cell preheat.
-        hotwater_total = self.get_hotwater_use()["load"] + hotwater_used["fuel_cell"]
+            load = self.result_use.get_monthly_table(report, {"load":f"EPS_DHW_{index}_LOAD [kWh]", "heat":f"EPS_DHW_{index}_HEAT [kWh]"})
+            shared = any(supply.source is loop for zone in self.model.conditioned_zones for supply in zone.supply_systems)
+            fraction = self._fraction(load["load"],load["heat"]) if shared else [1.0]*12
+            hotwater["solar_thermal"] = [o+a*f for o,a,f in zip(hotwater["solar_thermal"],solar[loop.ID]["available"],fraction)]
+            hotwater_used["solar_thermal"] = [o+min(u*f,max(0.0,l)) for o,u,f,l in zip(hotwater_used["solar_thermal"],solar[loop.ID]["used"],fraction,load["load"])]
+        hotwater_total = self._sum_monthly(self.get_hotwater_use()["load"],hotwater_used["fuel_cell"])
 
-        # Lighting [kWh]: allocate each zone's avoided artificial lighting
-        # to prism/light duct by the effective aperture (area * efficiency).
-        lighting_used = pd.DataFrame(0.0, index=months, columns=["prism", "light_duct"])
+        lighting_used = {name:[0.0]*12 for name in ("prism","light_duct")}
         for zone in self.model.zone:
             prefix = "EPS_DL_" + zone.ID.encode().hex().upper()
             report = f"{prefix}_MONTHLY"
             if report not in self.result_use.tbl or zone.effective_daylight_area <= 0:
                 continue
-            saved = self.result_use.get_monthly_table(report, {"saved": f"{prefix}_SAVED [kWh]"})["saved"]
-            for name, kind in (("prism", Prism), ("light_duct", LightDuct)):
-                area = sum(system.area * system.efficiency for system in zone.lighting_systems
-                           if isinstance(system, kind))
-                lighting_used[name] += saved * area / zone.effective_daylight_area
+            saved = self.result_use.get_monthly_table(report,{"saved":f"{prefix}_SAVED [kWh]"})["saved"]
+            for name, kind in (("prism",Prism),("light_duct",LightDuct)):
+                area = sum(system.area*system.efficiency for system in zone.lighting_systems if isinstance(system,kind))
+                lighting_used[name] = [o+v*area/zone.effective_daylight_area for o,v in zip(lighting_used[name],saved)]
+        lighting = self._sum_report("EndUseEnergyConsumptionElectricityMonthly",("INTERIORLIGHTS","EXTERIORLIGHTS"))
+        lighting_total = self._sum_monthly(lighting,*lighting_used.values())
 
-        lighting = zero.copy()
-        table = self.result_use.tbl.get("EndUseEnergyConsumptionElectricityMonthly")
-        if table is not None:
-            columns = [column for column in table.columns
-                       if column.startswith(("INTERIORLIGHTS", "EXTERIORLIGHTS"))]
-            lighting = pd.Series(table[columns].iloc[:12].sum(axis=1).to_numpy(dtype=float), index=months)
-        lighting_total = lighting + lighting_used.sum(axis=1)
-
-        # Common output structure: one monthly series per quantity, ratio 0–1.
         results = {}
-        for name, production, utilization, total_use in (
-            ("electricity", electricity, electricity_used, electricity_total),
-            ("hotwater", hotwater, hotwater_used, hotwater_total),
-            ("lighting", None, lighting_used, lighting_total),
+        for name,production,utilization,total_use in (
+            ("electricity",electricity,electricity_used,electricity_total),
+            ("hotwater",hotwater,hotwater_used,hotwater_total),
+            ("lighting",None,lighting_used,lighting_total),
         ):
             result = {}
-            utilization["total"] = utilization.sum(axis=1)
+            utilization["total"] = self._sum_monthly(*utilization.values())
             if production is not None:
-                production["total"] = production.sum(axis=1)
-
+                production["total"] = self._sum_monthly(*production.values())
             for kind, used in utilization.items():
-                result[f"{kind}_production"] = None if production is None else production[kind].round(self.VALID_DIGITS).tolist()
-                result[f"{kind}_utilization"] = used.round(self.VALID_DIGITS).tolist()
-                result[f"{kind}_utilization_ratio"] = None if production is None else [
-                    round(u / p, 4) if p > 0 else None for u, p in zip(used, production[kind])
-                ]
-            result["total_use"] = total_use.round(self.VALID_DIGITS).tolist()
-            result["share"] = [
-                round(u / t, 4) if t > 0 else None for u, t in zip(utilization["total"], total_use)
-            ]
+                result[f"{kind}_production"] = None if production is None else self._round_monthly(production[kind], self.VALID_DIGITS)
+                result[f"{kind}_utilization"] = self._round_monthly(used, self.VALID_DIGITS)
+                result[f"{kind}_utilization_ratio"] = None if production is None else [round(u/p,4) if p>0 else None for u,p in zip(used,production[kind])]
+            result["total_use"] = self._round_monthly(total_use, self.VALID_DIGITS)
+            result["share"] = [round(u/t,4) if t>0 else None for u,t in zip(utilization["total"],total_use)]
             results[name] = result
-
         return results
-    
+
     def to_dict(self) -> dict:
         
         def rounded(value, digit=self.VALID_DIGITS):
@@ -1804,9 +1681,9 @@ class GreenRetrofitResult:
         
         df_demands = self.to_demands()
         df_site = self.to_site_uses()
-        df_source = self.to_source_uses()
-        df_co2 = self.to_co2()
-        df_cost = self.to_cost()
+        df_source = self._convert_uses(Site2Source,df_site)
+        df_co2 = self._convert_uses(Site2CO2,df_site)
+        df_cost = self._convert_uses(Site2Cost,df_site)
         unmet_heating_hours, unmet_heating_deltaT = self.get_averaged_unmet("heating")
         unmet_cooling_hours, unmet_cooling_deltaT = self.get_averaged_unmet("cooling")
         
@@ -1829,11 +1706,11 @@ class GreenRetrofitResult:
                 },
             },
             "energy_results": {
-                "demands"    : df_demands.round(self.VALID_DIGITS).to_dict(orient="list") if df_demands is not None else None,
-                "site_uses"  : df_site.to_dict(),
-                "source_uses": df_source.to_dict(),
-                "co2"        : df_co2.to_dict(),
-                "cost"       : df_cost.to_dict(),
+                "demands"    : {key:self._round_monthly(values,self.VALID_DIGITS) for key,values in df_demands.items()} if df_demands is not None else None,
+                "site_uses"  : df_site,
+                "source_uses": df_source,
+                "co2"        : df_co2,
+                "cost"       : df_cost,
             },
             "hvac_results": {
                 "comfort": {

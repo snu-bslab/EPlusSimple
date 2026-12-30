@@ -23,7 +23,6 @@ from threading  import Lock
 from contextlib import nullcontext
 
 # third-party modules
-import pandas as pd
 from tqdm import tqdm
 
 # local modules
@@ -53,8 +52,10 @@ class EnergyPlusResult:
     
     def __init__(self,
         *args,
+        as_dataframe:bool=True,
         ) -> None:
         
+        self.as_dataframe = False
         # default results
         self.audit = None
         self.err   = None
@@ -76,7 +77,7 @@ class EnergyPlusResult:
                 text = f.read()
             
             if file.endswith(".err"):
-                elapsed_time, warnings = EnergyPlusResult.parse_err(text)
+                elapsed_time, warnings = EnergyPlusResult.parse_err(text, as_dataframe=False)
                 self.time = elapsed_time
                 self.err  = warnings
              
@@ -87,13 +88,39 @@ class EnergyPlusResult:
                 self.sizing = EnergyPlusResult.parse_sizing(text)
 
             elif file.endswith(".bnd"):
-                self.bnd = EnergyPlusResult.parse_bnd(text)
+                self.bnd = EnergyPlusResult.parse_bnd(text, as_dataframe=False)
         
             elif match:=re.match(r".+tbl\.(?P<extension>csv|html|xml)$", file):
-                self.tbl = EnergyPlusResult.parse_table(text, match.group("extension"))
+                self.tbl = EnergyPlusResult.parse_table(text, match.group("extension"), as_dataframe=False)
         
-        return
-    
+        if as_dataframe:
+            self.to_dataframe()
+
+    def to_dataframe(self) -> None:
+        """Convert the public tabular views only, after parsing and merging."""
+        if self.as_dataframe:
+            return
+        import pandas as pd
+        if self.err is not None:
+            self.err = pd.DataFrame(self.err, columns=["type", "title"])
+        if self.bnd is not None:
+            self.bnd = {name: pd.DataFrame(**table) for name, table in self.bnd.items()}
+        if self.tbl is not None:
+            self.tbl = {name: pd.DataFrame(**table).rename_axis("index") for name, table in self.tbl.items()}
+        self.as_dataframe = True
+
+    def to_native(self) -> None:
+        """Convert an externally supplied DataFrame result to native lists."""
+        if not self.as_dataframe:
+            return
+        if self.err is not None:
+            self.err = self.err.to_dict(orient="records")
+        if self.bnd is not None:
+            self.bnd = {name: table.to_dict(orient="split") for name, table in self.bnd.items()}
+        if self.tbl is not None:
+            self.tbl = {name: table.to_dict(orient="split") for name, table in self.tbl.items()}
+        self.as_dataframe = False
+
     @staticmethod
     def parse_sizing(text: str) -> dict:
         """Extract the EP design loads (including user sizing factors) and component sizes."""
@@ -132,69 +159,86 @@ class EnergyPlusResult:
         }
     
     @staticmethod
-    def parse_err(text:str) -> tuple[float, pd.DataFrame]:
-        
+    def parse_err(text:str, *, as_dataframe:bool=True):
         time_match = re.search(r"Elapsed Time=(?P<hr>\d+)hr\s+(?P<min>\d+)min\s+(?P<sec>[\d\.]+)sec", text)
-        time = float(time_match.group("hr"))*3600+float(time_match.group("min"))*60 + float(time_match.group("sec"))
-        
-        warning_match = re.finditer(r"\*\*\s*(?P<type>Warning|Severe)\s*\*\*\s*(?P<title>[^\n]+)", text)
-        warning_df = pd.DataFrame([{"type":match.group("type"), "title":match.group("title")} for match in warning_match])        
-        
-        return time, warning_df
-    
+        time = (float(time_match.group("hr"))*3600 + float(time_match.group("min"))*60
+                + float(time_match.group("sec"))) if time_match else None
+        warnings = [match.groupdict() for match in re.finditer(
+            r"\*\*\s*(?P<type>Warning|Severe|Fatal)\s*\*\*\s*(?P<title>[^\n]+)", text)]
+        if as_dataframe:
+            import pandas as pd
+            warnings = pd.DataFrame(warnings, columns=["type","title"])
+        return time, warnings
+
     @staticmethod
-    def parse_bnd(text:str) -> dict[str, pd.DataFrame]:
-        
-        bnd = dict()
-            
-        column_texts = re.finditer(r"(?P<key>\<[\w ]+\>)(?P<columns>(?:,\<[\w #:/\[\]]+\>)+)", text)
-        for match in column_texts:
-            bnd[re.sub("<|>","",match.group("key"))] = pd.DataFrame(columns=re.sub("(^,)|<|>","",match.group("columns")).split(","))
-        
-        data_texts = re.finditer(r"\n\s*(?P<key>[\w ]+)(?P<body>(,[^,\n]+)+)", text)
-        for match in data_texts:
-            if not match.group("key") in bnd.keys():
+    def parse_bnd(text:str, *, as_dataframe:bool=True) -> dict:
+        bnd = {}
+        for match in re.finditer(r"(?P<key>\<[\w ]+\>)(?P<columns>(?:,\<[\w #:/\[\]]+\>)+)", text):
+            name = re.sub("<|>", "", match.group("key"))
+            columns = re.sub("(^,)|<|>", "", match.group("columns")).split(",")
+            bnd[name] = {"columns": columns, "data": []}
+
+        for match in re.finditer(r"\n\s*(?P<key>[\w ]+)(?P<body>(,[^,\n]+)+)", text):
+            if match.group("key") not in bnd:
                 continue
-            df = bnd[match.group("key")] 
+            table = bnd[match.group("key")]
             items = match.group("body").split(",")[1:]
-            df.loc[len(df)] = items + [None] * (len(df.columns) - len(items))
-
+            if len(items) > len(table["columns"]):
+                raise ValueError("Invalid BND row width.")
+            table["data"].append(items + [None] * (len(table["columns"]) - len(items)))
+        if as_dataframe:
+            import pandas as pd
+            bnd = {name:pd.DataFrame(**table) for name,table in bnd.items()}
         return bnd
-    
-    @staticmethod
-    def parse_table(text:str, extension:str) -> None:
-        
-        match extension:
-            case "csv":
-                reports = re.finditer(r"\nREPORT:,(?P<reportname>[^,\r\n]+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
-                        
-                tbl=dict()
-                for report_match in reports:
-                    body = re.sub(r"(?<=\n)\s*,|^,","",re.sub(r"\n\s*,+\s*\n",r"\n",report_match.group("body")))
-                    df = pd.read_csv(StringIO(body))
-                    df.set_index(df.columns[0], inplace=True)
-                    df.index.name = "index"
-                    tbl[report_match.group("reportname")] = df
-                    
-                # Annual zone-level unmet hours and conditional temperatures.
-                report = re.search(
-                    r"(?ms)^REPORT:,EPS_UNMET_ANNUAL\nFOR:,Entire Facility\nCustom Annual Report\n\n(?P<body>,,.+?)\n,+\n",
-                    text,
-                )
-                if report is not None:
-                    df = pd.read_csv(StringIO(report.group("body")), usecols=range(1, 8), index_col=0, keep_default_na=False)
-                    df.index.name = "index"
-                    df.columns = [
-                        "heating_hours", "heating_temperature", "heating_setpoint",
-                        "cooling_hours", "cooling_temperature", "cooling_setpoint",
-                    ]
-                    tbl["EPS_UNMET_ANNUAL"] = df
 
-                
-            case _:
-                pass
-        
+    @staticmethod
+    def parse_table(text:str, extension:str, *, as_dataframe:bool=True) -> dict:
+        if extension != "csv":
+            raise ValueError("Only comma-formatted EnergyPlus tables are supported.")
+        tbl = {}
+        reports = re.finditer(r"\nREPORT:,(?P<reportname>[^,\r\n]+)\nFOR:,Meter\nCustom Monthly Report\n\n(?P<body>,.+?)\n{2,}", text, re.DOTALL)
+        for report in reports:
+            body = re.sub(r"(?<=\n)\s*,|^,", "", re.sub(r"\n\s*,+\s*\n", r"\n", report.group("body")))
+            rows = list(csv.reader(StringIO(body)))
+            tbl[report.group("reportname")] = EnergyPlusResult._table_from_rows(rows[0][1:], rows[1:])
+
+        report = re.search(r"(?ms)^REPORT:,EPS_UNMET_ANNUAL\nFOR:,Entire Facility\nCustom Annual Report\n\n(?P<body>,,.+?)\n,+\n", text)
+        if report is not None:
+            rows = list(csv.reader(StringIO(report.group("body"))))
+            fields = ["heating_hours", "heating_temperature", "heating_setpoint",
+                      "cooling_hours", "cooling_temperature", "cooling_setpoint"]
+            tbl["EPS_UNMET_ANNUAL"] = EnergyPlusResult._table_from_rows(fields, [row[1:8] for row in rows[1:]], empty="")
+        if as_dataframe:
+            import pandas as pd
+            tbl = {name:pd.DataFrame(**table).rename_axis("index") for name,table in tbl.items()}
         return tbl
+
+    @staticmethod
+    def _table_from_rows(columns, rows, empty=None):
+        """Native split form: explicit ordered columns, row labels and data."""
+        if len(set(columns)) != len(columns) or any(len(row) != len(columns)+1 for row in rows):
+            raise ValueError("Duplicate columns or inconsistent report row width.")
+        index = [row[0] for row in rows]
+        if len(set(index)) != len(index):
+            raise ValueError("Duplicate report row labels.")
+        data = [[value if value.strip() else empty for value in row[1:]] for row in rows]
+        for i in range(len(columns)):
+            values = [row[i] for row in data]
+            try:
+                converted = [float(value) if value is not None else None for value in values]
+            except (ValueError, TypeError):
+                continue
+            for row, value in zip(data, converted):
+                row[i] = value
+        return {"columns": list(columns), "index": index, "data": data}
+
+    @staticmethod
+    def _native_table(table):
+        return table if isinstance(table, dict) else table.to_dict(orient="split")
+
+    @staticmethod
+    def _native_err(err):
+        return err if isinstance(err, list) else err.to_dict(orient="records")
 
     MONTHS = (
         "January", "February", "March", "April", "May", "June",
@@ -208,6 +252,7 @@ class EnergyPlusResult:
         *,
         elapsed:float,
         monthly_reports:set[str],
+        as_dataframe:bool=True,
     ) -> EnergyPlusResult:
         """Combine disjoint weather-run segments without changing result schema.
 
@@ -215,19 +260,18 @@ class EnergyPlusResult:
         Annual unmet temperature columns are weighted by their unmet hours.
         The first available structural result is representative, not additive.
         """
-        result = cls()
+        result = cls(as_dataframe=False)
         result.time = elapsed
-        frames = [item.err for _, item in segments if item.err is not None]
-        result.err = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
-            columns=["type", "title"],
-        )
+        result.err = [row for _, item in segments if item.err is not None for row in cls._native_err(item.err)]
 
         def add_message(kind, title):
-            result.err.loc[len(result.err)] = [kind, title]
+            result.err.append({"type": kind, "title": title})
 
         metadata_invalid = False
         for attr in ("audit", "bnd", "sizing"):
             available = [getattr(item, attr) for _, item in segments if getattr(item, attr) is not None]
+            if attr == "bnd":
+                available = [{key: cls._native_table(value) for key, value in bnd.items()} for bnd in available]
             if available:
                 setattr(result, attr, deepcopy(available[0]))
                 if len(available) != len(segments) or any(
@@ -250,10 +294,10 @@ class EnergyPlusResult:
                 raise ValueError("One or more RunPeriod segments have no tabular result.")
             if metadata_invalid:
                 raise ValueError("RunPeriod segments have different topology or sizing.")
-            if result.err["type"].eq("Fatal").any():
+            if any(row["type"] == "Fatal" for row in result.err):
                 raise ValueError("One or more RunPeriod segments reported Fatal errors.")
 
-            tables = [item.tbl for _, item in segments]
+            tables = [{name: cls._native_table(table) for name, table in item.tbl.items()} for _, item in segments]
             names = list(tables[0])
             if any(set(table) != set(names) for table in tables[1:]):
                 raise ValueError("RunPeriod segment report names differ.")
@@ -273,16 +317,18 @@ class EnergyPlusResult:
                     raise ValueError(f"Unsupported RunPeriod report aggregation: {name!r}.")
             result.tbl = merged
 
-        except ValueError as error:
+        except (ValueError, TypeError, KeyError, IndexError) as error:
             # Do not expose a partial year's results as a successful annual run.
             result.tbl = None
             add_message("Severe", f"RunPeriod merge failed: {error}")
+        if as_dataframe:
+            result.to_dataframe()
         return result
 
     @staticmethod
     def _same_metadata(left, right) -> bool:
-        if isinstance(left, pd.DataFrame):
-            return isinstance(right, pd.DataFrame) and left.equals(right)
+        if hasattr(left, "equals"):
+            return hasattr(right, "equals") and left.equals(right)
         if isinstance(left, dict):
             return isinstance(right, dict) and left.keys() == right.keys() and all(
                 EnergyPlusResult._same_metadata(left[key], right[key]) for key in left
@@ -296,185 +342,123 @@ class EnergyPlusResult:
         return left == right
 
     @classmethod
-    def _merge_monthly(
-        cls,
-        segments:list[tuple[tuple[int,...], pd.DataFrame]],
-    ) -> pd.DataFrame:
-        first = segments[0][1]
-        columns = list(first.columns)
-        frames = []
+    def _merge_monthly(cls, segments:list[tuple[tuple[int,...], dict]]) -> dict:
+        columns = segments[0][1]["columns"]
+        footer = ["Annual Sum or Average", "Minimum of Months", "Maximum of Months"]
+        rows = {}
         for months, table in segments:
-            if (
-                not table.index.is_unique
-                or not table.columns.is_unique
-                or set(table.columns) != set(columns)
-            ):
+            if (len(set(table["index"])) != len(table["index"])
+                    or len(set(table["columns"])) != len(table["columns"])
+                    or set(table["columns"]) != set(columns)):
                 raise ValueError("Different or duplicate monthly report rows/columns.")
-            expected = [cls.MONTHS[month-1] for month in months]
-            footer = {"Annual Sum or Average", "Minimum of Months", "Maximum of Months"}
-            if set(table.index) != set(cls.MONTHS) | footer:
+            if set(table["index"]) != set(cls.MONTHS) | set(footer):
                 raise ValueError("Incomplete monthly report (months or footer missing).")
-            # Native EnergyPlus reports '-' for unsimulated months. Reject a
-            # shard reporting data outside its declared non-overlapping period.
-            other = [month for month in cls.MONTHS if month not in expected]
-            for value in table.loc[other, columns].to_numpy().flat:
-                if not pd.isna(value) and str(value).strip() not in ("", "-"):
-                    raise ValueError("Monthly report contains data outside its RunPeriod.")
-            values = table.loc[expected, columns].apply(pd.to_numeric, errors="raise").astype(float)
-            if any(not math.isfinite(value) for value in values.to_numpy().flat):
-                raise ValueError("Non-finite core-period monthly values.")
-            frames.append(values)
-        table = pd.concat(frames).loc[list(cls.MONTHS)]
-        # E+ 26.2: https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/output-table-monthly.html
-        # The monthly parser reads FOR:,Meter reports. SumOrAverage may also
-        # mean an average for state variables, which must not be summed across
-        # months; verify additive meter units before constructing the footer.
+            expected = [cls.MONTHS[month-1] for month in months]
+            order = [table["columns"].index(column) for column in columns]
+            for month, row in zip(table["index"], table["data"]):
+                if month in footer:
+                    continue
+                if month not in expected:
+                    if any(value is not None and str(value).strip() not in ("", "-") for value in row):
+                        raise ValueError("Monthly report contains data outside its RunPeriod.")
+                    continue
+                if month in rows:
+                    raise ValueError("Overlapping calendar months in a monthly report.")
+                values = [float(row[i]) for i in order]
+                if any(not math.isfinite(value) for value in values):
+                    raise ValueError("Non-finite core-period monthly values.")
+                rows[month] = values
+        data = [rows[month] for month in cls.MONTHS]
         additive_units = {"kwh", "wh", "j", "kj", "mj", "gj", "kg", "g", "m3", "m^3", "l"}
-        for column in columns:
+        for column, values in zip(columns, zip(*data)):
             match = re.search(r"\[([^\]]*)\]\s*$", column)
             unit = match.group(1).strip().casefold() if match else ""
-            if unit not in additive_units and (unit or table[column].ne(0).any()):
+            if unit not in additive_units and (unit or any(values)):
                 raise ValueError(f"Non-additive or unknown monthly meter unit: {column!r}.")
-        if not table.index.is_unique:
-            raise ValueError("Overlapping calendar months in a monthly report.")
-        # Current EP monthly meter reports have sums, not rate averages.
-        # Values are already in report units (normally kWh). At month boundaries
-        # each month is owned by one segment, so no cross-segment rounding occurs.
-        table.loc["Annual Sum or Average"] = table.sum(axis=0)
-        table.loc["Minimum of Months"] = table.loc[list(cls.MONTHS)].min(axis=0)
-        table.loc["Maximum of Months"] = table.loc[list(cls.MONTHS)].max(axis=0)
-        table.index.name = first.index.name
-        return table
+        data += [[fn(values) for values in zip(*data)] for fn in (sum, min, max)]
+        return {"columns": columns, "index": list(cls.MONTHS) + footer, "data": data}
 
     @staticmethod
-    def _merge_unmet_annual(tables:list[pd.DataFrame]) -> pd.DataFrame:
-        # E+ 26.2: https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/output-table-annual.html
-        # SumOrAverageDuringHoursShown is conditional on HoursNonZero.
+    def _merge_unmet_annual(tables:list[dict]) -> dict:
         first = tables[0]
-        fields = [
-            "heating_hours", "heating_temperature", "heating_setpoint",
-            "cooling_hours", "cooling_temperature", "cooling_setpoint",
-        ]
-        result = pd.DataFrame(0.0, index=first.index, columns=fields)
+        fields = ["heating_hours", "heating_temperature", "heating_setpoint",
+                  "cooling_hours", "cooling_temperature", "cooling_setpoint"]
+        data = {zone: [0.0]*6 for zone in first["index"]}
         for table in tables:
-            if (
-                not table.index.is_unique
-                or not table.columns.is_unique
-                or set(table.index) != set(first.index)
-                or set(table.columns) != set(fields)
-            ):
+            if (len(set(table["index"])) != len(table["index"])
+                    or len(set(table["columns"])) != len(table["columns"])
+                    or set(table["index"]) != set(first["index"])
+                    or set(table["columns"]) != set(fields)):
                 raise ValueError("Different zone rows or columns in EPS_UNMET_ANNUAL.")
-            table = table.loc[first.index, fields]
-            for mode in ("heating", "cooling"):
-                hours = pd.to_numeric(table[f"{mode}_hours"], errors="raise").astype(float)
-                if any(not math.isfinite(value) or value < 0 for value in hours):
-                    raise ValueError("Invalid occupied unmet hours.")
-                active = hours > 0
-                result[f"{mode}_hours"] += hours
-                for field in ("temperature", "setpoint"):
-                    column = f"{mode}_{field}"
-                    values = pd.to_numeric(table.loc[active, column], errors="raise").astype(float)
-                    if any(not math.isfinite(value) for value in values):
-                        raise ValueError("Invalid occupied unmet temperatures.")
-                    result.loc[active, column] += hours[active] * values
-        for mode in ("heating", "cooling"):
-            hours = result[f"{mode}_hours"]
-            active = hours > 0
-            for field in ("temperature", "setpoint"):
-                result.loc[active, f"{mode}_{field}"] /= hours[active]
-        result.index.name = first.index.name
-        return result
+            order = [table["columns"].index(field) for field in fields]
+            for zone, row in zip(table["index"], table["data"]):
+                result = data[zone]
+                for i in (0, 3):
+                    hours = float(row[order[i]])
+                    if not math.isfinite(hours) or hours < 0:
+                        raise ValueError("Invalid occupied unmet hours.")
+                    result[i] += hours
+                    if hours > 0:
+                        for j in (i+1, i+2):
+                            value = float(row[order[j]])
+                            if not math.isfinite(value):
+                                raise ValueError("Invalid occupied unmet temperatures.")
+                            result[j] += hours * value
+        for row in data.values():
+            for i in (0, 3):
+                if row[i] > 0:
+                    row[i+1] /= row[i]
+                    row[i+2] /= row[i]
+        return {"columns": fields, "index": first["index"], "data": list(data.values())}
 
-    def get_monthly_table(
-        self,
-        report_name: str,
-        columns: dict[str, str],
-    ) -> pd.DataFrame:
-        """Read twelve monthly rows; columns maps output names to report columns."""
+    def get_monthly_table(self, report_name:str, columns:dict[str,str]):
+        """Read twelve monthly rows; retain the selected result representation."""
         if self.tbl is None:
             raise ValueError("Simulation has no parsed monthly tables.")
-
-        def normalize(value):
-            return str(value).strip().upper()
-
-        tables = {normalize(name): table for name, table in self.tbl.items()}
-        report_key = normalize(report_name)
-        if report_key not in tables:
+        tables = {str(name).strip().upper(): table for name, table in self.tbl.items()}
+        key = report_name.strip().upper()
+        if key not in tables:
             raise ValueError(f"Missing monthly report: {report_name}")
-
-        table = tables[report_key].rename(index=normalize, columns=normalize)
-        if not table.index.is_unique or not table.columns.is_unique:
+        table = self._native_table(tables[key])
+        rows = {str(name).strip().upper(): row for name, row in zip(table["index"], table["data"])}
+        names = {str(name).strip().upper(): i for i, name in enumerate(table["columns"])}
+        if len(rows) != len(table["index"]) or len(names) != len(table["columns"]):
             raise ValueError(f"Duplicate rows or columns in {report_name}.")
-
-        months = (
-            "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
-            "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
-        )
-        source_columns = [normalize(column) for column in columns.values()]
-        missing_months = set(months) - set(table.index)
-        missing_columns = set(source_columns) - set(table.columns)
-        if missing_months or missing_columns:
-            raise ValueError(
-                f"Incomplete monthly report {report_name}; "
-                f"missing months: {sorted(missing_months)}; "
-                f"missing columns: {sorted(missing_columns)}."
-            )
-
-        values = (
-            table.loc[list(months), source_columns]
-            .apply(pd.to_numeric, errors="raise")
-            .astype(float)
-        )
-        if any(not math.isfinite(value) for value in values.to_numpy().flat):
+        try:
+            result = {name: [float(rows[month.upper()][names[column.strip().upper()]])
+                             for month in self.MONTHS] for name, column in columns.items()}
+        except (KeyError, TypeError, IndexError, ValueError) as error:
+            raise ValueError(f"Incomplete or invalid monthly report {report_name}: {error}") from error
+        if any(not math.isfinite(value) for values in result.values() for value in values):
             raise ValueError(f"Non-finite values in {report_name}.")
+        if self.as_dataframe:
+            import pandas as pd
+            return pd.DataFrame(result, index=pd.Index(range(1, 13), name="month"))
+        return result
 
-        values.index = pd.Index(range(1, 13), name="month")
-        values.columns = list(columns)
-        return values
-
-    def get_demand_monthly(
-        self,
-        *,
-        expected_system_count: int,
-    ) -> pd.DataFrame:
-        """Return monthly sensible heating/cooling demand as building-total kWh.
-
-        expected_system_count is len(energy_model.conditioned_zones).
-        It distinguishes no conditioned zones from missing simulation output.
-        """
-        if (
-            isinstance(expected_system_count, bool)
-            or not isinstance(expected_system_count, int)
-            or expected_system_count < 0
-        ):
+    def get_demand_monthly(self, *, expected_system_count:int):
+        """Return monthly sensible demand as building-total kWh."""
+        if isinstance(expected_system_count, bool) or not isinstance(expected_system_count, int) or expected_system_count < 0:
             raise ValueError("expected_system_count must be a nonnegative integer.")
         if self.tbl is None:
             raise ValueError("Demand simulation has no parsed monthly tables.")
-
         if expected_system_count == 0:
-            if any(
-                str(name).strip().upper().startswith("EPS_DEMAND_MONTHLY")
-                for name in self.tbl
-            ):
+            if any(str(name).strip().upper().startswith("EPS_DEMAND_MONTHLY") for name in self.tbl):
                 raise ValueError("Demand reports exist for a model with no conditioned zones.")
-            demand = pd.DataFrame(
-                0.0,
-                index=pd.Index(range(1, 13), name="month"),
-                columns=["heating", "cooling"],
-            )
+            demand = {"heating": [0.0]*12, "cooling": [0.0]*12}
         else:
-            demand = self.get_monthly_table(
-                "EPS_DEMAND_MONTHLY",
-                {
-                    "heating": "EPS_DEMAND_HEATING [kWh]",
-                    "cooling": "EPS_DEMAND_COOLING [kWh]",
-                },
-            )
+            demand = self.get_monthly_table("EPS_DEMAND_MONTHLY", {
+                "heating": "EPS_DEMAND_HEATING [kWh]", "cooling": "EPS_DEMAND_COOLING [kWh]",
+            })
+        if self.as_dataframe:
+            import pandas as pd
+            if isinstance(demand, dict):
+                demand = pd.DataFrame(demand, index=pd.Index(range(1, 13), name="month"))
             if (demand < 0).to_numpy().any():
                 raise ValueError("Negative heating or cooling demand.")
-
-        demand.attrs["unit"] = "kWh"
-        demand.attrs["basis"] = "building_total"
+            demand.attrs.update(unit="kWh", basis="building_total")
+        elif any(value < 0 for values in demand.values() for value in values):
+            raise ValueError("Negative heating or cooling demand.")
         return demand
 
 # ---------------------------------------------------------------------------- #
@@ -545,6 +529,7 @@ def run_single(
     output_dir=None,
     delete    =True,
     n:int     =1,
+    as_dataframe:bool=True,
     ) -> EnergyPlusResult:
     
     _check_parallel_options(n, output_dir, delete)
@@ -552,7 +537,7 @@ def run_single(
     if n > 1:
         from .imugi import IDF
         idf = IDF.read_idf(idfpath, ensure_validity=False, encoding="UTF-8")
-        return run_parallel_periods(idf, weather, ep_dir=ep_dir, n=n, verbose=verbose)
+        return run_parallel_periods(idf, weather, ep_dir=ep_dir, n=n, verbose=verbose, as_dataframe=as_dataframe)
 
     with open(idfpath, encoding="UTF-8") as f:
         idf_text = f.read()
@@ -591,7 +576,7 @@ def run_single(
         shutil.copy(file, copied_file)
     shutil.rmtree(run_dir)
     
-    epresult = EnergyPlusResult(*copied_output_files)
+    epresult = EnergyPlusResult(*copied_output_files, as_dataframe=as_dataframe)
     
     if delete:
         for file in copied_output_files:
@@ -653,6 +638,7 @@ def run_parallel_periods(
     ep_dir:str|None=None,
     n:int,
     verbose:bool=True,
+    as_dataframe:bool=True,
     ) -> EnergyPlusResult:
 
     _check_parallel_options(n, None, True)
@@ -664,8 +650,8 @@ def run_parallel_periods(
 
     def run_period(group):
         months, text = group
-        result = EnergyPlusResult()
-        result.err = pd.DataFrame(columns=["type", "title"])
+        result = EnergyPlusResult(as_dataframe=False)
+        result.err = []
         # Unique input and expansion path *and* unique EP output directory.
         # Never copy outputs over another worker's files.
         with tempfile.TemporaryDirectory(prefix=PackageInfo.NAME) as directory:
@@ -690,38 +676,32 @@ def run_parallel_periods(
                             r"\*\*\s*(?P<type>Warning|Severe|Fatal)\s*\*\*\s*(?P<title>[^\n]+)",
                             text,
                         ))
-                result.err = pd.DataFrame(diagnostics, columns=["type", "title"])
+                result.err = diagnostics
                 parse_failed = False
                 for file in files:
                     if file.endswith((".audit", ".bnd", ".eio", "tbl.csv")):
                         try:
-                            parsed = EnergyPlusResult(file)
+                            parsed = EnergyPlusResult(file, as_dataframe=False)
                             for attr in ("audit", "bnd", "sizing", "tbl"):
                                 value = getattr(parsed, attr)
                                 if value is not None:
                                     setattr(result, attr, value)
                         except Exception as error:
                             parse_failed = True
-                            result.err.loc[len(result.err)] = [
-                                "Severe", f"RunPeriod result parse failed: {error}",
-                            ]
+                            result.err.append({"type": "Severe", "title": f"RunPeriod result parse failed: {error}"})
                 ends = [file for file in files if file.endswith(".end")]
                 success = False
                 for file in ends:
                     with open(file, encoding="UTF-8", errors="replace") as stream:
                         success |= "EnergyPlus Completed Successfully" in stream.read()
                 if status != 0 or not success or parse_failed:
-                    result.err.loc[len(result.err)] = [
-                        "Severe", f"RunPeriod {months[0]}–{months[-1]} failed (return code {status}).",
-                    ]
+                    result.err.append({"type": "Severe", "title": f"RunPeriod {months[0]}–{months[-1]} failed (return code {status})."})
                     result.tbl = None
             except Exception as error:
                 # Do not discard other workers' diagnostics on one failure.
                 if result.err is None:
-                    result.err = pd.DataFrame(columns=["type", "title"])
-                result.err.loc[len(result.err)] = [
-                    "Severe", f"RunPeriod {months[0]}–{months[-1]} failed: {error}",
-                ]
+                    result.err = []
+                result.err.append({"type": "Severe", "title": f"RunPeriod {months[0]}–{months[-1]} failed: {error}"})
                 result.tbl = None
         return months, result
 
@@ -734,7 +714,7 @@ def run_parallel_periods(
             segments = list(executor.map(run_period, groups))
 
     result = EnergyPlusResult.merge_segments(
-        segments, elapsed=perf_counter()-started, monthly_reports=monthly_reports,
+        segments, elapsed=perf_counter()-started, monthly_reports=monthly_reports, as_dataframe=as_dataframe,
     )
     result.time = perf_counter()-started
     if verbose and result.tbl is not None:
