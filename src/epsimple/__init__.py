@@ -47,11 +47,6 @@ read_grexcel = GreenRetrofitModel.from_excel
 del (
     # module
     sys,
-    # function
-    check_modules,
     # class
     PackageInfo,
-    # variable
-    module_validity,
-    missing_module ,
 )

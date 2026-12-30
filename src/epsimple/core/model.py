@@ -1619,15 +1619,15 @@ class GreenRetrofitResult:
             onsite = [max(0.0,p-s) for p,s in zip(balance["production"],balance["surplus"])]
             purchased = balance["purchased"]
 
-        electricity_used = electricity.copy()
-        # Preserve main's existing monthly attribution rule in this refactor.
-        electricity_used["fuel_cell"] = [min(f,o) for f,o in zip(electricity["fuel_cell"],onsite)]
-        renewable_total = self._sum_monthly(electricity["pv"],electricity["wind"])
-        annual = sum(renewable_total)
-        residual = [max(0.0,o-f) for o,f in zip(onsite,electricity_used["fuel_cell"])]
-        for name in ("pv","wind"):
-            default = sum(electricity[name])/annual if annual > 0 else 0.0
-            electricity_used[name] = [r*(v/t if t > 0 else default) for r,v,t in zip(residual,electricity[name],renewable_total)]
+        electricity_used = {name:[0.0]*12 for name in electricity}
+        if "EPS_GENERATION_USE_MONTHLY" in self.result_use.tbl:
+            electricity_used = self.result_use.get_monthly_table("EPS_GENERATION_USE_MONTHLY", {
+                name:f"EPS_GENERATION_USED_{name.upper()} [kWh]" for name in electricity
+            })
+            if any(abs(used-total)>0.03 for used,total in zip(self._sum_monthly(*electricity_used.values()),onsite)):
+                raise ValueError("Generation utilization and facility electricity balance mismatch.")
+        elif any(sum(values)>0 for values in electricity.values()):
+            raise ValueError("Missing generation utilization reports; rerun the IDF.")
         electricity_total = self._sum_monthly(purchased, onsite)
 
         hotwater_used = hotwater.copy()

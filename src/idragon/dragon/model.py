@@ -459,6 +459,112 @@ class EnergyModel:
         idf["Output:Table:Monthly"].append(table)
 
     @staticmethod
+    def add_generation_utilization_outputs(idf:IDF) -> None:
+        """Report source-attributed AC electricity used onsite, at system timestep."""
+        generation = (
+            ("PV", "ElectricLoadCenter:Inverter:Simple", "Name", "Inverter AC Output Electricity Rate"),
+            ("Wind", "Generator:WindTurbine", "Name", "Generator Produced AC Electricity Rate"),
+            ("FC", "Generator:MicroTurbine", "Name", "Generator Produced AC Electricity Rate"),
+        )
+        if not any(len(idf[kind]) for _, kind, _, _ in generation):
+            return
+
+        # Reporting only: no actuators. EP 26.2 ElectricPowerServiceManager.cc.
+        # PV and wind have equal priority; ESS charges from their excess and
+        # discharges before residual fuel-cell generation.
+        program = "ReportGenerationUse"
+        lines = []
+        for name, kind, key, variable in generation:
+            lines.append(f"SET Gen{name} = 0")
+            for index, obj in enumerate(idf[kind], start=1):
+                sensor = f"Gen{name}Rate{index}"
+                idf["EnergyManagementSystem:Sensor"].append([sensor, obj[key], variable])
+                lines.append(f"SET Gen{name} = Gen{name} + (@Max 0 {sensor})")
+
+        for name, variable in (
+            ("GenProduced", "Facility Total Produced Electricity Rate"),
+            ("GenSurplus", "Facility Total Surplus Electricity Rate"),
+        ):
+            idf["EnergyManagementSystem:Sensor"].append([name, "Whole Building", variable])
+        lines += [
+            "SET GenSeconds = SystemTimeStep * 3600",
+            "SET GenRenew = GenPV + GenWind",
+            "SET GenPVShare = 0",
+            "IF GenRenew > 0",
+            "SET GenPVShare = GenPV / GenRenew",
+            "ENDIF",
+            "SET GenDischargePV = 0",
+            "SET GenDischargeWind = 0",
+            "SET GenCharge = 0",
+        ]
+        storage = idf["ElectricLoadCenter:Storage:Simple"]
+        if len(storage):
+            # Current EPlusSimple combines all ESS into one AC bank; initial
+            # charge equals minimum SOC. Native EP resets it after warmup.
+            obj = storage[0]
+            eta_c = obj["Nominal Energetic Efficiency for Charging"]
+            eta_d = obj["Nominal Discharging Energetic Efficiency"]
+            for variable in ("GenStoredPV", "GenStoredWind"):
+                idf["EnergyManagementSystem:GlobalVariable"].append([variable])
+            reset = "ResetGenerationUse"
+            idf["EnergyManagementSystem:Program"].append([
+                reset, "SET GenStoredPV = 0", "SET GenStoredWind = 0",
+            ])
+            for point in ("BeginNewEnvironment", "AfterNewEnvironmentWarmUpIsComplete"):
+                idf["EnergyManagementSystem:ProgramCallingManager"].append([
+                    reset + point, point, reset,
+                ])
+            for name, variable in (
+                ("GenChargeRate", "Electric Storage Charge Power"),
+                ("GenDischargeRate", "Electric Storage Discharge Power"),
+            ):
+                idf["EnergyManagementSystem:Sensor"].append([name, obj["Name"], variable])
+            lines += [
+                "SET GenCharge = @Min GenRenew (@Max 0 GenChargeRate)",
+                "SET GenDischarge = @Max 0 GenDischargeRate",
+                "SET GenStored = GenStoredPV + GenStoredWind",
+                "IF GenStored > 0",
+                "SET GenStoreShare = GenStoredPV / GenStored",
+                f"SET GenWithdraw = @Min GenStored (GenDischarge * GenSeconds / {eta_d})",
+                f"SET GenDischargePV = GenWithdraw * GenStoreShare * {eta_d} / GenSeconds",
+                f"SET GenDischargeWind = GenWithdraw * (1 - GenStoreShare) * {eta_d} / GenSeconds",
+                "SET GenStoredPV = @Max 0 (GenStoredPV - GenWithdraw * GenStoreShare)",
+                "SET GenStoredWind = @Max 0 (GenStoredWind - GenWithdraw * (1 - GenStoreShare))",
+                "ENDIF",
+                f"SET GenStoredPV = GenStoredPV + GenCharge * GenPVShare * GenSeconds * {eta_c}",
+                f"SET GenStoredWind = GenStoredWind + GenCharge * (1 - GenPVShare) * GenSeconds * {eta_c}",
+            ]
+
+        lines += [
+            "SET GenAvailablePV = GenPV - GenCharge * GenPVShare + GenDischargePV",
+            "SET GenAvailableWind = GenWind - GenCharge * (1 - GenPVShare) + GenDischargeWind",
+            "SET GenAvailable = GenAvailablePV + GenAvailableWind",
+            "SET GenOnsite = @Max 0 (GenProduced - GenSurplus)",
+            "SET GenRenewUsed = @Min GenOnsite GenAvailable",
+            "SET GenUsedPV = 0",
+            "SET GenUsedWind = 0",
+            "IF GenAvailable > 0",
+            "SET GenUsedPV = GenRenewUsed * GenAvailablePV / GenAvailable * GenSeconds",
+            "SET GenUsedWind = GenRenewUsed * GenAvailableWind / GenAvailable * GenSeconds",
+            "ENDIF",
+            "SET GenUsedFC = (@Min GenFC (@Max 0 (GenOnsite - GenRenewUsed))) * GenSeconds",
+        ]
+        idf["EnergyManagementSystem:Program"].append([program, *lines])
+        idf["EnergyManagementSystem:ProgramCallingManager"].append([
+            f"{program}Manager", "EndOfSystemTimestepBeforeHVACReporting", program,
+        ])
+        table = ["EPS_GENERATION_USE_MONTHLY", 6]
+        for name, variable in (("PV", "GenUsedPV"), ("WIND", "GenUsedWind"), ("FUEL_CELL", "GenUsedFC")):
+            output = f"Generation Used {name}"
+            meter = f"EPS_GENERATION_USED_{name}"
+            idf["EnergyManagementSystem:OutputVariable"].append([
+                output, variable, "Summed", "SystemTimestep", program, "J",
+            ])
+            idf["Meter:Custom"].append([meter, "Generic", "EMS", output])
+            table.extend([meter, "SumOrAverage"])
+        idf["Output:Table:Monthly"].append(table)
+
+    @staticmethod
     def add_fuel_cell_outputs(idf:IDF, systems:list[FuelCell]) -> None:
         
         if not systems:
@@ -1079,6 +1185,7 @@ class EnergyModel:
                 idf.append(*fuel_cell.to_idf_object(demand_meter=demand_meter))
 
             EnergyModel.add_fuel_cell_outputs(idf, fuel_cells)
+            EnergyModel.add_generation_utilization_outputs(idf)
             self.add_fuel_cell_hotwater_preheat(idf, fuel_cells)
             self.add_auxiliary_outputs(idf)
 
