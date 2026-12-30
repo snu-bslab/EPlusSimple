@@ -6,10 +6,10 @@
 # built-in modules
 from __future__ import annotations
 import re
+import csv
 from types import SimpleNamespace
 
 # third-party modules
-import pandas as pd
 
 # local modules
 from ..constants import (
@@ -533,10 +533,21 @@ class KoreanUsageProfileExtended(KoreanUsageProfile):
 
 
 def read_csv_without_units(filepath:str, encoding:str="utf-8") -> pd.DataFrame:
+    import pandas as pd
     df = pd.read_csv(filepath, encoding=encoding)
     df.columns = [re.sub(r"\s*\[.+\]", "", str(col)) for col in df.columns]
     return df
 
+def _read_profile_rows(filepath:str, decimal_columns:tuple[str,...]=()):
+    with open(filepath, encoding="utf-8-sig", newline="") as file:
+        for row in csv.DictReader(file):
+            row = {re.sub(r"\s*\[.+\]", "", key): value for key, value in row.items()}
+            yield {
+                key: value if key in ("Name", "Vacations") else
+                float(value) if key in decimal_columns else int(value)
+                for key, value in row.items()
+            }
+            
 Profile._DB.update({
     row["Name"]: KoreanUsageProfile(
         row["Name"],
@@ -559,7 +570,7 @@ Profile._DB.update({
         operate_in_saturday  = bool(row["Saturday"] ),
         operate_in_sunday    = bool(row["Sunday"]   ),
         operate_in_holiday   = bool(row["Holiday"]  ),
-        vacations= [] if pd.isna(row["Vacations"]) else [
+        vacations= [
             (
                 (int(start_month), int(start_day)),
                 (int(end_month), int(end_day))
@@ -568,7 +579,7 @@ Profile._DB.update({
         ],
         ID=f"{SpecialTag.DB}{row["Name"]}"
     )
-    for _, row in read_csv_without_units(KoreanUsageProfile.datapath,).iterrows()
+    for row in _read_profile_rows(KoreanUsageProfile.datapath, ("Ventilation", "Occupancy"))
 })
 
 Profile._DB.update({
@@ -593,7 +604,7 @@ Profile._DB.update({
         operate_in_saturday  = bool(row["Saturday"] ),
         operate_in_sunday    = bool(row["Sunday"]   ),
         operate_in_holiday   = bool(row["Holiday"]  ),
-        vacations= [] if pd.isna(row["Vacations"]) else [
+        vacations= [
             (
                 (int(start_month), int(start_day)),
                 (int(end_month), int(end_day))
@@ -602,5 +613,5 @@ Profile._DB.update({
         ],
         ID=f"{SpecialTag.DB}{row['Name']}"
     )
-    for _, row in read_csv_without_units(KoreanUsageProfileExtended.datapath).iterrows()
+    for row in _read_profile_rows(KoreanUsageProfileExtended.datapath)
 })

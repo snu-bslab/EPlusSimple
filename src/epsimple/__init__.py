@@ -13,25 +13,6 @@ if sys.version_info < PackageInfo.REQUIRED_PYTHON:
         f"You are using Python {sys.version} at {sys.executable}"
     )
 
-
-from .utils import check_modules
-
-# check required 3rd-party modules
-module_validity, missing_module = check_modules([
-    "pandas",
-    "numpy" ,
-    "tqdm"  ,
-])
-
-# if any required module is not installed,
-# fail to import the epsimple module
-if module_validity != 0:
-    raise ImportError(
-        f"Failed to import {PackageInfo.NAME} because required Python modules are not installed: "
-        f"{', '.join(missing_module)}"
-    )
-
-
 # ---------------------------------------------------------------------------- #
 #                               INTERNAL IMPORTS                               #
 # ---------------------------------------------------------------------------- #

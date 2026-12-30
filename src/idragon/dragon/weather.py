@@ -12,7 +12,6 @@ from calendar import monthrange
 from typing import TYPE_CHECKING
 
 # third-party modules
-import pandas as pd
 
 # local modules
 from ..imugi import IdfObject
@@ -92,21 +91,18 @@ class EnergyPlusWeather:
             "elevation": float(location[9]),
         }
 
-        self.data = pd.DataFrame(rows, columns=self.COLUMNS)
-        for column in self.COLUMNS:
-            if column not in ("data_source_flags", "present_weather_codes"):
-                self.data[column] = pd.to_numeric(self.data[column], errors="coerce")
-
-        # Validate the inputs used by Q7; preserve other EPW missing-value codes.
-        month = self.data["month"]
-        temperature = self.data["dry_bulb_temperature"]
-        if not month.isin(range(1, 13)).all() or not temperature.between(-70, 70).all():
-            raise ValueError("Invalid or missing EPW month or outdoor dry-bulb temperature.")
-
-        temperatures = [
-            self.data.loc[month == m, "dry_bulb_temperature"].tolist()
-            for m in range(1, 13)
-        ]
+        self._rows = rows
+        self._data = None
+        temperatures = [[] for _ in range(12)]
+        for row in rows:
+            try:
+                month = float(row[1])
+                temperature = float(row[6])
+            except ValueError:
+                raise ValueError("Invalid or missing EPW month or outdoor dry-bulb temperature.")
+            if month not in range(1, 13) or not -70 <= temperature <= 70:
+                raise ValueError("Invalid or missing EPW month or outdoor dry-bulb temperature.")
+            temperatures[int(month)-1].append(temperature)
         self.monthly_hours = tuple(len(values) for values in temperatures)
         for m, hours in enumerate(self.monthly_hours, start=1):
             expected = monthrange(2025, m)[1] * 24
@@ -129,6 +125,17 @@ class EnergyPlusWeather:
             if not math.isfinite(depth) or depth <= 0 or any(not math.isfinite(v) or not -70 <= v <= 70 for v in values):
                 raise ValueError("Invalid or missing EPW ground temperatures.")
             self.ground_temperatures[depth] = values
+
+    @property
+    def data(self):
+        # Full hourly DataFrame is optional; the simulation uses native monthly data.
+        if self._data is None:
+            import pandas as pd
+            self._data = pd.DataFrame(self._rows, columns=self.COLUMNS)
+            for column in self.COLUMNS:
+                if column not in ("data_source_flags", "present_weather_codes"):
+                    self._data[column] = pd.to_numeric(self._data[column], errors="coerce")
+        return self._data
 
     @property
     def annual_ground_temperature(self) -> float:

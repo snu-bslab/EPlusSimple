@@ -33,7 +33,6 @@ from collections import (
 )
 
 # third-party modules
-import pandas as pd
 from tqdm import tqdm
 
 # local modules
@@ -69,89 +68,101 @@ class VersionIdentificationError(Exception):
 #                                AUXILIARY CLASS                               #
 # ---------------------------------------------------------------------------- #
 
-class IdfObjectLinkedDataFrame(pd.DataFrame):
-    """ Context manager dataframe designed to 
-    edit IdfObjectList instance in a dataframe format
-    * initiated by 'as_dataframe' method of IdfObjectList instance
-    * Cannot modify the column names
-    * Values are not continuously synchronized; they are synchronized when exiting the context manager
-    
-    Examples
-    --------
-    >>> idf = IDF((9,6,0))
-    >>> with idf["object_name"].as_dataframe() as df:
-    ...    df.iloc[index, col] = something
-    >>>
-    >>> idf["object_name"][index][col]
-    something
-    """
+def __getattr__(name):
+    if name != "IdfObjectLinkedDataFrame":
+        raise AttributeError(name)
+    if name in globals():
+        return globals()[name]
 
-    def __init__(self, idf_object_list:IdfObjectList) -> None:
-        
-        # filter unnecessary warning
-        warnings.filterwarnings("ignore", category=UserWarning, message=".*attribute name.*")
-        
-        # create dataframe from the given IdfObjectList and link
-        super().__init__(idf_object_list.to_dataframe())
-        self.__linked = idf_object_list
+    import pandas as pd
 
-    """ special properties
-    """
+    class IdfObjectLinkedDataFrame(pd.DataFrame):
+        """ Context manager dataframe designed to 
+        edit IdfObjectList instance in a dataframe format
+        * initiated by 'as_dataframe' method of IdfObjectList instance
+        * Cannot modify the column names
+        * Values are not continuously synchronized; they are synchronized when exiting the context manager
     
-    @property
-    def columns(self) -> list[str]:
-        return super().columns
-    
-    @columns.setter
-    def columns(self, value:Any) -> None:
-        # setting columns are not allowed
-        raise AttributeError(
-            f"Cannot modify the columns of IdfObjectList-linked dataframe"
-        )
-    
-    @property
-    def linked(self) -> IdfObjectList:
-        return self.__linked
-    
-    """ Context Manager
-    """
-    
-    def __enter__(self) -> IdfObjectLinkedDataFrame:
+        Examples
+        --------
+        >>> idf = IDF((9,6,0))
+        >>> with idf["object_name"].as_dataframe() as df:
+        ...    df.iloc[index, col] = something
+        >>>
+        >>> idf["object_name"][index][col]
+        something
         """
-        Returns
-        -------
-            IdfObjectLinkedDataFrame: linked DataFrame
+
+        def __init__(self, idf_object_list:IdfObjectList) -> None:
+        
+            # filter unnecessary warning
+            warnings.filterwarnings("ignore", category=UserWarning, message=".*attribute name.*")
+        
+            # create dataframe from the given IdfObjectList and link
+            super().__init__(idf_object_list.to_dataframe())
+            self.__linked = idf_object_list
+
+        """ special properties
         """
-        return self
     
-    def __exit__(self,
-        exc_type:type|None     ,
-        exc_val :Exception|None,
-        exc_tb  :object|None   ,
-        ) -> None:
-        """ Synchronize the data of the dataframe and the linked IdfObjectList and exit
-        * Raised exceptions are propagated
-        
-        Args
-        ----
-            exc_type (type | None)     : Type of the raised exception
-            exc_val  (Exception | None): Instance of the raised exception
-            exc_tb   (object | None)   : Traceback of the raised exception
+        @property
+        def columns(self) -> list[str]:
+            return super().columns
+    
+        @columns.setter
+        def columns(self, value:Any) -> None:
+            # setting columns are not allowed
+            raise AttributeError(
+                f"Cannot modify the columns of IdfObjectList-linked dataframe"
+            )
+    
+        @property
+        def linked(self) -> IdfObjectList:
+            return self.__linked
+    
+        """ Context Manager
         """
+    
+        def __enter__(self) -> IdfObjectLinkedDataFrame:
+            """
+            Returns
+            -------
+                IdfObjectLinkedDataFrame: linked DataFrame
+            """
+            return self
+    
+        def __exit__(self,
+            exc_type:type|None     ,
+            exc_val :Exception|None,
+            exc_tb  :object|None   ,
+            ) -> None:
+            """ Synchronize the data of the dataframe and the linked IdfObjectList and exit
+            * Raised exceptions are propagated
         
-        # reset setting of the ignored warning
-        warnings.simplefilter("default", UserWarning)
+            Args
+            ----
+                exc_type (type | None)     : Type of the raised exception
+                exc_val  (Exception | None): Instance of the raised exception
+                exc_tb   (object | None)   : Traceback of the raised exception
+            """
         
-        # synchronize the data
-        self.linked.data = [
-            IdfObject(self.linked.idd, self.linked, row.values) for _, row in self.iterrows()
-            ]
+            # reset setting of the ignored warning
+            warnings.simplefilter("default", UserWarning)
         
-        # check validity, if required by IDF instance
-        if self.linked.ensure_validity:
-            self.linked.check_validity()
+            # synchronize the data
+            self.linked.data = [
+                IdfObject(self.linked.idd, self.linked, row.values) for _, row in self.iterrows()
+                ]
         
-        return
+            # check validity, if required by IDF instance
+            if self.linked.ensure_validity:
+                self.linked.check_validity()
+        
+            return
+
+    IdfObjectLinkedDataFrame.__qualname__ = "IdfObjectLinkedDataFrame"
+    globals()[name] = IdfObjectLinkedDataFrame
+    return IdfObjectLinkedDataFrame
 
 
 class StaticIndexedDict(UserDict):
@@ -2025,6 +2036,7 @@ class IdfObjectList(UserList):
     def to_dataframe(self) -> pd.DataFrame:
         """ construct a dataframe with field values
         """
+        import pandas as pd
         return pd.DataFrame([idf_object.data for idf_object in self])
         
     def as_dataframe(self) -> IdfObjectLinkedDataFrame:
@@ -2041,7 +2053,8 @@ class IdfObjectList(UserList):
         something
         """
         
-        return IdfObjectLinkedDataFrame(self)
+        return __getattr__("IdfObjectLinkedDataFrame")(self)
+
     
     
     """ edit items (data)

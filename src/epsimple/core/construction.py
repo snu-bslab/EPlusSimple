@@ -5,6 +5,7 @@
 
 # built-in modules
 from __future__ import annotations
+import csv
 import math
 from copy     import deepcopy
 from enum     import Enum
@@ -13,7 +14,6 @@ from datetime import datetime
 from typing   import Literal
 
 # third-party modules
-import pandas as pd
 
 # local modules
 from idragon import (
@@ -200,22 +200,18 @@ class Material:
     @staticmethod
     def load_DB() -> None:
         
-        # load dataframe from csv file
-        df_material = pd.read_csv(Material._DB_filepath)
-        df_material.set_index("name", inplace=True)
-        
-        # set the database
-        Material._DB = {
-            row.name: Material(
-                row.name,
-                row["conductivity"] ,
-                row["density"]      ,
-                row["heat_capacity"],
-                type=row["type"],
-                ID = f"{SpecialTag.DB}{row.name}"
-            )
-            for _, row in df_material.iterrows()
-        }
+        with open(Material._DB_filepath, encoding="utf-8-sig", newline="") as file:
+            Material._DB = {
+                row["name"]: Material(
+                    row["name"],
+                    float(row["conductivity"]),
+                    int(row["density"]),
+                    int(row["heat_capacity"]),
+                    type=row["type"],
+                    ID=f"{SpecialTag.DB}{row['name']}",
+                )
+                for row in csv.DictReader(file)
+            }
     
     @staticmethod
     def get_DB(
@@ -540,23 +536,20 @@ class SurfaceConstruction:
     @staticmethod
     def load_DB() -> None:
         
-        # load dataframe from csv file
-        df_surface_construction = pd.read_csv(SurfaceConstruction._DB_filepath)
-        df_surface_construction["시행일자"] = df_surface_construction["시행일자"].map(lambda v: str(v))
-        df_surface_construction.set_index(["시행일자","부위","외기조건","용도","지역"], inplace=True)
-        
-        # set the database
+        with open(SurfaceConstruction._DB_filepath, encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.DictReader(file))
         SurfaceConstruction._DB = {
-            (row.name): SurfaceConstruction.create_simply(
-                "&".join(row.name),
+            key: SurfaceConstruction.create_simply(
+                "&".join(key),
                 float(row["열관류율"]),
-                ID = f"{SpecialTag.DB}{'&'.join(row.name)}"
+                ID=f"{SpecialTag.DB}{'&'.join(key)}",
             )
-            for _, row in df_surface_construction.iterrows()
+            for row in rows
+            for key in [tuple(row[field] for field in ("시행일자", "부위", "외기조건", "용도", "지역"))]
         }
         SurfaceConstruction.REGULATION_DATES = [
             datetime.strptime(datestr, r"%Y%m%d")
-            for datestr in sorted(set(df_surface_construction.index.get_level_values("시행일자")))
+            for datestr in sorted({row["시행일자"] for row in rows})
         ]
     
     @staticmethod
@@ -886,20 +879,17 @@ class FenestrationConstruction:
     @staticmethod
     def load_DB() -> None:
         
-        # load dataframe from csv file
-        df_fenestration_construction = pd.read_csv(FenestrationConstruction._DB_filepath)
-        df_fenestration_construction.set_index(["창개수","로이유리","아르곤","열교차단재","창틀","공기층"], inplace=True)
-        
-        # set the database
-        FenestrationConstruction._DB = {
-            (row.name): FenestrationConstruction(
-                "&".join(row.name),
-                float(row["열관류율"]),
-                float(row["SHGC"]),
-                ID = f"{SpecialTag.DB}{'&'.join(row.name)}"
-            )
-            for _, row in df_fenestration_construction.iterrows()
-        }
+        with open(FenestrationConstruction._DB_filepath, encoding="utf-8-sig", newline="") as file:
+            FenestrationConstruction._DB = {
+                key: FenestrationConstruction(
+                    "&".join(key),
+                    float(row["열관류율"]),
+                    float(row["SHGC"]),
+                    ID=f"{SpecialTag.DB}{'&'.join(key)}",
+                )
+                for row in csv.DictReader(file)
+                for key in [tuple(row[field] for field in ("창개수", "로이유리", "아르곤", "열교차단재", "창틀", "공기층"))]
+            }
     
     @staticmethod
     def get_DB(

@@ -292,12 +292,13 @@ def convert_inputformat(
             idf.write(output_filepath)
             return
 
-
 def _debug_one_excel(filepath: str) -> tuple[dict, ReportCode]:
     """
     multiprocessing에서 호출하기 위한 단일 파일 debug 함수.
     Windows에서는 top-level 함수여야 합니다.
     """
+    from .debug import debug_excel, report_result, report_to_records
+
     exceptions, warnings = debug_excel(filepath)
     code, report = report_result(exceptions, warnings)
 
@@ -367,6 +368,7 @@ def debug(
         codes.append(code)
 
     # merge file-level codes
+    from .debug import merge_report_codes
     final_code = merge_report_codes(codes)
 
     # make a flat report for launcher table

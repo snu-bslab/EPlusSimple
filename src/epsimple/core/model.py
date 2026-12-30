@@ -7,6 +7,7 @@
 from __future__ import annotations
 import os
 import re
+import csv
 import sys
 import json
 import math
@@ -24,7 +25,6 @@ from copy     import (
 
 # third-party modules
 from tqdm import tqdm
-import pandas as pd
 
 # local modules
 import idragon
@@ -96,8 +96,14 @@ from ..constants import (
 #                                   VARIABLES                                  #
 # ---------------------------------------------------------------------------- #
 
-ADDR_WEATHER_TABLE = pd.read_csv(os.path.join(Directory.WEATHER_META_DIR, "행정구역별기상데이터.csv")).set_index("행정구역명")
-CLIMATE_TABLE      = pd.read_csv(os.path.join(Directory.WEATHER_META_DIR, "기후지역.csv"          )).set_index("행정구역명")
+with open(Directory.WEATHER_META_DIR / "행정구역별기상데이터.csv", encoding="utf-8-sig", newline="") as file:
+    ADDR_WEATHER_TABLE = {row["행정구역명"]: row for row in csv.DictReader(file)}
+    
+with open(Directory.WEATHER_META_DIR / "기후지역.csv", encoding="utf-8-sig", newline="") as file:
+    CLIMATE_TABLE = {
+        row["행정구역명"]: {key: value for key, value in row.items() if key.isdigit()}
+        for row in csv.DictReader(file)
+    }
 
 # ---------------------------------------------------------------------------- #
 #                                  EXCEPTIONS                                  #
@@ -128,20 +134,20 @@ def address_to_weather(
     vintage:datetime,
     ) -> tuple[str, str, str]:
     
-    if address not in ADDR_WEATHER_TABLE.index:
+    if address not in ADDR_WEATHER_TABLE:
         raise InvalidAddressError(
             f"Unknown region name: '{address}'. "
             "Use an exact region name from the address database."
         )
 
-    sigungu_info = ADDR_WEATHER_TABLE.loc[address]
+    sigungu_info = ADDR_WEATHER_TABLE[address]
     
     terrain = sigungu_info["terrain"]
     weather_location = sigungu_info["기상지역명"]
     weather_filepath = Directory.WEATHER_DATA_DIR /  sigungu_info["EPW파일명"]
     
-    vintage_climate = CLIMATE_TABLE.at[address, max(datestr for datestr in CLIMATE_TABLE.columns if datestr <= vintage.strftime(r"%Y%m%d"))]
-    current_climate = CLIMATE_TABLE.at[address, max(datestr for datestr in CLIMATE_TABLE.columns if datestr <= datetime.now().strftime(r"%Y%m%d"))]
+    vintage_climate = CLIMATE_TABLE[address][max(datestr for datestr in CLIMATE_TABLE[address] if datestr <= vintage.strftime(r"%Y%m%d"))]
+    current_climate = CLIMATE_TABLE[address][max(datestr for datestr in CLIMATE_TABLE[address] if datestr <= datetime.now().strftime(r"%Y%m%d"))]
     
     return terrain, vintage_climate, current_climate, weather_location, weather_filepath
 

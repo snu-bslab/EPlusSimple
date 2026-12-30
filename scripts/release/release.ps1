@@ -900,7 +900,7 @@ function Invoke-ReleaseRuntimeSmokeTest {
         -Arguments @(
             '-s',
             '-c',
-            'import epsimple, idragon, pandas, numpy, tqdm, openpyxl; print(epsimple.__version__); print(idragon.__version__)'
+            'import epsimple, idragon, tqdm, openpyxl; print(epsimple.__version__); print(idragon.__version__)'
         ) `
         -WorkingDirectory $ReleaseDir `
         -Description 'release runtime import check'

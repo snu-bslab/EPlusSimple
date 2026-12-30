@@ -4,6 +4,7 @@
 # ------------------------------------------------------------------------ #
 
 # built-in modules
+import pandas as pd
 import os
 import re
 import sys
@@ -27,61 +28,7 @@ import pandas as pd
 # local modules
 from .constants import Unit
 if TYPE_CHECKING:
-    from .core.construction import SurfaceConstruction
-
-# ---------------------------------------------------------------------------- #
-#                              PACKAGE MANAGEMENT                              #
-# ---------------------------------------------------------------------------- #
-
-def check_modules(modules:list[str]):
-    
-    # check if all required modules are importable
-    missing_module = []
-    for mod in modules:
-        try:
-            importlib.import_module(mod)
-        except ImportError:
-                missing_module.append(mod)
-    
-    # If any modules are missing,
-    if missing_module:
-        
-        # check whether the user wants to install the modules
-        print(
-            f"Required modules that are not installed: {', '.join(missing_module)}"
-        )
-        want_import = input("Do you want to install the modules? [Y/N]")
-        
-        if want_import == "Y":
-            
-            # install missing modules and check failures
-            failed_module = [] 
-            for mod in missing_module:
-                result = subprocess.run([sys.executable, "-m", "pip", "install", mod])
-                if result.returncode != 0:
-                    failed_module.append(mod)
-            
-            # if failed module exists,
-            # return error code (1)
-            if failed_module:
-                print(f"Failed to install: {', '.join(failed_module)}")
-                return 1, failed_module
-            
-            # else (successfully installed all required modules),
-            # return normal code (0)
-            else:
-                return 0, []
-        
-        # if the user does not want to install modules automatically,
-        # return error code (1)
-        else:
-            return 1, missing_module
-    
-    # if there's no missing module,
-    # return normal code (0)
-    else:
-        return 0, []
-    
+    from .core.construction import SurfaceConstruction  
     
 # ---------------------------------------------------------------------------- #
 #                                SIMULATION META                               #
@@ -368,6 +315,7 @@ def _assign_id(
 def _replace_nan_to_none(
     obj:Any
     ) -> Any:
+    import pandas as pd
     
     # recursively apply the function to the items: dict
     if isinstance(obj, dict):
@@ -389,6 +337,7 @@ def _name_to_id(
     df  :pd.DataFrame,
     name:str         ,
     ) -> str:
+    import pandas as pd
     
     # If no name is provided, return None (for json: null)
     # This is designed for empty use of the reference inputs (e.g. zone:supply_system_heating_id)
@@ -414,6 +363,7 @@ def _name_to_id(
 def _preprocess_excel_dict(
     excel_dict: dict[str, pd.DataFrame]
     ) -> dict[str, pd.DataFrame]:
+    import pandas as pd
     
     # Filter unused sheets
     excel_dict = {k:v for k,v in excel_dict.items() if k in VALID_COLUMNS.keys()}
@@ -442,6 +392,7 @@ def _rename_properties(
     row_dict  :dict,
     *args:tuple[str, str] # [mapper key name, row column name]
     ) -> None:
+    import pandas as pd
     
     for key, col in args:
         
@@ -476,6 +427,7 @@ def _group_systems_by_type(
 def _convert_source_systems(
     df_source:pd.DataFrame
     ) -> dict[str, list[dict]]:
+    import pandas as pd
     
     # Define required properties by the source system type
     VALID_PROPERTIES = {
@@ -692,6 +644,7 @@ def _convert_surfaces(
 def _ventilation_count(
     row:pd.Series
     ) -> int:
+    import pandas as pd
     
     # An empty '대수' cell means a single unit
     count = row["count"]
@@ -830,6 +783,7 @@ def _convert_construction_surface(
 def _defined_layer_numbers(
     row:dict|pd.Series
     ) -> list[int]:
+    import pandas as pd
 
     # Numbers of the layer columns holding a material,
     # in the outside-to-inside order of the sheet
@@ -851,7 +805,7 @@ def _parse_regulated_wall_position(
         * n                  : '레이어n 뒤', between the n-th and the (n+1)-th layers
         * MAX_SURFACE_LAYERS : '최내측', behind the last layer
     """
-
+    import pandas as pd
     if pd.isna(value):
         return None
 
@@ -936,7 +890,8 @@ def _resolve_regulated_wall_layers(
     The grjson is modified in place: 'surface_constructions', 'materials',
     and the 'construction_id' of the surfaces.
     """
-
+    import pandas as pd
+    
     # Positions of the regulated wall by the construction id
     positions = {}
     for _, row in df_construction_surface.iterrows():
@@ -1099,6 +1054,7 @@ def excel2grjson(
         * if save==False, returns None
         * if explicitly provided and save==True, the same path is returned
     """
+    import pandas as pd
     
     # filter warnings
     warnings.filterwarnings("ignore", message="Data Validation extension is not supported and will be removed")
