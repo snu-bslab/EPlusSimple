@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import math
 import warnings
+import datetime
 from pathlib import Path
 from calendar import monthrange
 from typing import TYPE_CHECKING
@@ -21,10 +22,12 @@ from .profile import (
     Schedule,
     ScheduleType,
 )
+from ..constants import THERMAL
+from .hvac import AirHandlingUnit
 
 if TYPE_CHECKING:
     from .shape import Zone
-
+    from .model import EnergyModel
 
 # ---------------------------------------------------------------------------- #
 #                                    CLASSES                                   #
@@ -355,3 +358,138 @@ class EnergyPlusWeather:
             IdfObject("Schedule:Compact", fields),
             IdfObject("SurfaceProperty:OtherSideCoefficients", [boundary_name, 0, 1, 1, 0, 0, 0, 0, schedule_name]),
         ]
+
+    def get_steady_state_loads(self, em:EnergyModel, *, as_dataframe:bool=True) -> dict:
+        """Approximate signed hourly design loads in W; 8760 rows per conditioned zone."""
+
+        data = [row for row in self._rows if not (int(row[1]) == 2 and int(row[2]) == 29)]
+        if len(data) != 365*24:
+            raise ValueError("Sizing period selection requires 365 hourly days.")
+        temperature = [float(row[6]) for row in data]
+        ghi = [float(row[13]) for row in data]
+        dni = [float(row[14]) for row in data]
+        dhi = [float(row[15]) for row in data]
+        ground = [self.monthly_outdoor_temperatures[int(row[1])-1] for row in data]
+
+        # NOAA General Solar Position Calculations: hourly midpoint.
+        # https://gml.noaa.gov/grad/solcalc/solareqns.PDF
+        phi = math.radians(self.location["latitude"])
+        sun = []
+        for i in range(8760):
+            day, hour = i//24, i%24+.5
+            g = 2*math.pi/365*(day+(hour-12)/24)
+            eq = 229.18*(.000075+.001868*math.cos(g)-.032077*math.sin(g)-.014615*math.cos(2*g)-.040849*math.sin(2*g))
+            dec = .006918-.399912*math.cos(g)+.070257*math.sin(g)-.006758*math.cos(2*g)+.000907*math.sin(2*g)-.002697*math.cos(3*g)+.00148*math.sin(3*g)
+            ha = math.radians((hour*60+eq+4*self.location["longitude"]-60*self.location["time_zone"])/4-180)
+            sun.append((
+                -math.cos(dec)*math.sin(ha),
+                math.cos(phi)*math.sin(dec)-math.sin(phi)*math.cos(dec)*math.cos(ha),
+                math.sin(phi)*math.sin(dec)+math.cos(phi)*math.cos(dec)*math.cos(ha),
+            ))
+        az = math.radians(em.north_axis)
+        solcache, pcache = {}, {}
+        loads = {}
+        for zone in em.conditioned_zones:
+            profile = zone.profile
+            area = zone.floor_area
+            if area <= 0:
+                continue
+            height = max(v.z for s in zone.surface for v in s.vertex)-min(v.z for s in zone.surface for v in s.vertex)
+            key = id(profile)
+            if key not in pcache:
+                pcache[key] = tuple(
+                    [v for day in schedule.dayschedules for v in day.data[5::6]]
+                    if isinstance(schedule, Schedule) else [0.0]*8760
+                    for schedule in (
+                        profile.hvac_availability, profile.heating_setpoint,
+                        profile.cooling_setpoint, profile.occupant,
+                        profile.lighting, profile.equipment,
+                    )
+                )
+            availability, heatset, coolset, occupant, lighting, equipment = pcache[key]
+            active = [v>0 for v in availability]
+            if not any(active):
+                continue
+            ua = ug = 0.
+            solar = [0.0]*8760
+            for surface in zone.surface:
+                if surface.boundary not in ("outdoors","ground") or not isinstance(surface.construction,Construction):
+                    continue
+                # Nominal opaque surface films: Rsi 0.13 + Rse 0.04 (m2 K/W).
+                u = 1/(1/surface.construction.U+.17)
+                if surface.boundary == "ground":
+                    ug += u*surface.area
+                    continue
+                x,y,z = surface.normal.x,surface.normal.y,surface.normal.z
+                normal = (round(x*math.cos(az)+y*math.sin(az),8),round(-x*math.sin(az)+y*math.cos(az),8),round(z,8))
+                if normal not in solcache:
+                    nx,ny,nz = normal
+                    solcache[normal] = [
+                        direct*max(0,sx*nx+sy*ny+sz*nz)*(sz>0)+diffuse*(1+nz)/2+.2*global_rad*(1-nz)/2
+                        for (sx,sy,sz),direct,diffuse,global_rad in zip(sun,dni,dhi,ghi)
+                    ]
+                ar = max(0,surface.area-sum(w.area for w in surface.window)-sum(d.area for d in surface.door))
+                ua += u*ar+sum(w.area*w.glazing.U for w in surface.window)+sum(d.area*d.construction.U for d in surface.door)
+                absorptance = getattr(surface.construction.layers[0].material,"solar_absorptance",.6)
+                coefficient = .04*absorptance*u*ar+sum(w.area*w.glazing.G for w in surface.window)
+                solar = [old+rad*coefficient for old,rad in zip(solar,solcache[normal])]
+            qinf = zone.infiltration*area*height/3600
+            erv = [s for s in zone.supply.systems if isinstance(s,AirHandlingUnit)] or ([zone.ventilation] if zone.ventilation else [])
+            eh = sum(o.heating_efficiency for o in erv)/len(erv) if erv else 0.
+            ec = sum(o.cooling_efficiency for o in erv)/len(erv) if erv else 0.
+            heating, cooling = [], []
+            for t,g,h,c,o,l,e,r in zip(temperature,ground,heatset,coolset,occupant,lighting,equipment,solar):
+                qoa = .0083*o*area
+                # Sensible fraction 0.6 is a screening assumption; no latent load.
+                gain = (o*THERMAL.PEOPLE_ACTIVITY_LEVEL.value*.6+l*(zone.light_density or 0)+e)*area+r
+                cooling.append(ua*(t-c)+ug*(g-c)+1.2*1006*(qinf+qoa*(1-ec))*(t-c)+gain)
+                # ASHRAE Fundamentals Ch.18: gross heating loss, simplified peak screen.
+                # https://handbook.ashrae.org/Handbooks/F25/SI/F25_Ch18/F25_Ch18_si.aspx
+                heating.append(ua*(h-t)+ug*(h-g)+1.2*1006*(qinf+qoa*(1-eh))*(h-t))
+            heatable, coolable = zone.supply.heatable, zone.supply.coolable
+            loads[zone.name] = {
+                "outdoor_temperature":temperature,
+                "cooling_setpoint":coolset,
+                "hvac_available":active,
+                "heating_available":[v and heatable for v in active],
+                "cooling_available":[v and coolable for v in active],
+                "heating":heating,
+                "cooling":cooling,
+            }
+        if as_dataframe:
+            import pandas as pd
+            return {name:pd.DataFrame(values) for name,values in loads.items()}
+        return loads
+    
+    def get_sizing_period_objects(self, em:EnergyModel) -> list[IdfObject]:
+        """Select one heating and two cooling design dates, using the actual calendar."""
+
+        selected = [False]*365
+        for data in self.get_steady_state_loads(em,as_dataframe=False).values():
+            active = data["hvac_available"]
+            active_days = [any(active[i:i+24]) for i in range(0,8760,24)]
+            candidates = []
+            for loads, mask in (
+                (data["heating"],data["heating_available"]),
+                (data["cooling"],[a and t>=c for a,t,c in zip(data["cooling_available"],data["outdoor_temperature"],data["cooling_setpoint"])]),
+                (data["cooling"],[a and t<c for a,t,c in zip(data["cooling_available"],data["outdoor_temperature"],data["cooling_setpoint"])]),
+            ):
+                indices = [i for i,value in enumerate(mask) if value]
+                if indices:
+                    # max preserves the first index on a tie, as numpy.argmax.
+                    candidates.append(max(indices,key=loads.__getitem__)//24)
+            for day in candidates:
+                lo,hi = max(0,day-7),min(364,day+7)
+                within = [i for i in range(lo,hi+1) if active_days[i]]
+                if within:
+                    selected[within[0]:within[-1]+1] = [True]*(within[-1]-within[0]+1)
+        base = datetime.date(Setting.DEFAULT_YEAR,1,1)
+        edges = [i for i in range(366) if (selected[i] if i<365 else False) != (selected[i-1] if i>0 else False)]
+        periods = []
+        for i,(start,stop) in enumerate(zip(edges[::2],edges[1::2]),1):
+            begin = base+datetime.timedelta(days=start)
+            end = base+datetime.timedelta(days=stop-1)
+            periods.append(IdfObject("SizingPeriod:WeatherFileDays",[
+                f"PhysicalDesign{i}",begin.month,begin.day,end.month,end.day,begin.strftime("%A"),
+            ]))
+        return periods

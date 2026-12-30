@@ -885,6 +885,11 @@ class EnergyModel:
         
         # create default objects
         idf = EnergyModel.create_default_idf()
+        if mode == "use" and weather is not None:
+            periods = weather.get_sizing_period_objects(self)
+            if periods:
+                idf["SizingPeriod:WeatherFileDays"].clear()
+                idf.append(*periods)
         if weather is not None:
             # E+ 26.2 Site:WaterMainsTemperature, CorrelationFromWeatherFile.
             # Christensen–Burch correlation, Hendron et al. (2004).
