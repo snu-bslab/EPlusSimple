@@ -39,7 +39,9 @@ from .hvac import (
     GroundSourceHeatPump,
     DomesticHotWater  ,
     DemandBranchAppender,
-    IceStorage        ,
+    EnergyRecoveryVentilator,
+    EquipmentListAppender,
+    PrimaryAirSystemAppender,
     SupplyGroup      ,
     Generator        ,
     FuelCell         ,
@@ -775,8 +777,8 @@ class EnergyModel:
                 # Native subcategory meter aggregates all objects of this category.
                 fields[use].extend([None, f"{category}:{enduse}:Electricity"])
 
-        # The present ERV representation is ZoneVentilation:DesignFlowRate.
-        # Its fan electricity is reported by zone, not by ventilation object name.
+        # Any mechanical ZoneVentilation objects report fan electricity by zone.
+        # Native ERV component fans are already included in EPS_CIRCULATION above.
         for zone in {
             obj["Zone or ZoneList or Space or SpaceList Name"]
             for obj in idf["ZoneVentilation:DesignFlowRate"]
@@ -858,7 +860,7 @@ class EnergyModel:
     def add_supply_system(
         idf   :IDF,
         zone  :Zone,
-        supply:SupplyGroup,
+        supply:SupplyGroup|EnergyRecoveryVentilator,
         ) -> None:
 
         supply_objects, postprocessors = supply.to_idf_object(zone)
@@ -952,6 +954,11 @@ class EnergyModel:
             
             EnergyModel.add_absorption_chiller_outputs(idf)
             
+            # HVAC: Ventilation, then load-serving supply equipment.
+            for zone in self.zone:
+                if zone.uses_energy_recovery_ventilator:
+                    EnergyModel.add_supply_system(idf, zone, zone.ventilation)
+            
             # HVAC: Supply 
             # This must run after supply systems and zones have been added to the IDF
             for zone in self.conditioned_zones:
@@ -974,28 +981,59 @@ class EnergyModel:
         )
         
         # unconditioned zones
-        if len(self.unconditioned_zones) > 0:
-            
+        if self.unconditioned_zones:
             idf.append(
-                IdfObject(
-                    "HVACTemplate:Thermostat",{
-                        "Name": "UNCONDITIONED_THERMOSTAT",
-                        "Constant Heating Setpoint": -30,
-                        "Constant Cooling Setpoint":  50,
-                    }
-                )
+                IdfObject("Schedule:Constant", ["UNCONDITIONED_HEATING", None, -30]),
+                IdfObject("Schedule:Constant", ["UNCONDITIONED_COOLING", None, 50]),
+                IdfObject("Schedule:Constant", ["UNCONDITIONED_CONTROL", None, 4]),
+                IdfObject("ThermostatSetpoint:DualSetpoint", [
+                    "UNCONDITIONED_THERMOSTAT",
+                    "UNCONDITIONED_HEATING",
+                    "UNCONDITIONED_COOLING",
+                ]),
             )
-            
+
             for zone in self.unconditioned_zones:
+                name = f"{zone.name} Ideal Loads Air System"
+                inlet = f"{zone.name} Ideal Loads Supply Inlet"
                 idf.append(
-                    IdfObject(
-                        "HVACTemplate:Zone:IdealLoadsAirSystem",{
-                            "Zone Name": zone.name,
-                            "Template Thermostat Name": "UNCONDITIONED_THERMOSTAT",
-                            "System Availability Schedule Name": "ALLON",
-                        },
-                    )
-                )           
+                    IdfObject("ZoneControl:Thermostat", [
+                        f"Thermostat_for_{zone.name}",
+                        zone.name,
+                        "UNCONDITIONED_CONTROL",
+                        "ThermostatSetpoint:DualSetpoint",
+                        "UNCONDITIONED_THERMOSTAT",
+                    ]),
+                    # Same settings as the previous unconditioned template expansion.
+                    IdfObject("ZoneHVAC:IdealLoadsAirSystem", [
+                        name, "ALLON", inlet, None, None,
+                        50.0, 13.0, 0.0156, 0.0077,
+                        "NoLimit", None, None,
+                        "NoLimit", None, None,
+                        None, None,
+                        "ConstantSensibleHeatRatio", 0.7, "None",
+                        None, None, "None", "NoEconomizer", "None", 0.7, 0.65,
+                    ]),
+                )
+
+                # Append after ventilation, sharing the existing zone equipment list.
+                equipmentlist = idf["ZoneHVAC:EquipmentList"][zone.idf_equipmentlistname]
+                index = EquipmentListAppender.count_current_equipments(equipmentlist) + 1
+                equipmentlist.update({
+                    f"Zone Equipment {index} Object Type": "ZoneHVAC:IdealLoadsAirSystem",
+                    f"Zone Equipment {index} Name": name,
+                    f"Zone Equipment {index} Cooling Sequence": index,
+                    f"Zone Equipment {index} Heating or No-Load Sequence": index,
+                })
+
+                connection = idf["ZoneHVAC:EquipmentConnections"][
+                    lambda obj: obj["Zone Name"] == zone.name
+                ][0]
+                PrimaryAirSystemAppender.append_node(
+                    idf, connection, "Zone Air Inlet Node or NodeList Name",
+                    zone.idf_airinletnodelistname, inlet,
+                )
+                connection["Zone Return Air Node or NodeList Name"] = f"{zone.name} Return Outlet"       
         
         # generators
         for generator in self.generators:

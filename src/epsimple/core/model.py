@@ -1064,7 +1064,8 @@ class GreenRetrofitModel:
                     f"ERV_for_{zone.ID}",
                     sum(vent_sys.heating_efficiency * airflowrate_or_default(vent_sys) for vent_sys in zone.ventilation_systems) / total_airflow,
                     sum(vent_sys.cooling_efficiency * airflowrate_or_default(vent_sys) for vent_sys in zone.ventilation_systems) / total_airflow,
-                )            
+                    airflow_rate=total_airflow if len(notnone_airflowrate_ventilators) == len(zone.ventilation_systems) else None,
+                )       
         
         # photovoltaic system
         # generators

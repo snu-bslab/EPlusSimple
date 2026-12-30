@@ -2990,12 +2990,13 @@ class VentilationSystem:
             ID=input.id,
         )
     
-    def to_dragon(self) -> None:
+    def to_dragon(self) -> dragon.EnergyRecoveryVentilator:
         
         return dragon.EnergyRecoveryVentilator(
             self.ID,
             self.heating_efficiency,
             self.cooling_efficiency,
+            airflow_rate=self.airflow_rate,
         )
     
     """ representation

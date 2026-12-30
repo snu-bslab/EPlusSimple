@@ -726,11 +726,30 @@ class Zone:
     """ idf-related
     """
     
+    @property
+    def uses_energy_recovery_ventilator(self) -> bool:
+        return (
+            self.ventilation is not None
+            and self.design_ventilation_flow > 0
+            and not (self.is_conditioned and self.supply.has_air_handling_unit)
+        )
+
     def to_idf_hvac_default_object(self) -> list[IdfObject]:
-        
+
+        equipment_objs = [
+            IdfObject("ZoneHVAC:EquipmentList",{
+                "Name": f"EquipmentList_for_{self.name}",
+            }),
+            IdfObject("ZoneHVAC:EquipmentConnections",{
+                "Zone Name": self.name,
+                "Zone Conditioning Equipment List Name": f"EquipmentList_for_{self.name}",
+                "Zone Air Node Name": f"{self.name} Zone Air Node"
+            }),
+        ]
+
         if not self.is_conditioned:
-            return []
-        
+            return equipment_objs
+
         design_objs = [
             IdfObject("DesignSpecification:OutdoorAir",{
                 "Name":f"DesignSpecificationOutdoorAir_for_{self.name}",
@@ -770,17 +789,6 @@ class Zone:
             # The inlet-side mixer includes primary outdoor air in coil sizing.
             design_objs[2]["Account for Dedicated Outdoor Air System"] = "No"
         
-        equipment_objs = [
-            IdfObject("ZoneHVAC:EquipmentList",{
-                "Name": f"EquipmentList_for_{self.name}",
-            }),
-            IdfObject("ZoneHVAC:EquipmentConnections",{
-                "Zone Name": self.name,
-                "Zone Conditioning Equipment List Name": f"EquipmentList_for_{self.name}",
-                "Zone Air Node Name": f"{self.name} Zone Air Node"
-            }),
-        ]
-        
         thermostat_objs = [
             IdfObject("Schedule:Constant", [
                 f"ScheduleTypeForThermostat_for_{self.name}",
@@ -808,12 +816,9 @@ class Zone:
         include_hvac:bool=True,
         ) -> list[IdfObject]:
 
-        # AHUs supply outdoor air in use mode; demand keeps the existing loads.
-        if (
-            include_hvac
-            and self.supply is not None
-            and self.supply.has_air_handling_unit
-        ):
+        # Demand keeps basic outdoor air, independent of HVAC heat recovery.
+        # An active AHU supplies all necessary outdoor air in use mode.
+        if include_hvac and self.is_conditioned and self.supply.has_air_handling_unit:
             return []
 
         occupant = self.profile.occupant
@@ -825,6 +830,12 @@ class Zone:
         # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-airflow.html
         # Normalize by the annual maximum, as in SupplyGroup.idf_get_ventilation_schedules().
         outdoor_air_fraction = (occupant / occupant.max).astype(ScheduleType.FRACTION)
+        if include_hvac and self.uses_energy_recovery_ventilator:
+            erv_fraction = self.ventilation.idf_get_airflow_rate(self) / self.design_ventilation_flow
+            erv_availability = (occupant > 0).astype(ScheduleType.FRACTION)
+            outdoor_air_fraction = (outdoor_air_fraction - erv_availability * erv_fraction).clip(0, 1)
+            if outdoor_air_fraction.max <= 0:
+                return []
         outdoor_air_fraction.name = f"ZoneVent_for_{self.name}_OutdoorAirFraction"
 
         BASE_VENTILATION_FLOW_PER_PERSON = 8.3 * Unit.L2M3
@@ -835,18 +846,6 @@ class Zone:
             "Design Flow Rate Calculation Method": "Flow/Person",
             "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON,
         }
-
-        if self.ventilation is not None:
-            overall_efficiency = (
-                self.ventilation.heating_efficiency
-                + self.ventilation.cooling_efficiency
-            ) / 2
-            ventilation_fields.update({
-                "Flow Rate per Person": BASE_VENTILATION_FLOW_PER_PERSON * (1-overall_efficiency),
-                "Ventilation Type": "Exhaust",
-                "Fan Pressure Rise": 50 / (1-overall_efficiency),
-                "Fan Total Efficiency": 0.85,
-            })
 
         return [
             outdoor_air_fraction.to_idf_object(),
@@ -1033,7 +1032,7 @@ class Zone:
         load_objs = self.to_idf_load_object(include_hvac=include_hvac)
         
         # hvac (연결 가능하게 setting만)
-        if include_hvac:
+        if include_hvac or not self.is_conditioned:
             hvac_default_objs = self.to_idf_hvac_default_object()
         else:
             hvac_default_objs = []

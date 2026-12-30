@@ -3517,7 +3517,7 @@ class SupplySystemToIdfPostProcessor(ABC):
     
     @final
     def __init__(self,
-        supply:SupplySystem|DomesticHotWater,
+        supply:SupplySystem|DomesticHotWater|EnergyRecoveryVentilator,
         zone  :Zone        ,
         ) -> None:
         
@@ -6205,15 +6205,128 @@ class EnergyRecoveryVentilator:
         name:str,
         heating_efficiency:int|float,
         cooling_efficiency:int|float,
+        airflow_rate:int|float|None=None,
         ) -> None:
         
         self.name = name
         self.heating_efficiency = heating_efficiency
         self.cooling_efficiency = cooling_efficiency
+        self.airflow_rate = airflow_rate
         
-    def to_idf_object(self) -> list[IdfObject]:
-        
-        return []
+    @property
+    def idf_objtypename(self) -> str:
+        return "ZoneHVAC:EnergyRecoveryVentilator"
+
+    def idf_get_objname(self, zone:Zone) -> str:
+        return f"{type(self).__name__}_named_{self.name}_for_{zone.name}"
+
+    def idf_get_airinletnodename(self, zone:Zone) -> str:
+        return f"{self.idf_get_objname(zone)} Air InletNode"
+
+    def idf_get_airoutletnodename(self, zone:Zone) -> str:
+        return f"{self.idf_get_objname(zone)} Air OutletNode"
+
+    @staticmethod
+    def get_effectiveness(total_efficiency:float, *, heating:bool) -> tuple[float, float]:
+        # ASHRAE Handbook 2020, HVAC Systems and Equipment, Ch.26, p.26.24:
+        # membrane plate, sensible 55-75%, latent 25-60%.
+        # https://www.ashrae.org/file%20library/technical%20resources/covid-19/si_s20_ch26.pdf#page=24
+        # Midpoint ratio, latent/sensible = 0.425/0.65 (modeling assumption).
+        ratio = 0.425 / 0.65
+
+        # KS B 6879:2020, Annex B rating conditions (dry/wet bulb, degC).
+        # https://standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSB6879
+        # Heating OA 2/0.4, RA 22/13.9; cooling OA 35/24, RA 24/17.
+        # At 101.325 kPa, using h=1.006*T+w*(2501+1.86*T):
+        # eta_total = a*eta_sensible+b*eta_latent+c*eta_sensible*eta_latent.
+        a, b, c = (
+            (0.7054235354, 0.2902654539, 0.0043110108) if heating
+            else (0.4707003949, 0.5335537298, -0.0042541247)
+        )
+        coefficient = a + b * ratio
+        sensible = min(1.0, 2*total_efficiency / (
+            coefficient + math.sqrt(coefficient**2 + 4*c*ratio*total_efficiency)
+        ))
+        latent = (total_efficiency - a*sensible) / (b + c*sensible)
+        return sensible, min(1.0, max(0.0, latent))
+
+    def idf_get_airflow_rate(self, zone:Zone) -> float:
+        required = zone.design_ventilation_flow
+        return required if self.airflow_rate is None else min(required, self.airflow_rate)
+
+    def to_idf_object(self, zone:Zone) -> tuple[list[IdfObject], list[SupplySystemToIdfPostProcessor]]:
+
+        name = self.idf_get_objname(zone)
+        flow = self.idf_get_airflow_rate(zone)
+        availability = zone.profile.occupant > 0
+        availability.name = f"{name} Availability"
+
+        heating_sensible, heating_latent = self.get_effectiveness(self.heating_efficiency, heating=True)
+        cooling_sensible, cooling_latent = self.get_effectiveness(self.cooling_efficiency, heating=False)
+
+        outdoor_node = f"{name} Outdoor Air Node"
+        supply_node = f"{name} HX Supply OutletNode"
+        exhaust_node = f"{name} HX Exhaust OutletNode"
+        relief_node = f"{name} Relief Air Node"
+        hx_name = f"{name} HeatExchanger"
+        supply_fan = f"{name} Supply Fan"
+        exhaust_fan = f"{name} Exhaust Fan"
+
+        objects = [
+            availability.to_idf_object(),
+            IdfObject("OutdoorAir:NodeList", [outdoor_node]),
+            IdfObject(self.idf_objtypename, {
+                "Name": name,
+                "Availability Schedule Name": availability.name,
+                "Heat Exchanger Name": hx_name,
+                "Supply Air Flow Rate": flow,
+                "Exhaust Air Flow Rate": flow,
+                "Supply Air Fan Name": supply_fan,
+                "Exhaust Air Fan Name": exhaust_fan,
+            }),
+            IdfObject("HeatExchanger:AirToAir:SensibleAndLatent", {
+                "Name": hx_name,
+                "Availability Schedule Name": availability.name,
+                "Nominal Supply Air Flow Rate": flow,
+                "Sensible Effectiveness at 100% Heating Air Flow": heating_sensible,
+                "Latent Effectiveness at 100% Heating Air Flow": heating_latent,
+                "Sensible Effectiveness at 100% Cooling Air Flow": cooling_sensible,
+                "Latent Effectiveness at 100% Cooling Air Flow": cooling_latent,
+                "Supply Air Inlet Node Name": outdoor_node,
+                "Supply Air Outlet Node Name": supply_node,
+                "Exhaust Air Inlet Node Name": self.idf_get_airinletnodename(zone),
+                "Exhaust Air Outlet Node Name": exhaust_node,
+                "Nominal Electric Power": 0,
+                "Supply Air Outlet Temperature Control": "No",
+                "Heat Exchanger Type": "Plate",
+                "Frost Control Type": "None",
+            }, ignore_default=False),
+        ]
+
+        # Preserve the previous aggregate (50 Pa / 0.85) fan-power convention.
+        # The two balanced streams contribute half each; no extra HX parasitic.
+        for fan_name, inlet, outlet in (
+            (supply_fan, supply_node, self.idf_get_airoutletnodename(zone)),
+            (exhaust_fan, exhaust_node, relief_node),
+        ):
+            objects.append(IdfObject("Fan:OnOff", {
+                "Name": fan_name,
+                "Availability Schedule Name": availability.name,
+                "Fan Total Efficiency": 0.85,
+                "Pressure Rise": 25,
+                "Maximum Flow Rate": flow,
+                "Motor Efficiency": 0.9,
+                "Motor In Airstream Fraction": 1.0,
+                "Air Inlet Node Name": inlet,
+                "Air Outlet Node Name": outlet,
+                "End-Use Subcategory": "EPS_CIRCULATION",
+            }, ignore_default=False))
+
+        return objects, [
+            EquipmentListAppender(self, zone),
+            ZoneAirNodeAppender(self, zone),
+        ]
+
 
 class Generator(ABC):
 
@@ -7288,6 +7401,10 @@ class EnergyPlusAutosizer:
         )
 
     def _zone_member(self, kind, name, mode, obj):
+        
+        if kind in ("ZoneHVAC:EnergyRecoveryVentilator", "ZoneHVAC:IdealLoadsAirSystem"):
+            return None, True
+
         if kind == "ZoneHVAC:AirDistributionUnit" and self._primary_air_terminal(obj):
             return None, True
         if kind in DIRECT_HEATING_TYPES or kind == 'ZoneHVAC:LowTemperatureRadiant:VariableFlow':
