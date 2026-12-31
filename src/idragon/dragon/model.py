@@ -1237,7 +1237,7 @@ class EnergyModel:
             idf = rotation.prepare(str(weather.path), ep_dir=ep_dir)
             for source in created_sources:
                 if isinstance(source, RefrigerantSourceGroup):
-                    source.apply_part_load_curves(idf)
+                    source.apply_part_load_curves(idf, autosizer.sizing_data)
             dispatch = DomesticHotWaterDispatch(idf, self.hotwater, self.zone, autosizer.sizing_data)
             dispatch.run()
             idf.dhw_dispatch_changes = dispatch.changes

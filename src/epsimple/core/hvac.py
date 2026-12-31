@@ -221,15 +221,17 @@ class DXHeatPump(SourceSystem):
             self.cooling_cop,
             self.heating_capacity,
             self.cooling_capacity,
+            net_rating=True,
         )
 
         # KS C 9306 / KS B ISO 15042: standard cooling (27 DB / 19 WB,
         # outdoor 35 DB / 24 WB) and heating (20 DB / 15 WB, outdoor 7 DB / 6 WB).
         # https://standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSC9306
-        # Keep the IDF gross equipment boundary; the indoor supply fan is separate.
-        # For gas/LPG VRF, the EP main input energy is entirely the selected fuel;
-        # input COP must use HHV fuel input alone and exclude electrical auxiliaries.
-        # An aggregate gas+electric rating cannot be split without test data.
+        # Domestic certificate convention: net capacity and full rated input.
+        # GHP COP is the combined gas (HHV) + electrical rating.
+        # The actual installed indoor fan assumptions and outdoor auxiliaries are
+        # separated after sizing, before Q2's composite EIR curves.
+        # https://www.standard.go.kr/KSCI/standardIntro/getStandardSearchView.do?ksNo=KSBISO15042
         heatpump.heating_capacity, heatpump.heating_cop = heatpump.convert_rating("Heating", 20, 7, 6)
         heatpump.cooling_capacity, heatpump.cooling_cop = heatpump.convert_rating("Cooling", 19, 35, 24)
 

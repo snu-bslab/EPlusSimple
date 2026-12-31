@@ -255,6 +255,8 @@ class HeatPump(SourceSystem):
         cooling_cop     :int|float,
         heating_capacity:int|float|None=None,
         cooling_capacity:int|float|None=None,
+        *,
+        net_rating:bool=False,
         ) -> None:
         
         # user properties
@@ -265,8 +267,9 @@ class HeatPump(SourceSystem):
         self.heating_cop = heating_cop
         self.cooling_cop = cooling_cop
         self.heating_capacity = heating_capacity
-        self.cooling_capacity = cooling_capacity      
-        
+        self.cooling_capacity = cooling_capacity
+        self.net_rating = net_rating
+
     @property
     def heatable(self) -> bool:
         return self.heating_capacity != 0
@@ -433,6 +436,17 @@ class HeatPump(SourceSystem):
             ]),
         ]
 
+        electric = self.fuel == Fuel.ELECTRICITY
+        defrost_curve = f"Curve_for_{self.idf_get_objname(group, index)}:DefrostEIR"
+        if electric:
+            # Native reverse-cycle defrost power / rated heating capacity.
+            # https://bigladdersoftware.com/epx/docs/26-2/engineering-reference/variable-refrigerant-flow-heat-pumps.html
+            curve_obj.append(IdfObject("Curve:Biquadratic", [
+                defrost_curve, 1 / self.heating_cop, 0, 0, 0, 0, 0,
+                0, 40, -100, 100, None, None,
+                "Temperature", "Temperature", "Dimensionless",
+            ]))
+
         # EnergyPlus 26.2 VRF gross rated capacity must be positive or Autosize.
         # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-variable-refrigerant-flow-equipment.html
         # A disabled mode has no terminal coil; 0.1 W is an IDF-only placeholder.
@@ -468,6 +482,21 @@ class HeatPump(SourceSystem):
                 "Heating Energy Input Ratio Modifier Function of High Part-Load Ratio Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingEIRMF_HighPLR",
                 "Heating Combination Ratio Correction Factor Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingCombCorrection",
                 "Heating Part-Load Fraction Correlation Curve Name": f"Curve_for_{self.idf_get_objname(group, index)}:HeatingPLRCorrelation",
+                # E+ native crankcase: 33 W per compressor, two compressors per physical outdoor unit.
+                # One equivalent compressor: all heaters on only when the group is off.
+                # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-variable-refrigerant-flow-equipment.html
+                "Crankcase Heater Power per Compressor": 66 * len(group.systems),
+                "Number of Compressors": 1,
+                "Ratio of Compressor Size to Total Compressor Capacity": 1,
+                "Maximum Outdoor Dry-bulb Temperature for Crankcase Heater": 5,
+                "Defrost Strategy": "ReverseCycle" if electric else "Resistive",
+                "Defrost Control": "Timed",
+                "Defrost Time Period Fraction": 0.058333 if electric else 0,
+                "Resistive Defrost Heater Capacity": 0,
+                # GHP: assume recovered engine heat offsets frosting/defrost.
+                "Maximum Outdoor Dry-bulb Temperature for Defrost Operation": 5 if electric else -100,
+                **({"Defrost Energy Input Ratio Modifier Function of Temperature Curve Name": defrost_curve}
+                   if electric else {}),
                 # others
                 "Master Thermostat Priority Control Type": "LoadPriority",
                 # connections
@@ -482,7 +511,7 @@ class HeatPump(SourceSystem):
             outdoor_obj[0]["Rated Heating Capacity Sizing Ratio"] = None
 
         return curve_obj + outdoor_obj
-
+    
 
 class HydronicHeatPump(SourceSystem):
 
@@ -632,22 +661,15 @@ class AirSourceHeatPump(HydronicHeatPump):
             for obj in self.to_idf_curve_object(group, 0)
         }
 
-        # EP 26.2 PlantLoopHeatPumpEIR.cc, EIRPlantLoopHeatPump::doDefrost/calcPowerUsage.
-        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/PlantLoopHeatPumpEIR.cc
-        # Match total metered electricity (compressor + defrost) and load-side heat.
+        # 「고효율에너지기자재 보급촉진에 관한 규정」 별표 2, §3.3–3.4.
+        # A7/W45 rating is measured at stabilized conditions; defrost is a separate test.
+        # https://www.law.go.kr/LSW/flDownload.do?flSeq=155582041#page=250
+        # Keep native TimedEmpirical defrost during simulation only.
         capacity_modifier = _evaluate_rating_curve(curves["CapacityTemp"], load_temperature, outdoor_temperature)
         eir_modifier = (
             _evaluate_rating_curve(curves["EIRTemp"], load_temperature, outdoor_temperature)
             * _evaluate_rating_curve(curves["EIRPLR"], 1)
         )
-        # Current TimedEmpirical control uses this curve's upper outdoor limit.
-        if outdoor_temperature <= curves["DefrostLoad"]["Maximum Value of x"]:
-            frequency = _evaluate_rating_curve(curves["DefrostFrequency"], outdoor_temperature)
-            load = _evaluate_rating_curve(curves["DefrostLoad"], outdoor_temperature)
-            energy = _evaluate_rating_curve(curves["DefrostEnergy"], outdoor_temperature)
-            capacity_modifier *= 1 + frequency * load
-            eir_modifier = eir_modifier * (1 + load) + energy * frequency / capacity_modifier
-
         return _convert_rating(self.heating_capacity, self.heating_cop, capacity_modifier, eir_modifier)
 
     def to_idf_main_object(self, group:SourceGroup, index:int) -> list[IdfObject]:
@@ -3593,12 +3615,117 @@ class RefrigerantSourceGroup(SourceGroup):
 
         return plrs, modifiers
 
-    def apply_part_load_curves(self, idf:IDF) -> None:
+    @staticmethod
+    def correct_ratings(
+        idf:IDF, group:RefrigerantSourceGroup, obj:IdfObject,
+        mode:str, capacity_field:str, capacities:list, cops:list,
+        sizing:dict|None, auxiliaries:dict,
+        ) -> tuple[list, list]:
+
+        if not any(system.net_rating for system in group.systems):
+            return capacities, cops
+        if not all(system.net_rating for system in group.systems):
+            raise ValueError("Do not combine net and gross VRF ratings in one fuel group.")
+
+        name = obj["Heat Pump Name"]
+        description = "Rated Total Heating Capacity" if mode == "Heating" else "Rated Total Cooling Capacity (gross)"
+        total = obj[capacity_field]
+        autosized = _auto(total)
+        if autosized:
+            total = _component_size(sizing, obj.idd.name, name, description, "W",
+                                    ("user-specified ", "design size "))
+        if not _positive(total):
+            warnings.warn(f"VRF rating correction skipped: missing {mode} capacity for {name}.")
+            return capacities, cops
+
+        resolved = [q if q is not None else
+                    max(0.0, (total - sum(v for v in capacities if v is not None)) / capacities.count(None))
+                    for q in capacities]
+        if not _positive(sum(resolved)):
+            return capacities, cops
+        rating = HeatPump("Rating", Fuel.ELECTRICITY, 1, 1, 1, 1)
+        indoor, outdoor, wetbulb, sign = (20, 7, 6, -1) if mode == "Heating" else (19, 35, 24, 1)
+        inverse_cap, eir = rating.convert_rating(mode, indoor, outdoor, wetbulb)
+
+        terminal_list = _find_idf_object(idf, "ZoneTerminalUnitList", obj["Zone Terminal Unit List Name"])
+        terminals = {}
+        fan_power = fan_heat = 0.0
+        gas = obj["Fuel Type"] in ("NaturalGas", "Propane")
+        for _, key in _numbered(terminal_list, "Zone Terminal Unit Name {}"):
+            terminal = _find_idf_object(idf, "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow", key)
+            coil = _find_idf_object(idf, _field(terminal, mode+" Coil Object Type"),
+                                   _field(terminal, mode+" Coil Object Name"))
+            if coil is None:
+                continue
+            field = "Gross Rated Heating Capacity" if mode == "Heating" else "Gross Rated Total Cooling Capacity"
+            q = _field(coil, field)
+            if _auto(q):
+                q = EnergyPlusAirflowSizer._component_size(sizing, coil, field, "W")
+            if gas:
+                if not _positive(q):
+                    warnings.warn(f"VRF rating correction skipped: missing {mode} terminal capacity for {key}.")
+                    return capacities, cops
+                terminals[key] = q
+            fan = _find_idf_object(idf, _field(terminal, "Supply Air Fan Object Type"),
+                                  _field(terminal, "Supply Air Fan Object Name"))
+            if fan is None or fan.idd.name != "Fan:OnOff" or fan["End-Use Subcategory"] not in (
+                "EPS_DX_INDOOR", "EPS_HEATING", "EPS_COOLING",
+            ):
+                continue
+            # Exclude separately modeled AHU duct/outdoor-air fans.
+            flow = terminal[mode+" Supply Air Flow Rate"]
+            if _auto(flow):
+                flow = EnergyPlusAirflowSizer._component_size(sizing, terminal, mode+" Supply Air Flow Rate", "m3/s")
+            if not _positive(flow):
+                warnings.warn(f"VRF rating correction skipped: missing {mode} indoor fan flow for {key}.")
+                return capacities, cops
+            power = flow * fan["Pressure Rise"] / fan["Fan Total Efficiency"]
+            motor = fan["Motor Efficiency"]
+            fan_power += power
+            fan_heat += power * (motor + (1-motor)*_field(fan, "Motor In Airstream Fraction", 1))
+
+        if gas and not terminals:
+            return capacities, cops
+        # GHP catalogue central-50% outdoor auxiliary / rated thermal capacity:
+        # cooling 2.538%, heating 2.446% (22 exact models); rounded to 2.5%.
+        # https://cleanfive1.godohosting.com/seil/cadalog/20130411.pdf
+        # https://images.samsung.com/is/content/samsung/p5/sec/business/business-insights/SP00-0-0.pdf
+        corrected_q, corrected_cop = [], []
+        outdoor_aux = 0.0
+        for original, q, cop in zip(capacities, resolved, cops):
+            if q <= 0:
+                continue
+            share = q / sum(resolved)
+            p_fan, h_fan = fan_power * share, fan_heat * share
+            # Fixed input means certificate net capacity; Auto was already sized gross.
+            net = q / inverse_cap - sign*h_fan if original is None else q / inverse_cap
+            gross = net + sign*h_fan
+            aux = 0.025 * net if gas else 0.0
+            p = net * eir / cop - p_fan - aux
+            if not all(_positive(x) for x in (net, gross, p)):
+                raise ValueError(f"Inconsistent net VRF rating: {name} ({mode}).")
+            corrected_q.append(gross * inverse_cap)
+            corrected_cop.append(gross * eir / p)
+            outdoor_aux += aux
+
+        if not autosized:
+            obj[capacity_field] = sum(corrected_q)
+        obj[f"Gross Rated {mode} COP"] = sum(corrected_q) / sum(q/cop for q,cop in zip(corrected_q, corrected_cop))
+        if gas:
+            # One native On Parasitic [W] field serves both modes. Average the
+            # available mode values for dual-mode terminals; use the sole mode
+            # for single-mode terminals. Native EP multiplies by coil runtime.
+            # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc#L8980-L9025
+            for key, q in terminals.items():
+                auxiliaries.setdefault(key, []).append(0.5*outdoor_aux*q/sum(terminals.values()))
+        return corrected_q, corrected_cop
+
+    def apply_part_load_curves(self, idf:IDF, sizing:dict|None=None) -> None:
 
         for group in self.idf_get_groups():
-            if not any(sum(getattr(s,mode+"_capacity") != 0 for s in group.systems)>1
-                       for mode in ("heating","cooling")):
-                continue
+            combine = any(sum(getattr(s, mode+"_capacity") != 0 for s in group.systems)>1
+                          for mode in ("heating","cooling"))
+            auxiliaries = {}
             source = group.systems[0]
             obj = next(o for o in idf[source.idf_objtypename] if o["Heat Pump Name"] == source.idf_get_objname(group,0))
             minimum_plr = _field(obj, "Minimum Heat Pump Part-Load Ratio", 0.15)
@@ -3612,6 +3739,11 @@ class RefrigerantSourceGroup(SourceGroup):
                 if not members:
                     continue
                 capacities,cops = map(list,zip(*members))
+                capacities,cops = self.correct_ratings(
+                    idf, group, obj, mode, capacity_field, capacities, cops, sizing, auxiliaries,
+                )
+                if not combine:
+                    continue
                 # All Autosize members have equal shares, independent of total design capacity.
                 # In mixed groups the Q2 capacity sizing already preserves fixed members;
                 # the remaining installed capacity is shared equally by Autosize members.
@@ -3644,7 +3776,16 @@ class RefrigerantSourceGroup(SourceGroup):
                         IdfObject("Table:Lookup",[name,name+":Variables","None",None,0,None,"Dimensionless",None,None,None,*modifiers]),
                     )
                     obj[field] = name
-                obj["Minimum Heat Pump Part-Load Ratio"] = 0
+                if curves:
+                    obj["Minimum Heat Pump Part-Load Ratio"] = 0
+            for key, powers in auxiliaries.items():
+                terminal = _find_idf_object(idf, "ZoneHVAC:TerminalUnit:VariableRefrigerantFlow", key)
+                terminal["Zone Terminal Unit On Parasitic Electric Energy Use"] = sum(powers) / len(powers)
+            if obj["Fuel Type"] == "Electricity":
+                curve = idf["Curve:Biquadratic"][
+                    obj["Defrost Energy Input Ratio Modifier Function of Temperature Curve Name"]
+                ]
+                curve["Coefficient1 Constant"] = 1 / obj["Gross Rated Heating COP"]
 
     @staticmethod
     def add_operating_limit_controls(idf:IDF) -> None:
@@ -4764,10 +4905,11 @@ class FanCoilUnit(SupplySystem):
         source:SourceSystem|SourceGroup,
         *,
         fan_efficiency   = 0.7, # - 
-        fan_pressure     = 100, # Pa
+        fan_pressure     = 75,  # Pa, EP 26.2 HVACTemplate:Zone:FanCoil example
         motor_efficiency = 0.9, # - 
         ) -> None:
 
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-hvac-templates.html#hvactemplatezonefancoil
         # user properties
         self.name = name
         
@@ -4976,7 +5118,7 @@ class AirHandlingUnit(SupplySystem):
         cooling_efficiency:int|float=0,
         *,
         fan_efficiency:int|float=0.7,
-        fan_pressure:int|float=1000,
+        fan_pressure:int|float|None=None,
         motor_efficiency:int|float=0.9,
         ) -> None:
 
@@ -4992,7 +5134,9 @@ class AirHandlingUnit(SupplySystem):
 
         # additional properties
         self.fan_efficiency   = fan_efficiency
-        self.fan_pressure     = fan_pressure
+        # EP 26.2 HVAC Templates: constant volume 600 Pa; VAV 1000 Pa.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-hvac-templates.html
+        self.fan_pressure     = (600 if airflow_type == "constant" else 1000) if fan_pressure is None else fan_pressure
         self.motor_efficiency = motor_efficiency
 
         self.validate_properties()
@@ -6539,8 +6683,12 @@ class EnergyRecoveryVentilator:
             }, ignore_default=False),
         ]
 
-        # Preserve the previous aggregate (50 Pa / 0.85) fan-power convention.
-        # The two balanced streams contribute half each; no extra HX parasitic.
+        # Rated ERV total input: 0.4 W per m3/h (rounded recent procurement/design evidence).
+        # https://www.g2b.go.kr/ (exact product-ID procurement and rated-power catalogue matches)
+        # Equivalent pressure rise, not actual external static pressure.
+        fan_efficiency = 0.85
+        electricity_per_flow = 0.4
+        fan_pressure = electricity_per_flow * 3600 * fan_efficiency / 2
         for fan_name, inlet, outlet in (
             (supply_fan, supply_node, self.idf_get_airoutletnodename(zone)),
             (exhaust_fan, exhaust_node, relief_node),
@@ -6548,8 +6696,8 @@ class EnergyRecoveryVentilator:
             objects.append(IdfObject("Fan:OnOff", {
                 "Name": fan_name,
                 "Availability Schedule Name": availability.name,
-                "Fan Total Efficiency": 0.85,
-                "Pressure Rise": 25,
+                "Fan Total Efficiency": fan_efficiency,
+                "Pressure Rise": fan_pressure,
                 "Maximum Flow Rate": flow,
                 "Motor Efficiency": 0.9,
                 "Motor In Airstream Fraction": 1.0,
