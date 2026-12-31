@@ -1224,10 +1224,15 @@ class EnergyModel:
 
         # Prepare the HVAC design before returning the IDF, not during IDF.run.
         if mode == "use" and weather is not None:
-            autosizer = EnergyPlusAutosizer(idf)
+            autosizer = EnergyPlusAutosizer(
+                idf, (source for source in created_sources if isinstance(source, RefrigerantSourceGroup)),
+            )
             idf = autosizer.prepare(str(weather.path), ep_dir=ep_dir)
             rotation = EnergyPlusRotation(idf, sizing=autosizer.sizing_data)
             idf = rotation.prepare(str(weather.path), ep_dir=ep_dir)
+            for source in created_sources:
+                if isinstance(source, RefrigerantSourceGroup):
+                    source.apply_part_load_curves(idf)
             check_idf(idf)
 
             idf.autosizing_changes = autosizer.changes

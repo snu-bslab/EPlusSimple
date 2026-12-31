@@ -6,6 +6,7 @@
 # built-in modules
 from __future__ import annotations
 import math
+from bisect import bisect_right
 from abc    import (
     ABC           ,
     abstractmethod,
@@ -3458,6 +3459,7 @@ class RefrigerantSourceGroup(SourceGroup):
     def _get_capacity_and_cop(
         capacities:list[int|float|None],
         cops      :list[int|float],
+        design_capacity:float|None=None,
         ) -> tuple[int|float|None, float]:
 
         active = [(capacity, cop) for capacity, cop in zip(capacities, cops) if capacity != 0]
@@ -3466,8 +3468,27 @@ class RefrigerantSourceGroup(SourceGroup):
 
         capacities, cops = map(list, zip(*active))
         defined = [capacity for capacity in capacities if capacity is not None]
-        if len(defined) == 0:
-            return None, sum(cops) / len(cops)
+        # EnergyPlus 26.2 I/O Reference: Gross Rated Heating/Cooling COP.
+        # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-variable-refrigerant-flow-equipment.html
+        # Equivalent rated input (electric or fuel energy rate) is sum(Q_i/COP_i).
+        # Therefore COP_equiv = sum(Q_i) / sum(Q_i/COP_i).
+        # Equal-capacity Autosize members give the harmonic mean.
+        # The same fuel group uses the existing common EP capacity/EIR curves.
+        if not defined:
+            return None, len(cops) / sum(1 / cop for cop in cops)
+
+        if len(defined) < len(capacities) and design_capacity is not None:
+            # Reuse plant/terminal sizing rule: keep fixed capacity, and give
+            # Auto members at least an equal share or the residual design load.
+            shares = allocate_shares([
+                None if capacity is None else capacity / design_capacity
+                for capacity in capacities
+            ]) if design_capacity > 0 else [0] * len(capacities)
+            capacities = [
+                share * design_capacity if capacity is None else capacity
+                for capacity, share in zip(capacities, shares)
+            ]
+            defined = capacities
 
         defined_total = sum(defined)
         average_capacity = defined_total / len(defined)
@@ -3475,11 +3496,155 @@ class RefrigerantSourceGroup(SourceGroup):
             capacity if capacity is not None else average_capacity
             for capacity in capacities
         ]
-
         capacity = defined_total if len(defined) == len(capacities) else None
-        cop = sum(weight * rated_cop for weight, rated_cop in zip(weights, cops)) / sum(weights)
-    
+        cop = sum(weights) / sum(weight / rated_cop for weight, rated_cop in zip(weights, cops))
+
         return capacity, cop
+
+    @property
+    def requires_capacity_sizing(self) -> bool:
+
+        return any(
+            None in capacities and any(_positive(capacity) for capacity in capacities)
+            for group in self.idf_get_groups()
+            for capacities in (
+                [system.heating_capacity for system in group.systems],
+                [system.cooling_capacity for system in group.systems],
+            )
+        )
+
+    def apply_capacity_sizing(self, idf:IDF, data:dict|None, changes:list, skipped:list) -> None:
+
+        for group in self.idf_get_groups():
+            heatpump = group.systems[0]
+            kind = heatpump.idf_objtypename
+            name = heatpump.idf_get_objname(group, 0)
+            for mode, capacity_field, description in (
+                ("heating", "Gross Rated Heating Capacity", "Rated Total Heating Capacity"),
+                ("cooling", "Gross Rated Total Cooling Capacity", "Rated Total Cooling Capacity (gross)"),
+            ):
+                capacities = [getattr(system, mode + "_capacity") for system in group.systems]
+                if None not in capacities or not any(_positive(capacity) for capacity in capacities):
+                    continue
+
+                # Normal weather-backed annual Use: final native EIO outdoor rating,
+                # after terminal resizing (no extra sizing run).
+                # If no valid size is available, retain the explicit fixed capacity.
+                design = _component_size(data, kind, name, description, "W", ("design size ",))
+                if design is None or not math.isfinite(design) or design < 0:
+                    skipped.append(("refrigerant", name, mode, "missing EP design capacity; fixed capacity retained"))
+                    design = 0
+                capacity, cop = self._get_capacity_and_cop(
+                    capacities, [getattr(system, mode + "_cop") for system in group.systems], design,
+                )
+                obj = next(obj for obj in idf[kind] if obj["Heat Pump Name"] == name)
+                obj[capacity_field] = capacity
+                obj[f"Gross Rated {mode.title()} COP"] = cop
+                changes.append(("refrigerant", group.name, mode.title(), kind, name, "autosize", capacity))
+
+    @staticmethod
+    def combine_part_load_curve(
+        capacities:list[float],
+        cops:list[float],
+        eir_curve:IdfObject,
+        plf_curve:IdfObject,
+        minimum_plr:float,
+        ) -> tuple[list[float], list[float]]:
+
+        # EP 26.2 VRF power = rated power * CAPFT * EIRFT * EIRFPLR * runtime fraction.
+        # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc#L1125-L1183
+        # Preserve the existing native EIR and PLF curves for each outdoor unit.
+        # Average cyclic shifts of the sequential dispatch order, with equal time weights.
+        capacity = sum(capacities)
+        shares = [q/capacity for q in capacities]
+        weights = [q/cop for q,cop in zip(capacities,cops)]
+        rated_power = sum(weights)
+        n = len(shares)
+        full_modifier = _evaluate_rating_curve(eir_curve, 1)
+        # 0.1 %-point grid: one thousand intervals, independent of group size.
+        plrs = [i/1000 for i in range(1001)]
+        orders = []
+
+        for start in range(n):
+            order = [(start+i)%n for i in range(n)]
+            starts = [0.0]
+            powers = [0.0]
+            for i in order:
+                starts.append(starts[-1] + shares[i])
+                powers.append(powers[-1] + weights[i]*full_modifier)
+            orders.append((order, starts, powers))
+
+        modifiers = []
+        for plr in plrs:
+            power = 0.0
+            for order, starts, powers in orders:
+                k = min(n, bisect_right(starts, plr)-1)
+                power += powers[k]
+                if k == n:
+                    continue
+                i = order[k]
+                p = min(1.0, max(0.0, (plr-starts[k])/shares[i]))
+                if p == 0:
+                    continue
+                runtime = min(1.0, p/minimum_plr) if minimum_plr > 0 else 1.0
+                runtime = min(1.0, runtime/max(0.7, _evaluate_rating_curve(plf_curve, runtime)))
+                power += weights[i] * _evaluate_rating_curve(eir_curve, max(p,minimum_plr)) * runtime
+            modifiers.append(power / (rated_power*n))
+
+        return plrs, modifiers
+
+    def apply_part_load_curves(self, idf:IDF) -> None:
+
+        for group in self.idf_get_groups():
+            if not any(sum(getattr(s,mode+"_capacity") != 0 for s in group.systems)>1
+                       for mode in ("heating","cooling")):
+                continue
+            source = group.systems[0]
+            obj = next(o for o in idf[source.idf_objtypename] if o["Heat Pump Name"] == source.idf_get_objname(group,0))
+            minimum_plr = _field(obj, "Minimum Heat Pump Part-Load Ratio", 0.15)
+            curves = []
+            for mode, capacity_field in (
+                ("Heating", "Gross Rated Heating Capacity"),
+                ("Cooling", "Gross Rated Total Cooling Capacity"),
+            ):
+                members = [(getattr(s,mode.lower()+"_capacity"), getattr(s,mode.lower()+"_cop"))
+                           for s in group.systems if getattr(s,mode.lower()+"_capacity") != 0]
+                if not members:
+                    continue
+                capacities,cops = map(list,zip(*members))
+                # All Autosize members have equal shares, independent of total design capacity.
+                # In mixed groups the Q2 capacity sizing already preserves fixed members;
+                # the remaining installed capacity is shared equally by Autosize members.
+                if all(q is None for q in capacities):
+                    capacities = [1.0]*len(capacities)
+                elif None in capacities:
+                    total = obj[capacity_field]
+                    if not _positive(total):
+                        break
+                    auto = max(0.0, (total - sum(q for q in capacities if q is not None))/capacities.count(None))
+                    capacities = [auto if q is None else q for q in capacities]
+                capacities,cops = map(list,zip(*[(q,cop) for q,cop in zip(capacities,cops) if q>0]))
+                eir_field = f"{mode} Energy Input Ratio Modifier Function of Low Part-Load Ratio Curve Name"
+                plf_field = f"{mode} Part-Load Fraction Correlation Curve Name"
+                eir = idf["Curve:Cubic"][obj[eir_field]]
+                plf = idf["Curve:Linear"][obj[plf_field]]
+                plrs, modifiers = self.combine_part_load_curve(capacities,cops,eir,plf,minimum_plr)
+                name = eir["Name"] + ":Combined"
+                curves.append((eir_field, name, plrs, modifiers))
+            else:
+                # The table incorporates each unit's own cycling loss, so EP must
+                # not impose a second minimum PLR / cycling penalty on the group.
+                # EP 26.2 checks one independent dimension, including Table:Lookup.
+                # https://bigladdersoftware.com/epx/docs/26-2/input-output-reference/group-performance-curves.html
+                # https://github.com/NatLabRockies/EnergyPlus/blob/v26.2.0/src/EnergyPlus/HVACVariableRefrigerantFlow.cc#L1743-L1754
+                for field,name,plrs,modifiers in curves:
+                    idf.append(
+                        IdfObject("Table:IndependentVariable",[name+":PLR","Linear","Constant",0,1,None,"Dimensionless",None,None,None,*plrs]),
+                        IdfObject("Table:IndependentVariableList",[name+":Variables",name+":PLR"]),
+                        IdfObject("Table:Lookup",[name,name+":Variables","None",None,0,None,"Dimensionless",None,None,None,*modifiers]),
+                    )
+                    obj[field] = name
+                obj["Minimum Heat Pump Part-Load Ratio"] = 0
 
     @staticmethod
     def add_operating_limit_controls(idf:IDF) -> None:
@@ -7243,8 +7408,9 @@ class CapacityGroup:
 
 class EnergyPlusAutosizer:
 
-    def __init__(self, idf: IDF):
+    def __init__(self, idf: IDF, refrigerant_groups=()):
         self.idf = idf
+        self.refrigerant_groups = tuple(group for group in refrigerant_groups if group.requires_capacity_sizing)
         self.deferred = []
         self.source_limits = self._fixed_source_limits()
         self.zone_shares = {}
@@ -7256,7 +7422,7 @@ class EnergyPlusAutosizer:
     @property
     def requires_sizing(self):
         return (
-            bool(any(g.level == "plant" or len(g.members)>1 for g in self.groups) or EnergyPlusAirflowSizer(self.idf).targets)
+            bool(self.refrigerant_groups or any(g.level == "plant" or len(g.members)>1 for g in self.groups) or EnergyPlusAirflowSizer(self.idf).targets)
             and bool(len(self.idf["SimulationControl"]))
             and _field(self.idf["SimulationControl"][0], "Run Simulation for Weather File Run Periods", "No") == "Yes"
         )
@@ -7694,6 +7860,12 @@ class EnergyPlusAutosizer:
         if not valid(first):
             warnings.warn('Autosize capacity sharing skipped: sizing failed or incomplete.')
             self.skipped.append(('all','all','initial sizing failed or incomplete'))
+            if self.refrigerant_groups:
+                fallback = _copy_idf(self.idf)
+                for group in self.refrigerant_groups:
+                    group.apply_capacity_sizing(fallback, None, self.changes, self.skipped)
+                warnings.warn('Refrigerant group sizing unavailable; fixed capacity retained.')
+                return fallback
             return self.idf
         resized = EnergyPlusAutosizer(sizing_idf)
         airflow = EnergyPlusAirflowSizer(sizing_idf)
@@ -7714,6 +7886,8 @@ class EnergyPlusAutosizer:
                 sizing_idf = self.to_sizing_idf()
                 resized = EnergyPlusAutosizer(sizing_idf)
         resized.apply_sizing(plant_data, level='plant')
+        for group in self.refrigerant_groups:
+            group.apply_capacity_sizing(sizing_idf, plant_data, resized.changes, resized.skipped)
         self.sizing_data = plant_data
         self.changes = resized.changes
         self.skipped.extend(resized.skipped)

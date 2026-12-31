@@ -9,7 +9,7 @@ import re
 from idragon.imugi import IDD, IddObject
 from idragon.common import Setting
 
-HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-ahu-mechanical-rotation-r7'
+HOTFIX_REVISION = 'rooms1000-equipment80-meter1200-ahu-mechanical-rotation-r8'
 
 DEFAULT_CAPACITIES = {
     'ZoneTerminalUnitList': 2400,
@@ -26,6 +26,8 @@ DEFAULT_CAPACITIES = {
     'EnergyManagementSystem:Program': 2400,
     'EnergyManagementSystem:Subroutine': 512,
     'PlantEquipmentList': 80,
+    'Table:IndependentVariable': 1200,
+    'Table:Lookup': 1200,
 }
 
 class CapacityError(ValueError):
