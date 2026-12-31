@@ -127,9 +127,6 @@ $PythonZipFileName = "python-$PythonVersionFull-embed-amd64.zip"
 $PythonZipPath = Join-Path $DownloadDir $PythonZipFileName
 $PythonDownloadUrl = "https://www.python.org/ftp/python/$PythonVersionFull/$PythonZipFileName"
 
-$GetPipUrl = 'https://bootstrap.pypa.io/get-pip.py'
-$GetPipPath = Join-Path $DownloadDir 'get-pip.py'
-
 $RepoPythonDir = Join-Path $RuntimeDir $PythonRuntimeName
 $RepoPythonExe = Join-Path $RepoPythonDir 'python.exe'
 
@@ -561,35 +558,12 @@ function Install-ReleasePythonRuntime {
     Add-UniqueLine -Path $ReleasePythonPthFile -Line '..\..\src'
     Add-UniqueLine -Path $ReleasePythonPthFile -Line 'import site'
 
-    Save-RemoteFileIfMissing -Url $GetPipUrl -Destination $GetPipPath
-
     Invoke-LoggedCommand `
-        -FilePath $ReleasePythonExe `
-        -Arguments @($GetPipPath) `
-        -WorkingDirectory $RepoRoot `
-        -Description 'pip bootstrap for release Python'
-
-    Invoke-LoggedCommand `
-        -FilePath $ReleasePythonExe `
+        -FilePath $RepoPythonExe `
         -Arguments @(
-            '-m',
-            'pip',
-            'install',
-            '--upgrade',
-            'setuptools',
-            'wheel'
-        ) `
-        -WorkingDirectory $RepoRoot `
-        -Description 'release Python packaging bootstrap'
-
-    Invoke-LoggedCommand `
-        -FilePath $ReleasePythonExe `
-        -Arguments @(
-            '-m',
-            'pip',
-            'install',
-            '-r',
-            $ReleaseRequirementsPath
+            '-m', 'pip', 'install',
+            '--target', (Join-Path $ReleasePythonDir 'Lib\site-packages'),
+            '-r', $ReleaseRequirementsPath
         ) `
         -WorkingDirectory $RepoRoot `
         -Description 'release Python requirements installation'
