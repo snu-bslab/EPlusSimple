@@ -48,6 +48,7 @@ from .hvac import (
     FuelCell         ,
     ElectricStorage  ,
     EnergyPlusAutosizer,
+    DomesticHotWaterDispatch,
     EnergyPlusRotation,
 )
 from .profile import (
@@ -1224,15 +1225,25 @@ class EnergyModel:
 
         # Prepare the HVAC design before returning the IDF, not during IDF.run.
         if mode == "use" and weather is not None:
+            # Retain Q2's refrigerant-group sizing and composite curves.
             autosizer = EnergyPlusAutosizer(
                 idf, (source for source in created_sources if isinstance(source, RefrigerantSourceGroup)),
             )
-            idf = autosizer.prepare(str(weather.path), ep_dir=ep_dir)
+            idf = autosizer.prepare(
+                str(weather.path), ep_dir=ep_dir,
+                force=len(self.hotwater) > 1 and bool(len(idf["WaterUse:Equipment"])),
+            )
             rotation = EnergyPlusRotation(idf, sizing=autosizer.sizing_data)
             idf = rotation.prepare(str(weather.path), ep_dir=ep_dir)
             for source in created_sources:
                 if isinstance(source, RefrigerantSourceGroup):
                     source.apply_part_load_curves(idf)
+            dispatch = DomesticHotWaterDispatch(idf, self.hotwater, self.zone, autosizer.sizing_data)
+            dispatch.run()
+            idf.dhw_dispatch_changes = dispatch.changes
+            idf.dhw_dispatch_skipped = dispatch.skipped
+            if dispatch.skipped:
+                warnings.warn(f"DHW dispatch skipped: {dispatch.skipped!r}")
             check_idf(idf)
 
             idf.autosizing_changes = autosizer.changes

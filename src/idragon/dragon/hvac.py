@@ -7845,9 +7845,9 @@ class EnergyPlusAutosizer:
                 # Fixed supply and outdoor airflow of AHUs is preserved.
                 self.changes.append((group.level,group.name,group.mode,m.terminal_kind,m.terminal_name,'autosize_fraction',share))
 
-    def prepare(self, weather, *, ep_dir=None) -> IDF:
+    def prepare(self, weather, *, ep_dir=None, force=False) -> IDF:
         """Calculate/reallocate in a private IDF copy; never mutate the caller."""
-        if not self.requires_sizing:
+        if not self.requires_sizing and not force:
             return self.idf
 
         def valid(result):
@@ -8343,6 +8343,221 @@ class EnergyPlusRotation:
             ])
             self.changes.append(('zone', zone, mode, 'daily sequential priority; actual residual; comfort recovery'))
 
+class DomesticHotWaterDispatch:
+    """Distribute the mixed DHW draw using predicted remaining plant capacity.
+
+    Design sizing is performed with the original fixture shares. The annual
+    simulation uses frozen heat-source ratings and an independent flow reserve.
+    """
+
+    def __init__(self, idf:IDF, sources:list[HotWaterSourceGroup], zones:list[Zone],
+                 sizing:dict|None) -> None:
+        self.idf = idf
+        self.sources = sources
+        self.zones = zones
+        self.sizing = sizing
+        self.skipped = []
+        self.changes = []
+
+    def run(self) -> None:
+        if len(self.sources) < 2:
+            return
+        systems = [
+            DomesticHotWater(f"DHW_{i}", source, len(source.systems) / sum(len(s.systems) for s in self.sources))
+            for i, source in enumerate(self.sources, 1)
+        ]
+        fixtures = [(system, zone, _find_idf_object(self.idf, "WaterUse:Equipment", system.idf_get_objname(zone)))
+                    for system in systems for zone in self.zones]
+        fixtures = [(system, zone, obj) for system, zone, obj in fixtures if obj is not None]
+        if not fixtures:
+            return
+        # Build all changes before applying them. Unresolved capacities retain
+        # the current native static allocation, not a guessed zero capacity.
+        objects, updates, lines, sensors = [], [], [], {}
+        rotation = EnergyPlusRotation(self.idf, self.sizing)
+        solar = any(source.collectors for source in self.sources)
+        source_by_component = {}
+        for i, source in enumerate(self.sources, 1):
+            q = 0
+            for j, unit in enumerate(source.systems):
+                if isinstance(unit, SolarThermalCollector):
+                    continue
+                kind, name = unit.idf_get_objtypename(source), unit.idf_get_objname(source, j)
+                obj = _find_idf_object(self.idf, kind, name)
+                if obj is None or kind not in PLANT_CAPACITY:
+                    self.skipped.append((source.name, "unresolved heat source", name))
+                    return
+                field, desc = PLANT_CAPACITY[kind]
+                value = _field(obj, field)
+                if not _positive(value):
+                    value = rotation._size(kind, name, desc)
+                    if not _positive(value):
+                        self.skipped.append((source.name, "unresolved source design capacity", name))
+                        return
+                    updates.append((obj, field, value))
+                limit = _field(obj, "Maximum Part Load Ratio", 1)
+                q += value * (limit if _positive(limit) else 1)
+            lines.append(f"SET DHWA{i} = {q}")
+            # Existing owning-loop collector geometry and radiation sensor.
+            prefix = "ST_" + source.name.encode().hex()
+            if solar:
+                lines.append(f"SET DHWFree{i} = 0")
+                for j, (collector, count) in enumerate(Counter(source.collectors).items()):
+                    lines.append(f"SET DHWFree{i} = DHWFree{i} + (@Max 0 {prefix}_I{j}) * {collector.area * count * collector.efficiency}")
+                lines.append(f"SET DHWA{i} = DHWA{i} + DHWFree{i}")
+            branchlist = self.idf["BranchList"][source.idf_demandbranchlistname]
+            for _, branchname in _numbered(branchlist, "Branch {} Name"):
+                branch = self.idf["Branch"][branchname]
+                for j, kind in _numbered(branch, "Component {} Object Type"):
+                    name = _field(branch, f"Component {j} Name")
+                    if not kind.startswith(("Pipe:", "Pump:", "WaterUse:")):
+                        source_by_component[(kind, name)] = i
+
+        # Reuse existing EnergyPlusRotation capacity extraction. Each predicted
+        # zone load is traversed ONCE in the existing sequential heating order,
+        # including other heating terminals (which also consume predicted load).
+        for k, connection in enumerate(self.idf["ZoneHVAC:EquipmentConnections"], 1):
+            zone = _field(connection, "Zone Name")
+            eq = _find_idf_object(self.idf, "ZoneHVAC:EquipmentList", _field(connection, "Zone Conditioning Equipment List Name"))
+            if eq is None:
+                continue
+            terminals = []
+            for j, kind in _numbered(eq, "Zone Equipment {} Object Type"):
+                seq = _field(eq, f"Zone Equipment {j} Heating or No-Load Sequence", 0)
+                name = _field(eq, f"Zone Equipment {j} Name")
+                frac = _field(eq, f"Zone Equipment {j} Sequential Heating Fraction Schedule Name", "ALLON")
+                if not seq or str(frac).casefold() == "alloff" or kind in ("ZoneHVAC:AirDistributionUnit", "ZoneHVAC:EnergyRecoveryVentilator", "ZoneHVAC:IdealLoadsAirSystem"):
+                    continue
+                obj = _find_idf_object(self.idf, kind, name)
+                if obj is None:
+                    continue
+                linked = (kind, name)
+                if kind == "ZoneHVAC:FourPipeFanCoil":
+                    linked = (_field(obj, "Heating Coil Object Type"), _field(obj, "Heating Coil Name"))
+                i = source_by_component.get(linked)
+                cap = rotation._zone_capacity(kind, name, "Heating")
+                if i is not None and cap is None:
+                    self.skipped.append((zone, "unresolved shared heating terminal", name))
+                    return
+                if cap is not None:
+                    terminals.append((seq, i, cap, frac, name))
+            if not any(i is not None for _, i, _, _, _ in terminals):
+                continue
+            if any(not _positive(cap[0]) for _, _, cap, _, _ in terminals):
+                self.skipped.append((zone, "unresolved heating terminal design capacity"))
+                return
+            sensor = f"DHWZ{k}"
+            objects.append(IdfObject("EnergyManagementSystem:Sensor", [sensor, zone, "Zone Predicted Sensible Load to Heating Setpoint Heat Transfer Rate"]))
+            lines.append(f"SET DHWR = @Max 0 {sensor}")
+            for _, i, (cap, _, avail), frac, _ in sorted(terminals, key=lambda x:x[0]):
+                for schedule in (avail, frac):
+                    if schedule not in sensors:
+                        sensor = f"DHWS{len(sensors)+1}"
+                        sensors[schedule] = sensor
+                        objects.append(IdfObject("EnergyManagementSystem:Sensor", [sensor, schedule, "Schedule Value"]))
+                lines += [
+                    "SET DHWH = 0",
+                    f"IF {sensors[avail]} > 0",
+                    f"SET DHWH = @Min {cap} (DHWR * (@Min 1 (@Max 0 {sensors[frac]})))",
+                    "ENDIF", "SET DHWR = @Max 0 (DHWR - DHWH)",
+                ]
+                if i is not None:
+                    lines.append(f"SET DHWA{i} = DHWA{i} - DHWH")
+                    if solar:
+                        lines.append(f"SET DHWFree{i} = @Max 0 (DHWFree{i} - DHWH)")
+
+        for i in range(1, len(systems)+1):
+            lines.append(f"SET DHWA{i} = @Max 0 DHWA{i}")
+        lines.append("SET DHWTotal = " + " + ".join(f"DHWA{i}" for i in range(1,len(systems)+1)))
+        full = DomesticHotWater("DHW")
+        if solar:
+            # Only the existing passive source gets priority, after its own
+            # predicted space-heating load. No heat transfer across loops.
+            flows = {}
+            for system, zone, obj in fixtures:
+                if system is systems[0]:
+                    profile = _field(obj, "Flow Rate Fraction Schedule Name")
+                    flows[profile] = flows.get(profile, 0) + full.idf_get_peak_flow_rate(zone)
+            for profile in flows:
+                if profile not in sensors:
+                    sensor = f"DHWS{len(sensors)+1}"
+                    sensors[profile] = sensor
+                    objects.append(IdfObject("EnergyManagementSystem:Sensor", [sensor, profile, "Schedule Value"]))
+            cold = DomesticHotWater.COLDWATER_TEMPERATURE_SCHEDULE_NAME
+            objects.append(IdfObject("EnergyManagementSystem:Sensor", ["DHWColdDispatch",
+                cold if cold in self.idf["Schedule:Constant"].names else "Environment",
+                "Schedule Value" if cold in self.idf["Schedule:Constant"].names else "Site Mains Water Temperature"]))
+            lines.append("SET DHWNeed = 0")
+            for profile, flow in flows.items():
+                lines.append(f"SET DHWNeed = DHWNeed + ({sensors[profile]} * {flow * 999.898 * 4180}) * (@Max 0 ({DomesticHotWater.TARGET_TEMPERATURE} - DHWColdDispatch))")
+            for i, system in enumerate(systems, 1):
+                lines.append(f"SET DHWFree{i} = @Min DHWA{i} DHWFree{i}")
+                if system.source.collectors and all(isinstance(unit, SolarThermalCollector) for unit in system.source.systems):
+                    dt = f"(@Max 0 ({DomesticHotWater.TARGET_TEMPERATURE} - DHWColdDispatch))"
+                    lines.append(f"SET DHWFree{i} = DHWFree{i} * {dt} / ({dt} + 0.5)")
+            lines += [
+                "SET DHWFreeTotal = " + " + ".join(f"DHWFree{i}" for i in range(1,len(systems)+1)),
+                "SET DHWPaidTotal = @Max 0 (DHWTotal - DHWFreeTotal)",
+                "SET DHWFreeUsed = @Min DHWNeed DHWFreeTotal",
+            ]
+        # Distinct schedules can be shared across zones; schedule value stays
+        # native 0..1 and each fixture preserves its original mixed-water draw.
+        schedule_actuators = {}
+        for i, system in enumerate(systems, 1):
+            lines += [f"SET DHWF{i} = {system.fraction}", "IF DHWTotal > 0",
+                      f"SET DHWF{i} = DHWA{i} / DHWTotal", "ENDIF"]
+            if solar:
+                lines += ["IF (DHWNeed > 0) && (DHWFreeTotal > 0)",
+                          f"SET DHWAssigned = DHWFreeUsed * DHWFree{i} / DHWFreeTotal",
+                          "IF DHWPaidTotal > 0",
+                          f"SET DHWAssigned = DHWAssigned + (DHWNeed - DHWFreeUsed) * (DHWA{i} - DHWFree{i}) / DHWPaidTotal",
+                          "ELSE",
+                          f"SET DHWAssigned = DHWAssigned + (DHWNeed - DHWFreeUsed) * DHWA{i} / DHWTotal",
+                          "ENDIF", f"SET DHWF{i} = DHWAssigned / DHWNeed", "ENDIF"]
+            zones = [zone for f, zone, obj in fixtures if f is system]
+            totalflow = sum(full.idf_get_peak_flow_rate(zone) for zone in zones)
+            source = system.source
+            loop = self.idf["PlantLoop"][source.idf_loopname]
+            # Existing shared loops remain Auto for hydraulic flow, now with
+            # full fixture flow. Dedicated loops have an explicit design rate.
+            value = _field(loop, "Maximum Loop Flow Rate")
+            if _positive(value) and value < totalflow:
+                updates.append((loop, "Maximum Loop Flow Rate", totalflow))
+            pump_kind = "Pump:ConstantSpeed" if source.pump_type == "constant" else "Pump:VariableSpeed"
+            pump_name = f"{'ConstantPump' if source.pump_type == 'constant' else 'VSDPump'}_for_{source.idf_objname}"
+            pump = _find_idf_object(self.idf, pump_kind, pump_name)
+            field = "Design Flow Rate" if source.pump_type == "constant" else "Design Maximum Flow Rate"
+            if pump is not None and _positive(_field(pump, field)) and pump[field] < totalflow:
+                updates.append((pump, field, totalflow))
+            for f, zone, obj in fixtures:
+                if f is not system:
+                    continue
+                profile = _field(obj, "Flow Rate Fraction Schedule Name")
+                if profile not in sensors:
+                    sensor = f"DHWS{len(sensors)+1}"
+                    sensors[profile] = sensor
+                    objects.append(IdfObject("EnergyManagementSystem:Sensor", [sensor, profile, "Schedule Value"]))
+                key = (i, profile)
+                if key not in schedule_actuators:
+                    name = f"DHWD{len(schedule_actuators)+1}"
+                    schedule_actuators[key] = name
+                    objects += [
+                        IdfObject("Schedule:Constant", [name, "ScheduleTypeLimits:Fraction", system.fraction]),
+                        IdfObject("EnergyManagementSystem:Actuator", [name+"Act", name, "Schedule:Constant", "Schedule Value"]),
+                    ]
+                    lines.append(f"SET {name}Act = (@Min 1 (@Max 0 {sensors[profile]})) * DHWF{i}")
+                updates += [
+                    (obj, "Peak Flow Rate", full.idf_get_peak_flow_rate(zone)),
+                    (obj, "Flow Rate Fraction Schedule Name", schedule_actuators[key]),
+                ]
+        objects += [
+            IdfObject("EnergyManagementSystem:Program", ["DHWDispatch", *lines]),
+            IdfObject("EnergyManagementSystem:ProgramCallingManager", ["DHWDispatchManager", "AfterPredictorBeforeHVACManagers", "DHWDispatch"]),
+        ]
+        for obj, field, value in updates:
+            obj[field] = value
+        self.idf.append(*objects)
+        self.changes.append(("DHW", "predicted remaining source capacity", len(self.sources)))
 
 # ---------------------------------------------------------------------------- #
 #                             HVAC AIRFLOW SIZING                              #
