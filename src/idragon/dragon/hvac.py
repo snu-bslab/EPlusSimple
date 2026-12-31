@@ -3785,7 +3785,11 @@ class RefrigerantSourceGroup(SourceGroup):
                 curve = idf["Curve:Biquadratic"][
                     obj["Defrost Energy Input Ratio Modifier Function of Temperature Curve Name"]
                 ]
-                curve["Coefficient1 Constant"] = 1 / obj["Gross Rated Heating COP"]
+                factor = 0.5 if (
+                    obj["Minimum Heat Pump Part-Load Ratio"] == 0
+                    and sum(s.heating_capacity != 0 for s in group.systems) > 1
+                ) else 1.0
+                curve["Coefficient1 Constant"] = factor / obj["Gross Rated Heating COP"]
 
     @staticmethod
     def add_operating_limit_controls(idf:IDF) -> None:
