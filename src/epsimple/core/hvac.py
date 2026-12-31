@@ -22,6 +22,7 @@ from ..constants import (
     Unit      ,
     SpecialTag,
     AUTOID_PREFIX ,
+    HHV2LHV,
 )
 from idragon import dragon
 
@@ -41,6 +42,14 @@ class Fuel(str, Enum):
     
     def __str__(self) -> str:
         return self.value
+    
+    def boiler_efficiency_to_hhv(self, efficiency:int|float) -> float:
+        # 「건축물의 에너지절약설계기준」 에너지성능지표(EPI) 난방기기 효율 기타 고려사항 주7:
+        # 가스보일러 HHV, 유류보일러 LHV.
+        if self == Fuel.OIL:
+            return efficiency * HHV2LHV[self.name].value
+        return efficiency
+
     
     def to_dragon(self) -> dragon.Fuel:
         
@@ -907,8 +916,10 @@ class AbsorptionChiller(SourceSystem):
                 coolingtower ,
             )
 
+        # Direct-fired absorption cooling COP: HHV per Korean high-efficiency test.
+        # https://www.law.go.kr/LSW/flDownload.do?flSeq=155582041#page=5
         # Apply external boiler efficiency only to a heat-driven COP.
-        efficiency = 1.0 if self.boiler_efficiency is None else self.boiler_efficiency
+        efficiency = 1.0 if self.boiler_efficiency is None else self.boiler_fuel.boiler_efficiency_to_hhv(self.boiler_efficiency)
 
         boiler = dragon.Boiler(
             f"Boiler_for_{self.ID}",
@@ -1051,8 +1062,10 @@ class AbsorptionChillerHeater(AbsorptionChiller):
 
     def to_dragon(self) -> dragon.DirectFiredAbsorptionChiller:
 
+        # Cooling COP follows the absorption chiller rule; heating efficiency
+        # follows the boiler fuel convention (oil: LHV -> HHV).
         chiller = super().to_dragon()
-        chiller.heatsource.efficiency = self.heating_efficiency
+        chiller.heatsource.efficiency = self.boiler_fuel.boiler_efficiency_to_hhv(self.heating_efficiency)
         chiller.heatsource.capacity   = self.heating_capacity
 
         return chiller
@@ -1325,7 +1338,7 @@ class Boiler(SourceSystem):
         return dragon.Boiler(
             self.ID,
             Fuel(self.fuel).to_dragon(),
-            self.efficiency,
+            self.fuel.boiler_efficiency_to_hhv(self.efficiency),
             self.capacity  ,
             pump_efficiency=0.9,
         )
@@ -1463,7 +1476,7 @@ class SteamBoiler(SourceSystem):
         return dragon.SteamBoiler(
             self.ID,
             Fuel(self.fuel).to_dragon(),
-            self.efficiency,
+            self.fuel.boiler_efficiency_to_hhv(self.efficiency),
             self.capacity  ,
             pump_efficiency=0.9,
         )
